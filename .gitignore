@@ -1,11 +1,69 @@
+# ---- 秘密情報・個人の情報（絶対に入れない） ----
+# パスワード・地点の座標は .env にだけ置く。ひな形は env.example（ダミーの値）
 .env
 .env.*
-.DS_Store
-.venv/
-__pycache__/
-*.pyc
+*.env
+!env.example
+# 鍵・証明書・認証情報
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+credentials*.json
+secrets*.json
+service-account*.json
+.aws/
+.netrc
+.npmrc
+.pypirc
+
+# ---- データ（健康の記録が入るので入れない） ----
+# DB の中身は Docker のボリュームにある。書き出したものも入れない
 *.dump
 *.sql.gz
+*.backup
+*.bak
+*.csv
+*.tsv
+*.sqlite
+*.sqlite3
+*.db
+exports/
+backups/
+data/
+
+# ---- 画面の撮影・テストの出力（記録が写るので入れない） ----
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
 test-results/
 playwright-report/
+screenshots/
+tmp/
+
+# ---- Python ----
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# ---- エディタ・OS・ツール ----
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.log
 .claude/
+.mcp.json
