@@ -3,7 +3,7 @@
 細かい住所は預からない。天気（気象庁 MSM）の格子が約5km、PM2.5 が約45km なので、市区町村より細かくしても値はほぼ変わらない。
 政令市は区まで（「横浜市」だけでは決めず、区を聞き返す）。
 
-1. 名前を、国土地理院の市区町村の一覧（data/municipalities.tsv）と照らして1つに決める（同じ名前が2つ以上なら候補を返す）
+1. 名前を、国土地理院の市区町村の一覧（municipalities.txt）と照らして1つに決める（同じ名前が2つ以上なら候補を返す）
 2. 決まった市区町村の座標を、国土地理院の住所検索で引く（市区町村そのものの行。役所の位置と同じ）
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
-DATA = Path(__file__).with_name("data") / "municipalities.tsv"
+DATA = Path(__file__).with_name("municipalities.txt")  # タブ区切り（.tsv・data/ は記録の書き出しよけで .gitignore に入っている）
 SEARCH_URL = "https://msearch.gsi.go.jp/address-search/AddressSearch"
 MAX_QUERY = 40
 MAX_CANDIDATES = 30

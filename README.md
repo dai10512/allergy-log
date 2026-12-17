@@ -69,7 +69,7 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
   - **人ごとに分かれるのは症状だけ**：`symptom_logs.user_id`（必須）。`symptom_items`・`weather_snapshots` は記録1件にぶら下がるので、たどれば人ごと。`daily_weather`・`hourly_weather` は地域（`area_id`）ごとで、同じ地域に住む人で共有
   - 画面・CLI・MCP・Lambda は、いつも1人の分だけを読み書きする。どの人かは `.env` の `ALLERGY_LOG_USER_ID`（`users.id`）。書かなければ、`users` が1人だけのときその人（2人以上なら止まる）。今は書かなくてよい
 - `areas`：住まいの地域（`007`）。市区町村（政令市は区）までで、細かい住所は持たない。`code`（全国地方公共団体コード）・`name`（例：神奈川県横浜市港北区）・役所の座標。`users.area_id` が人の住まい（NULL は未登録で、天気を取らない）。`id=1` の「既定の地点（.env）」だけは座標を持たず、`.env` の `LOCATION_LAT`・`LOCATION_LON` で天気を取る（`007` より前からの人と天気）
-  - 登録は MCP の `set_home_area`（claude.ai で「住まいは港北区」と言う）。名前は国土地理院の市区町村の一覧（`src/allergy_log/data/municipalities.tsv`）と照らし、座標は国土地理院の住所検索で引く。同じ名前が2つ以上（府中市・港区など）や、政令市の名前だけ（横浜市）なら、候補を返して聞き返す
+  - 登録は MCP の `set_home_area`（claude.ai で「住まいは港北区」と言う）。名前は国土地理院の市区町村の一覧（`src/allergy_log/municipalities.txt`）と照らし、座標は国土地理院の住所検索で引く。同じ名前が2つ以上（府中市・港区など）や、政令市の名前だけ（横浜市）なら、候補を返して聞き返す
   - 精度：天気（Open-Meteo の日本は気象庁 MSM）の格子が約5km、PM2.5 は約45km なので、市区町村より細かくしても値はほぼ変わらない
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）と、薬を飲む前か後か（`medication_status` = before / after / none / unknown、任意で `medicine_name`・`medicine_taken_at`）
 - `symptom_items`：症状ごとの3段階（`level` 0=なし 1=ちょっと 2=ひどい）。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
@@ -167,7 +167,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `config.py` | 環境変数（ローカルは `.env`）から DB の接続先・既定の地点・人（`ALLERGY_LOG_USER_ID`）を読む。日本時間の扱い | なし |
 | `weather.py` | Open-Meteo から気象と PM2.5 を取る（記録した時刻・日ごと・1時間ごと） | 標準ライブラリと `config.py` |
 | `repository.py` | Postgres への接続（タイムゾーンを日本時間に固定）と INSERT / UPSERT。今の人を決める `resolve_user_id`・人ごとの症状名 `known_symptoms` | psycopg |
-| `area.py` / `data/municipalities.tsv` | 住まいの市区町村を名前から決め、役所の座標を国土地理院の住所検索で引く | 標準ライブラリ |
+| `area.py` / `municipalities.txt` | 住まいの市区町村を名前から決め、役所の座標を国土地理院の住所検索で引く | 標準ライブラリ |
 | `record.py` | 上をつなぐ `record_symptom()`、人の天気の地点 `user_location()` と CLI | 上の3つ |
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
 | `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回） | `weather.py`・`repository.py` |
