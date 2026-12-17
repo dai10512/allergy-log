@@ -49,7 +49,7 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 | 段階 | 状態 | 内容 | 決めること |
 |---|---|---|---|
 | 1 | ✅ | クラウドの MCP の土台を作り、手元で試験する（ローカルの Claude Code には登録しない）。`mcp_server.py`：`record_symptom`・`list_symptoms`・`get_records`。stdio で起動し、使い捨ての DB `allergy_log_test` で通しの試験（`tests/integration/test_mcp_stdio.py`）。`mcp==2.3.0` に固定 | ➖ なし |
-| 2 | ⏸️ | MCP を HTTP（Streamable HTTP）で動かす。まずは `127.0.0.1` だけで待ち受ける | ➖ なし |
+| 2 | ✅ | MCP を HTTP（Streamable HTTP）で動かす。`mcp_server.py --http`（または `MCP_TRANSPORT=http`）で `http://127.0.0.1:8766/mcp`（`MCP_PORT`）。`127.0.0.1` だけで待ち受け、Host・Origin をこのポートだけに絞る。stateless・JSON 応答。認証を入れる場所は `run_http` の TODO。通しの試験 `tests/integration/test_mcp_http.py` | ➖ なし |
 | 3 | ⏸️ | `users` 表を作り、記録に `user_id` を付ける（今の記録は自分の分として埋める） | ➖ なし |
 | 4 | ⏸️ | OAuth で、自分だけが使えるようにする | ⚠️ OAuth の方式（自前の認可サーバーか、外部の IdP か） |
 | 5 | ⏸️ | トンネルで公開し、claude.ai のカスタムコネクタに登録する | ⚠️ トンネルの方式（Cloudflare Tunnel など）／⚠️ 健康の記録を claude.ai に渡してよいか |

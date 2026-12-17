@@ -1,17 +1,22 @@
 """症状の記録と、天気・症状の一覧を、MCP の道具（tool）として出すサーバー。
 
-claude.ai のカスタムコネクタから使うための土台（段階5でつなぐ）。今はローカルで stdio だけで動かして試験する。
+claude.ai のカスタムコネクタから使うための土台（段階5でつなぐ）。今はローカルで試験する。
 話しかけた文の読み取りは、呼び出す側の Claude が行う（ここではローカル LLM を使わない）。
 
 使い方（試験）:
-    PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server
-stdout は MCP のやり取りだけに使う。ログやエラーは stderr に出す（print しない）。
+    PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server          # stdio（既定）
+    PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server --http   # Streamable HTTP（http://127.0.0.1:8766/mcp）
+--http の代わりに環境変数 MCP_TRANSPORT=http でもよい。ポートは .env の MCP_PORT（既定 8766）。
+stdout は MCP のやり取りだけに使う（stdio のとき）。ログやエラーは stderr に出す（print しない）。
 
 中身の処理は MCP に依存しない関数（do_record・known_symptoms・records など）にし、道具はそれを呼ぶだけにする。
 """
 from __future__ import annotations
 
 import math
+import os
+import sys
+from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -21,6 +26,7 @@ from pydantic import Field, StrictInt
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
 
 from . import repository
@@ -30,6 +36,9 @@ from .record import MEDICATION_STATUSES, check_recorded_at, record_symptom, vali
 
 MAX_NAME = 30    # 症状名の長さの上限（画面と同じ）
 MAX_NOTE = 200   # メモの長さの上限（画面と同じ）
+HTTP_HOST = "127.0.0.1"  # HTTP はこのアドレスだけで待ち受ける（LAN からは繋がらない）
+HTTP_PATH = "/mcp"
+DEFAULT_MCP_PORT = 8766  # ダッシュボード（8765）の隣
 MIN_DAYS, MAX_DAYS = 7, 365  # get_records の日数（dashboard.summary と同じ範囲）
 LEVEL_WORDS = ("なし", "ちょっと", "ひどい")
 # 風向（度）→ 16方位。DB のビュー symptom_with_weather の wind_dir_16 と同じ並び
@@ -295,9 +304,64 @@ def get_records(
         raise _db_error(e) from None
 
 
+# ---- 起動（stdio か Streamable HTTP か） ----
+
+def use_http(argv: list[str], env: Mapping[str, str]) -> bool:
+    """--http か MCP_TRANSPORT=http なら HTTP で動かす。どちらもなければ stdio。"""
+    if "--http" in argv:
+        return True
+    transport = env.get("MCP_TRANSPORT", "stdio").strip().lower()
+    if transport not in ("stdio", "http"):
+        raise SystemExit(f"MCP_TRANSPORT は stdio か http: {transport}")
+    return transport == "http"
+
+
+def parse_port(text: str | None, default: int = DEFAULT_MCP_PORT) -> int:
+    """MCP_PORT を読む。空なら既定値。数字でない・範囲外なら止める。"""
+    if text is None or not text.strip():
+        return default
+    try:
+        port = int(text.strip())
+    except ValueError:
+        raise SystemExit(f"MCP_PORT は 1〜65535 の数字: {text}") from None
+    if not 1 <= port <= 65535:
+        raise SystemExit(f"MCP_PORT は 1〜65535 の数字: {text}")
+    return port
+
+
+def transport_security(port: int) -> TransportSecuritySettings:
+    """DNS リバインディング対策。Host は 127.0.0.1・localhost のこのポートだけ、Origin も同じだけを許す。
+
+    SDK は 127.0.0.1 で待ち受けると、どのポートでも通す設定（127.0.0.1:*）を自動で入れるので、ポートまで絞って渡す。
+    Origin がない要求（ブラウザ以外のクライアント）は SDK が通す。段階5で公開するときは、公開する名前（トンネルのホスト名）を足す。
+    """
+    hosts = [f"127.0.0.1:{port}", f"localhost:{port}"]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=hosts,
+        allowed_origins=[f"http://{h}" for h in hosts],
+    )
+
+
+def run_http(port: int) -> None:
+    # stateless_http=True：要求ごとに完結させ、セッションをサーバーに持たない（道具は1回の呼び出しで終わるものだけなので要らない）。
+    #   再起動しても繋ぎ直しが要らず、段階5以降にトンネルの先や Lambda などで複数台・使い捨てで動かしても、そのまま通る。
+    # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
+    #
+    # TODO(段階4 認証)：ここに Bearer トークンの確かめを入れる。SDK の MCPServer(token_verifier=..., auth=AuthSettings(...))
+    #   を使うと、streamable_http_app が /mcp の前に BearerAuthBackend・RequireAuthMiddleware を挟む。
+    #   方式（自前の認可サーバーか、外部の IdP か）は docs/TODO.md の段階4で決める。今は認証なし（127.0.0.1 だけなので）。
+    print(f"MCP（Streamable HTTP）: http://{HTTP_HOST}:{port}{HTTP_PATH}", file=sys.stderr)
+    mcp.run("streamable-http", host=HTTP_HOST, port=port, streamable_http_path=HTTP_PATH,
+            stateless_http=True, json_response=True, transport_security=transport_security(port))
+
+
 def main() -> None:
-    _cfg()  # 設定がおかしければ、起動の時点で止める（メッセージは stderr に出る）
-    mcp.run("stdio")
+    _cfg()  # 設定がおかしければ、起動の時点で止める（メッセージは stderr に出る）。.env もここで読み込まれる
+    if use_http(sys.argv[1:], os.environ):
+        run_http(parse_port(os.environ.get("MCP_PORT")))
+    else:
+        mcp.run("stdio")
 
 
 if __name__ == "__main__":

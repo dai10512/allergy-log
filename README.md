@@ -181,7 +181,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 
 ## MCP（claude.ai から記録するための土台）
 
-`mcp_server.py` は、記録と一覧を MCP の道具（tool）として出すサーバー。**claude.ai のカスタムコネクタから使うための土台**で、今はローカルで stdio だけで動かして試験する（ローカルの Claude Code には登録しない。手元の読み書きは SQL と CLI で足りるため）。公開と認証は段階2〜5で行う（[`docs/TODO.md`](docs/TODO.md) の「ロードマップ」）。
+`mcp_server.py` は、記録と一覧を MCP の道具（tool）として出すサーバー。**claude.ai のカスタムコネクタから使うための土台**で、今はローカルで stdio か HTTP（`127.0.0.1` だけ）で動かして試験する（ローカルの Claude Code には登録しない。手元の読み書きは SQL と CLI で足りるため）。公開と認証は段階2〜5で行う（[`docs/TODO.md`](docs/TODO.md) の「ロードマップ」）。
 
 話しかけた文の読み取りは、呼び出す側の Claude が行う（ここではローカル LLM を使わない）。
 
@@ -210,6 +210,21 @@ docker compose exec -T db dropdb -U allergy allergy_log_test
 ```
 
 `ALLERGY_LOG_MCP_IT=1` がないときは、ふだんの unittest で飛ばす。
+
+### HTTP（Streamable HTTP）で動かす
+
+同じ道具を、HTTP でも出せる。`127.0.0.1` だけで待ち受ける（LAN からは繋がらない）。認証はまだない（段階4）。
+
+```sh
+PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server --http   # http://127.0.0.1:8766/mcp（MCP_TRANSPORT=http でも同じ）
+```
+
+- ポートは `.env` の `MCP_PORT` で変えられる（既定 8766）
+- Host は `127.0.0.1:<ポート>`・`localhost:<ポート>` だけを通す（DNS リバインディング対策。ほかは 421）。Origin が付いていれば、同じ2つだけを通す（ほかは 403）
+- セッションを持たない形（stateless）で、応答は SSE でなく JSON 1つで返す（道具は1回の呼び出しで終わるため。再起動や、あとで複数台で動かすときに困らない）
+- 試し方（どちらも任意）：公式 SDK のクライアントなら `Client("http://127.0.0.1:8766/mcp")` で繋がる（`tests/integration/test_mcp_http.py` が例）。画面で見るなら MCP Inspector（`npx @modelcontextprotocol/inspector` を開き、Transport に Streamable HTTP、URL に `http://127.0.0.1:8766/mcp`）。Inspector の画面の Origin（`http://localhost:6274` など）は通さないので、Inspector の中継（proxy）経由で繋ぐ
+- 通しの試験（上と同じ使い捨ての DB で。`--http` で空いているポートに起動し、3つの道具を呼び、悪い Host・Origin が断られるのを確かめて止める）：`ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_http -v`
+- claude.ai のカスタムコネクタは、公開の HTTPS の URL（ポートの指定なし）が要るので、このままでは繋がらない。トンネルで公開するのは段階5
 
 ## Lambda への移行の考え方
 

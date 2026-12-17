@@ -11,7 +11,8 @@ from decimal import Decimal
 
 from allergy_log.config import TZ
 from allergy_log.mcp_server import (
-    clamp_days, clean_items, clean_note, compact_day, compact_record, dir16, parse_recorded_at,
+    DEFAULT_MCP_PORT, clamp_days, clean_items, clean_note, compact_day, compact_record, dir16, parse_port,
+    parse_recorded_at, transport_security, use_http,
 )
 
 
@@ -103,6 +104,42 @@ class ClampDaysTest(unittest.TestCase):
         self.assertEqual(clamp_days(1), 7)
         self.assertEqual(clamp_days(14), 14)
         self.assertEqual(clamp_days(1000), 365)
+
+
+class UseHttpTest(unittest.TestCase):
+    def test_default_is_stdio(self):
+        self.assertFalse(use_http([], {}))
+        self.assertFalse(use_http([], {"MCP_TRANSPORT": "stdio"}))
+
+    def test_flag_or_env(self):
+        self.assertTrue(use_http(["--http"], {}))
+        self.assertTrue(use_http([], {"MCP_TRANSPORT": " HTTP "}))
+        self.assertTrue(use_http(["--http"], {"MCP_TRANSPORT": "stdio"}))  # 引数が優先
+
+    def test_rejects_unknown(self):
+        with self.assertRaises(SystemExit):
+            use_http([], {"MCP_TRANSPORT": "sse"})
+
+
+class ParsePortTest(unittest.TestCase):
+    def test_default_and_value(self):
+        self.assertEqual(parse_port(None), DEFAULT_MCP_PORT)
+        self.assertEqual(parse_port(" "), DEFAULT_MCP_PORT)
+        self.assertEqual(parse_port("9000"), 9000)
+
+    def test_rejects_bad(self):
+        for bad in ("abc", "0", "65536", "-1", "80.5"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                parse_port(bad)
+
+
+class TransportSecurityTest(unittest.TestCase):
+    def test_only_this_port_on_loopback(self):
+        s = transport_security(8766)
+        self.assertTrue(s.enable_dns_rebinding_protection)
+        self.assertEqual(s.allowed_hosts, ["127.0.0.1:8766", "localhost:8766"])
+        self.assertEqual(s.allowed_origins, ["http://127.0.0.1:8766", "http://localhost:8766"])
+        self.assertFalse(any(h.endswith(":*") for h in s.allowed_hosts + s.allowed_origins))
 
 
 if __name__ == "__main__":
