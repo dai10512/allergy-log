@@ -18,6 +18,15 @@ service-account*.json
 .netrc
 .npmrc
 .pypirc
+# Terraform：状態（シークレットが平文で入る）と、値を入れた変数のファイル。.terraform.lock.hcl は入れる
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+tfplan
+*.tfplan
 
 # ---- データ（健康の記録が入るので入れない） ----
 # DB の中身は Docker のボリュームにある。書き出したものも入れない

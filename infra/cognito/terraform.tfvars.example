@@ -1,0 +1,6 @@
+# 写して terraform.tfvars にし、値を入れる（terraform.tfvars は git に入れない）
+# Google のシークレットはここに書かず、環境変数で渡す：export TF_VAR_google_client_secret=...
+aws_region       = "ap-northeast-1"
+aws_profile      = "your-profile"
+domain_prefix    = "your-unique-name"
+google_client_id = "000000000000-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
