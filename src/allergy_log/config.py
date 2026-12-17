@@ -42,11 +42,26 @@ def load_dotenv(path: Path = PROJECT_ROOT / ".env") -> None:
 @dataclass(frozen=True)
 class Config:
     database_url: str
-    latitude: float
-    longitude: float
+    # 既定の地点（.env の LOCATION_LAT・LOCATION_LON）。areas の既定の地点（座標なし。今までの人）の天気に使う。
+    # 両方空なら None（そのときは、住まいを登録した人だけ天気を取る）
+    latitude: float | None = None
+    longitude: float | None = None
     # 記録を読み書きする人（users.id）。None なら、users が1人だけのときその人（repository.resolve_user_id）
     # 段階4（認証）からは、MCP の HTTP ではログインした人を使う。ここは CLI・ダッシュボード・stdio 用
     user_id: int | None = None
+
+
+def parse_location(lat: str | None, lon: str | None) -> tuple[float | None, float | None]:
+    """LOCATION_LAT・LOCATION_LON を読む。両方空なら (None, None)。片方だけは止める。"""
+    lat, lon = (lat or "").strip(), (lon or "").strip()
+    if not lat and not lon:
+        return None, None
+    if not lat or not lon:
+        raise SystemExit("LOCATION_LAT と LOCATION_LON は両方入れるか、両方空にする")
+    try:
+        return float(lat), float(lon)
+    except ValueError:
+        raise SystemExit("LOCATION_LAT・LOCATION_LON は数（緯度・経度）で入れる") from None
 
 
 def parse_user_id(text: str | None) -> int | None:
@@ -81,9 +96,10 @@ def get_config() -> Config:
             port=os.environ.get("POSTGRES_PORT", "5432"),
             db=os.environ["POSTGRES_DB"],
         )
+    latitude, longitude = parse_location(os.environ.get("LOCATION_LAT"), os.environ.get("LOCATION_LON"))
     return Config(
         database_url=url,
-        latitude=float(os.environ["LOCATION_LAT"]),
-        longitude=float(os.environ["LOCATION_LON"]),
+        latitude=latitude,
+        longitude=longitude,
         user_id=parse_user_id(os.environ.get("ALLERGY_LOG_USER_ID")),
     )

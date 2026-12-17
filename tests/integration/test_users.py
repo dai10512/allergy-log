@@ -44,6 +44,9 @@ class UserIsolationTest(unittest.TestCase):
 
     def _cleanup(self):
         self.conn.rollback()
+        self.conn.execute("UPDATE users SET area_id = NULL WHERE id = %s", (self.other,))
+        self.conn.execute("DELETE FROM daily_weather WHERE area_id IN (SELECT id FROM areas WHERE code = '14109')")
+        self.conn.execute("DELETE FROM areas WHERE code = '14109'")
         self.conn.execute("DELETE FROM symptom_logs WHERE user_id IN (%s, %s)", (self.owner, self.other))
         self.conn.execute("DELETE FROM users WHERE id = %s", (self.other,))
         self.conn.commit()
@@ -58,7 +61,12 @@ class UserIsolationTest(unittest.TestCase):
                            latitude=0.0, longitude=0.0)["symptom_log_id"]
         b = mcp_server.do_record(self.conn, self.cfg, user_id=self.other,
                                  items={"くしゃみ": 1, "ほかの人だけの症状": 2})
-        self.assertEqual(b["weather_error"], "OSError")
+        self.assertEqual(b["weather_error"], "NoHomeArea")  # 2人目は住まいが未登録 → 天気を取らない
+        self.assertIn("set_home_area", b["hint"])
+        owner_rec = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": 1})
+        self.assertEqual(owner_rec["weather_error"], "OSError")  # owner は既定の地点（.env）で取りにいく
+        self.conn.execute("DELETE FROM symptom_logs WHERE id = %s", (owner_rec["id"],))
+        self.conn.commit()
 
         # 書いた行が、それぞれの人に付いている
         rows = dict(self.conn.execute("SELECT id, user_id FROM symptom_logs WHERE id IN (%s, %s)",
@@ -96,6 +104,48 @@ class UserIsolationTest(unittest.TestCase):
             from mcp.server.mcpserver.exceptions import ToolError
             with self.assertRaises(ToolError):
                 mcp_server.list_symptoms()
+
+    def test_home_area(self):
+        from allergy_log import area, mcp_server, repository
+        from allergy_log.config import today_jst
+
+        calls = []
+
+        def fake_collect(conn, area_id, lat, lon, past_days, log):
+            calls.append((lat, lon, past_days))
+            row = dict.fromkeys(("weather_code", "weather_text", "temp_max", "temp_min", "precipitation_sum",
+                                 "humidity_mean", "wind_speed_max", "wind_direction_dominant", "pm2_5_mean",
+                                 "at7_weather_code", "at7_weather_text", "at7_temperature", "at7_humidity",
+                                 "at7_wind_speed", "at7_wind_direction", "at7_pm2_5"))
+            n = repository.upsert_daily_weather(conn, area_id, [{**row, "date": today_jst(), "at7_temperature": 12.5}])
+            conn.commit()
+            return n
+
+        def set_area(name):
+            return mcp_server.do_set_home_area(self.conn, self.cfg, user_id=self.other, name=name,
+                                               coordinates=lambda m: (35.519, 139.633), collect=fake_collect)
+
+        with self.assertRaises(area.AreaError):  # 同じ名前が2つ → 候補つきで断る
+            set_area("府中市")
+        self.assertEqual(set_area("港北区"), {"home_area": "神奈川県横浜市港北区", "weather_days_saved": 1})
+        self.assertEqual(calls, [(35.519, 139.633, 92)])
+        self.assertEqual(set_area("横浜市港北区"), {"home_area": "神奈川県横浜市港北区"})  # 2回目は天気を取り直さない
+        self.assertEqual(len(calls), 1)
+
+        # 天気は、その人の住まいの分だけが見える
+        r = mcp_server.records(self.conn, self.other, 7)
+        self.assertEqual(r["home_area"], "神奈川県横浜市港北区")
+        self.assertEqual(r["daily"][-1]["at7"], {"temperature_c": 12.5})
+        self.assertNotEqual(mcp_server.records(self.conn, self.owner, 7)["daily"][-1].get("at7"),
+                            {"temperature_c": 12.5})
+        self.assertEqual(mcp_server.records(self.conn, self.owner, 7)["home_area"], "既定の地点（.env）")
+        self.assertIn(self.other, [u for (u,) in self.conn.execute(
+            "SELECT id FROM users WHERE area_id = (SELECT id FROM areas WHERE code = '14109')").fetchall()])
+
+        # 記録すると、住まいの座標で天気を取りにいく
+        with mock.patch("allergy_log.weather.fetch_snapshot", side_effect=OSError) as fetch:
+            mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 1})
+        fetch.assert_called_once_with(35.519, 139.633)
 
 
 if __name__ == "__main__":
