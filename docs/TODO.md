@@ -50,8 +50,8 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 |---|---|---|---|
 | 1 | ✅ | クラウドの MCP の土台を作り、手元で試験する（ローカルの Claude Code には登録しない）。`mcp_server.py`：`record_symptom`・`list_symptoms`・`get_records`。stdio で起動し、使い捨ての DB `allergy_log_test` で通しの試験（`tests/integration/test_mcp_stdio.py`）。`mcp==2.3.0` に固定 | ➖ なし |
 | 2 | ✅ | MCP を HTTP（Streamable HTTP）で動かす。`mcp_server.py --http`（または `MCP_TRANSPORT=http`）で `http://127.0.0.1:8766/mcp`（`MCP_PORT`）。`127.0.0.1` だけで待ち受け、Host・Origin をこのポートだけに絞る。stateless・JSON 応答。認証を入れる場所は `run_http` の TODO。通しの試験 `tests/integration/test_mcp_http.py` | ➖ なし |
-| 3 | ⏸️ | `users` 表を作り、記録に `user_id` を付ける（今の記録は自分の分として埋める） | ➖ なし |
-| 4 | ⏸️ | OAuth で、自分だけが使えるようにする | ⚠️ OAuth の方式（自前の認可サーバーか、外部の IdP か） |
+| 3 | ✅ | `users` 表を作り、記録に `user_id` を付ける（`db/init/005_users.sql`。今の記録は `owner` の分として埋めた）。画面・CLI・MCP・Lambda は `.env` の `ALLERGY_LOG_USER_ID`（なければ1人だけの人）の分だけを読み書きする。天気の表は地点のものなので共有。通しの試験 `tests/integration/test_users.py`（2人の記録が混ざらない） | ➖ なし |
+| 4 | ⏸️ | OAuth で、自分だけが使えるようにする。`users` にログインの相手（IdP の subject など）の列を足し、MCP の道具の人を `mcp_server._user_id` でトークンから決める | ⚠️ OAuth の方式（自前の認可サーバーか、外部の IdP か） |
 | 5 | ⏸️ | トンネルで公開し、claude.ai のカスタムコネクタに登録する | ⚠️ トンネルの方式（Cloudflare Tunnel など）／⚠️ 健康の記録を claude.ai に渡してよいか |
 | 6 | ⏸️ | 画面（ダッシュボード）にも同じログインを付ける | ➖ なし |
 | 7 | ⏸️ | 運用：launchd での自動起動・毎日の天気の取得・暗号化したバックアップ（下の「要相談」の自動起動・(12) と合わせる） | ➖ なし |
@@ -66,4 +66,5 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 - [ ] **(9) Lambda・RDS に移す前の前提**：Function URL に認証を付ける（今のままだと誰でも記録できる）。`DATABASE_URL` を平文の環境変数に置かず、Secrets Manager か IAM の DB 認証にする。RDS は `sslmode=verify-full`・非公開（VPC の中）・KMS で暗号化・自動バックアップ。Lambda で例外が起きたとき、例外の文（接続先・SQL など）が呼び出し元やログにそのまま出ないようにする（今の `lambda_handler.py` は `record_symptom` の例外をそのまま投げ直している）。Ollama は Lambda から呼べないので、読み取りをクラウドの LLM に替えると、健康の記録を外部に送ることになる
 - [ ] **(10) GitHub のリポジトリは非公開のままにする**：コミットの作成者（名前・メール）・健康の情報・最初のコミットの「個人情報の確認を省いた」旨のメモが入っている。公開するなら履歴を作り直す
 - [ ] **(11) 自宅の座標の保存**：`weather_snapshots.latitude`・`longitude` に1行ずつ入り、`raw`（jsonb）の中にも入っている。列を消すか、丸めるか、`raw` から抜くかを決める
+- [ ] **Row Level Security（Postgres の行ごとの権限）**：今は人ごとの絞り込みをコードの SQL（`WHERE user_id = …`）だけで行っている。人が増えたり、AWS に移したりするときに、DB の側でも他人の行を読めないようにする（RLS）かを決める。段階3では入れない
 - [ ] **(12) Mac の中の健康の記録**：DB は Docker Desktop のディスク（`Docker.raw`）に平文で入る。FileVault が有効かを確かめる。`pg_dump` のバックアップを取るなら、暗号化して置く（`.gitignore` 済みの場所に）

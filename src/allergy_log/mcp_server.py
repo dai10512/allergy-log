@@ -10,6 +10,7 @@ claude.ai のカスタムコネクタから使うための土台（段階5でつ
 stdout は MCP のやり取りだけに使う（stdio のとき）。ログやエラーは stderr に出す（print しない）。
 
 中身の処理は MCP に依存しない関数（do_record・known_symptoms・records など）にし、道具はそれを呼ぶだけにする。
+読み書きは、いつも1人（user_id）の分だけ。今は .env の ALLERGY_LOG_USER_ID（または users の1人だけの人）。段階4から認証の人にする（_user_id）。
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
 
 from . import repository
+from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst
 from .dashboard import summary
 from .record import MEDICATION_STATUSES, check_recorded_at, record_symptom, validate
@@ -99,18 +101,19 @@ def parse_recorded_at(text: str | None, now: datetime | None = None) -> datetime
     return dt
 
 
-def do_record(conn, cfg: Config, *, items: Any, medication_status: str = "unknown",
+def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status: str = "unknown",
               note: str | None = None, recorded_at: str | None = None) -> dict[str, Any]:
-    """入力を確かめて1件記録し、保存した内容と天気の要約を返す。"""
+    """入力を確かめて、user_id の人の分として1件記録し、保存した内容と天気の要約を返す。"""
     cleaned = clean_items(items)
     if medication_status not in MEDICATION_STATUSES:
         raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
     at = parse_recorded_at(recorded_at)
-    result = record_symptom(conn, items=cleaned, medication_status=medication_status,
+    result = record_symptom(conn, user_id=user_id, items=cleaned, medication_status=medication_status,
                             note=clean_note(note), recorded_at=at,
                             latitude=cfg.latitude, longitude=cfg.longitude)
     log_id = result["symptom_log_id"]
-    saved_at = conn.execute("SELECT recorded_at FROM symptom_logs WHERE id = %s", (log_id,)).fetchone()[0]
+    saved_at = conn.execute("SELECT recorded_at FROM symptom_logs WHERE id = %s AND user_id = %s",
+                            (log_id, user_id)).fetchone()[0]
     out: dict[str, Any] = {
         "id": log_id,
         "recorded_at": saved_at.astimezone(TZ).isoformat(timespec="minutes"),
@@ -130,12 +133,6 @@ def do_record(conn, cfg: Config, *, items: Any, medication_status: str = "unknow
     else:
         out["weather_error"] = result.get("weather_error")
     return out
-
-
-def known_symptoms(conn) -> list[str]:
-    """これまでに記録した症状名（よく使う順）。"""
-    return [r[0] for r in conn.execute(
-        "SELECT symptom FROM symptom_items GROUP BY 1 ORDER BY count(*) DESC, 1").fetchall()]
 
 
 def compact_day(row: dict[str, Any]) -> dict[str, Any]:
@@ -188,10 +185,10 @@ def clamp_days(days: int) -> int:
     return max(MIN_DAYS, min(MAX_DAYS, int(days)))
 
 
-def records(conn, days: int = 14) -> dict[str, Any]:
-    """直近 days 日（7〜365）の、日ごとの天気と症状、最近の記録を返す。"""
+def records(conn, user_id: int, days: int = 14) -> dict[str, Any]:
+    """直近 days 日（7〜365）の、日ごとの天気と、user_id の人の症状・最近の記録を返す。"""
     days = clamp_days(days)
-    s = summary(conn, str(days))
+    s = summary(conn, user_id, str(days))
     daily = [compact_day(r) for r in s["daily"]]
     return {
         "from": daily[0]["date"] if daily else None,
@@ -219,6 +216,19 @@ def _cfg() -> Config:
 
 def _connect():
     return repository.connect(_cfg().database_url, connect_timeout=5)
+
+
+def _user_id(conn) -> int:
+    """道具を呼んだ人（users.id）。
+
+    TODO(段階4 認証)：認証が入ったら、ここで .env の値ではなく、アクセストークンの人（run_http の TODO の
+      token_verifier が確かめた subject を users に結び付けたもの）を返す。トークンがない・知らない人なら断る。
+      今は .env の ALLERGY_LOG_USER_ID（なければ users の1人だけの人）。
+    """
+    try:
+        return repository.resolve_user_id(conn, _cfg().user_id)
+    except LookupError as e:
+        raise ToolError(str(e)) from None
 
 
 def _db_error(e: psycopg.Error) -> ToolError:
@@ -264,7 +274,7 @@ def record_symptom_tool(
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
-            return do_record(conn, _cfg(), items=items, medication_status=medication_status,
+            return do_record(conn, _cfg(), user_id=_user_id(conn), items=items, medication_status=medication_status,
                              note=note, recorded_at=recorded_at)
     except ValueError as e:
         raise ToolError(str(e)) from None
@@ -281,7 +291,7 @@ def record_symptom_tool(
 def list_symptoms() -> dict[str, Any]:
     try:
         with _connect() as conn:
-            return {"symptoms": known_symptoms(conn)}
+            return {"symptoms": known_symptoms(conn, _user_id(conn))}
     except psycopg.Error as e:
         raise _db_error(e) from None
 
@@ -299,7 +309,7 @@ def get_records(
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
-            return records(conn, days)
+            return records(conn, _user_id(conn), days)
     except psycopg.Error as e:
         raise _db_error(e) from None
 
@@ -348,7 +358,7 @@ def run_http(port: int) -> None:
     #   再起動しても繋ぎ直しが要らず、段階5以降にトンネルの先や Lambda などで複数台・使い捨てで動かしても、そのまま通る。
     # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
     #
-    # TODO(段階4 認証)：ここに Bearer トークンの確かめを入れる。SDK の MCPServer(token_verifier=..., auth=AuthSettings(...))
+    # TODO(段階4 認証)：ここに Bearer トークンの確かめを入れる（確かめた人を、道具の中では _user_id で使う）。SDK の MCPServer(token_verifier=..., auth=AuthSettings(...))
     #   を使うと、streamable_http_app が /mcp の前に BearerAuthBackend・RequireAuthMiddleware を挟む。
     #   方式（自前の認可サーバーか、外部の IdP か）は docs/TODO.md の段階4で決める。今は認証なし（127.0.0.1 だけなので）。
     print(f"MCP（Streamable HTTP）: http://{HTTP_HOST}:{port}{HTTP_PATH}", file=sys.stderr)

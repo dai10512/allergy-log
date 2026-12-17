@@ -2,8 +2,10 @@
 BEGIN;
 
 WITH s AS (
-    INSERT INTO symptom_logs (recorded_at, symptoms, severity, note, medication_status)
-    VALUES ('2026-12-17 09:00+09', ARRAY['くしゃみ','鼻水'], 3, 'テスト用', 'before')
+    -- user_id は必須（005_users.sql）。最初の1人（owner）の分として入れる
+    INSERT INTO symptom_logs (user_id, recorded_at, symptoms, severity, note, medication_status)
+    VALUES ((SELECT id FROM users WHERE name = 'owner'),
+            '2026-12-17 09:00+09', ARRAY['くしゃみ','鼻水'], 3, 'テスト用', 'before')
     RETURNING id
 )
 INSERT INTO weather_snapshots
@@ -16,7 +18,7 @@ FROM s;
 INSERT INTO symptom_items (symptom_log_id, symptom, level)
 SELECT id, '目のかゆみ', 2 FROM symptom_logs WHERE note = 'テスト用';
 
-SELECT id, recorded_at, levels, max_level, medication_status, weather_text, humidity,
+SELECT id, user_id, recorded_at, levels, max_level, medication_status, weather_text, humidity,
        wind_speed, wind_direction, wind_dir_16, pm2_5, pollen
 FROM symptom_with_weather;
 

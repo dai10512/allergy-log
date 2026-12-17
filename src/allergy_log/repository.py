@@ -19,6 +19,39 @@ def connect(database_url: str, **kwargs) -> psycopg.Connection:
     return psycopg.connect(database_url, options="-c TimeZone=Asia/Tokyo", **kwargs)
 
 
+def choose_user_id(configured: int | None, user_ids: list[int]) -> int:
+    """記録を読み書きする人を決める（DB に繋がない部分）。
+
+    configured（.env の ALLERGY_LOG_USER_ID）があれば、users にいることを確かめてそれを使う。
+    なければ、users が1人だけのときその人。0人・2人以上なら、取り違えないように止める。
+    """
+    if configured is not None:
+        if configured not in user_ids:
+            raise LookupError(f"ALLERGY_LOG_USER_ID={configured} の人が users にいません")
+        return configured
+    if len(user_ids) == 1:
+        return user_ids[0]
+    if not user_ids:
+        raise LookupError("users が空です（db/init/005_users.sql を流したか確かめる）")
+    raise LookupError("users が2人以上います。.env の ALLERGY_LOG_USER_ID でどの人かを指定する")
+
+
+def resolve_user_id(conn, configured: int | None) -> int:
+    """今の人（users.id）を返す。CLI・ダッシュボード・MCP（認証が入るまで）・Lambda で使う。"""
+    ids = [r[0] for r in conn.execute("SELECT id FROM users ORDER BY id").fetchall()]
+    return choose_user_id(configured, ids)
+
+
+def known_symptoms(conn, user_id: int) -> list[str]:
+    """その人がこれまでに記録した症状名（よく使う順）。ほかの人の症状名は混ぜない。"""
+    return [r[0] for r in conn.execute(
+        """
+        SELECT i.symptom FROM symptom_items i JOIN symptom_logs l ON l.id = i.symptom_log_id
+        WHERE l.user_id = %s
+        GROUP BY 1 ORDER BY count(*) DESC, 1
+        """, (user_id,)).fetchall()]
+
+
 def insert_symptom_items(conn, symptom_log_id: int, items: dict[str, int]) -> int:
     """症状ごとの3段階（0=なし 1=ちょっと 2=ひどい）を入れる。"""
     for symptom, level in items.items():
@@ -29,19 +62,19 @@ def insert_symptom_items(conn, symptom_log_id: int, items: dict[str, int]) -> in
     return len(items)
 
 
-def insert_symptom(conn, *, symptoms: list[str], severity: int | None,
+def insert_symptom(conn, *, user_id: int, symptoms: list[str], severity: int | None,
                    note: str | None = None, recorded_at: datetime | None = None,
                    medication_status: str = "unknown", medicine_name: str | None = None,
                    medicine_taken_at: datetime | None = None) -> int:
     row = conn.execute(
         """
         INSERT INTO symptom_logs
-            (recorded_at, symptoms, severity, note,
+            (user_id, recorded_at, symptoms, severity, note,
              medication_status, medicine_name, medicine_taken_at)
-        VALUES (COALESCE(%s, now()), %s, %s, %s, %s, %s, %s)
+        VALUES (%s, COALESCE(%s, now()), %s, %s, %s, %s, %s, %s)
         RETURNING id
         """,
-        (recorded_at, symptoms, severity, note,
+        (user_id, recorded_at, symptoms, severity, note,
          medication_status, medicine_name, medicine_taken_at),
     ).fetchone()
     return row[0]

@@ -64,14 +64,14 @@ def check_recorded_at(recorded_at: datetime | None, now: datetime | None = None)
         raise ValueError(f"1年より前の時刻は記録できません（年を確かめる）: {recorded_at.astimezone(TZ):%Y-%m-%d %H:%M}")
 
 
-def record_symptom(conn, *, latitude: float, longitude: float,
+def record_symptom(conn, *, user_id: int, latitude: float, longitude: float,
                    items: dict[str, int] | None = None,
                    symptoms: list[str] | None = None, severity: int | None = None,
                    note: str | None = None,
                    recorded_at: datetime | None = None,
                    medication_status: str = "unknown", medicine_name: str | None = None,
                    medicine_taken_at: datetime | None = None) -> dict[str, Any]:
-    """症状を1件入れ、その時点の気象も保存する。
+    """症状を1件、user_id の人の分として入れ、その時点の気象も保存する。
 
     症状は先にコミットするので、気象の取得が失敗・時間切れになっても症状は残る。
     items は症状ごとの3段階（0=なし 1=ちょっと 2=ひどい）。symptoms は省略すると、items のうち 1 以上の名前になる。
@@ -82,7 +82,7 @@ def record_symptom(conn, *, latitude: float, longitude: float,
     if symptoms is None:
         symptoms = [k for k, v in items.items() if v > 0]
     log_id = repository.insert_symptom(
-        conn, symptoms=symptoms, severity=severity, note=note, recorded_at=recorded_at,
+        conn, user_id=user_id, symptoms=symptoms, severity=severity, note=note, recorded_at=recorded_at,
         medication_status=medication_status, medicine_name=medicine_name,
         medicine_taken_at=medicine_taken_at)
     repository.insert_symptom_items(conn, log_id, items)
@@ -127,8 +127,13 @@ def main() -> None:
 
     cfg = get_config()
     with repository.connect(cfg.database_url) as conn:
+        try:
+            user_id = repository.resolve_user_id(conn, cfg.user_id)
+        except LookupError as e:
+            raise SystemExit(str(e)) from None
         result = record_symptom(
             conn,
+            user_id=user_id,
             items=items,
             symptoms=[s.strip() for s in a.symptoms.split(",") if s.strip()] if a.symptoms else None,
             severity=a.severity,

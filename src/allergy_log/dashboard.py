@@ -25,7 +25,7 @@ from psycopg.rows import dict_row
 from .config import TZ, get_config, load_dotenv, parse_jst, today_jst
 from .parse import ModelNotFound, parse_text
 from .record import check_recorded_at, record_symptom, validate
-from .repository import connect
+from .repository import connect, known_symptoms, resolve_user_id
 
 load_dotenv()  # DASHBOARD_PORT を .env でも変えられるように、読む前に読み込む
 
@@ -74,7 +74,7 @@ def page() -> tuple[bytes, str]:
            "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
     return body, csp
 
-# 画面（今日のカードと毎日の表）で使う列だけを返す
+# 画面（今日のカードと毎日の表）で使う列だけを返す。症状は %(user_id)s の人の分だけ（天気は地点のものなので共有）
 DAILY_SQL = """
 WITH days AS (
     SELECT generate_series(%(start)s::date, %(today)s::date, interval '1 day')::date AS day
@@ -83,6 +83,7 @@ items AS (  -- 日ごと・症状ごとの、いちばん重い段階
     SELECT day, jsonb_object_agg(symptom, lv) AS levels
     FROM (SELECT (l.recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, i.symptom, max(i.level) AS lv
           FROM symptom_items i JOIN symptom_logs l ON l.id = i.symptom_log_id
+          WHERE l.user_id = %(user_id)s
           GROUP BY 1, 2) x
     GROUP BY day
 )
@@ -103,6 +104,7 @@ RECENT_SQL = """
 SELECT id, recorded_at, (recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, levels, max_level, medication_status, note,
        weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5
 FROM symptom_with_weather
+WHERE user_id = %(user_id)s
 ORDER BY recorded_at DESC
 LIMIT 4
 """
@@ -116,8 +118,8 @@ def _json_default(o):
     raise TypeError(type(o))
 
 
-def summary(conn, period: str) -> dict:
-    """period: "month"（今月1日から）か、日数（"14"・"30"・"90"）。"""
+def summary(conn, user_id: int, period: str) -> dict:
+    """user_id の人の症状と、地点の天気を返す。period: "month"（今月1日から）か、日数（"14"・"30"・"90"）。"""
     today = today_jst()
     if period == "month":
         start = today.replace(day=1)
@@ -125,10 +127,9 @@ def summary(conn, period: str) -> dict:
         start = date.fromordinal(today.toordinal() - (max(7, min(365, int(period))) - 1))
     days = (today - start).days + 1
     with conn.cursor(row_factory=dict_row) as cur:
-        daily = cur.execute(DAILY_SQL, {"start": start, "today": today}).fetchall()
-        recent = cur.execute(RECENT_SQL).fetchall()
-        names = [r["symptom"] for r in cur.execute(
-            "SELECT symptom FROM symptom_items GROUP BY 1 ORDER BY count(*) DESC, 1").fetchall()]
+        daily = cur.execute(DAILY_SQL, {"start": start, "today": today, "user_id": user_id}).fetchall()
+        recent = cur.execute(RECENT_SQL, {"user_id": user_id}).fetchall()
+    names = known_symptoms(conn, user_id)
     return {"days": days, "daily": daily, "recent": recent, "symptoms": names}
 
 
@@ -136,6 +137,7 @@ class Handler(BaseHTTPRequestHandler):
     database_url = ""
     latitude = 0.0
     longitude = 0.0
+    user_id: int | None = None  # .env の ALLERGY_LOG_USER_ID。None なら users の1人だけの人（resolve_user_id）
     timeout = 15  # 送ってこない・遅い接続で、スレッドが居座り続けないように（秒）
     # Server ヘッダーに Python の版を出さない
     server_version = "allergy-log"
@@ -173,7 +175,11 @@ class Handler(BaseHTTPRequestHandler):
                 period = "month"
             try:
                 with connect(self.database_url, connect_timeout=5) as conn:
-                    data = summary(conn, period)
+                    data = summary(conn, resolve_user_id(conn, self.user_id), period)
+            except LookupError as e:  # 人が決まらない（.env の ALLERGY_LOG_USER_ID を確かめる）
+                self._send(500, json.dumps({"error": str(e)}, ensure_ascii=False).encode(),
+                           "application/json; charset=utf-8")
+                return
             except psycopg.Error as e:
                 msg = {"error": "DB に繋がりません（docker compose up -d を確かめる）", "detail": type(e).__name__}
                 self._send(500, json.dumps(msg, ensure_ascii=False).encode(), "application/json; charset=utf-8")
@@ -211,12 +217,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             with connect(self.database_url, connect_timeout=5) as conn:
+                user_id = resolve_user_id(conn, self.user_id)  # 画面は、この人として読み書きする（段階6でログインに替える）
                 if path == "/api/parse":
                     text = str(body.get("text", "")).strip()[:500]
                     if not text:
                         return self._json(400, {"error": "文が空です"})
-                    known = [r[0] for r in conn.execute(
-                        "SELECT symptom FROM symptom_items GROUP BY 1 ORDER BY count(*) DESC").fetchall()]
+                    known = known_symptoms(conn, user_id)
                     if not LLM_SLOT.acquire(blocking=False):
                         return self._json(429, {"error": "読み取り中です。終わってから、もう一度試してください"})
                     try:
@@ -248,9 +254,11 @@ class Handler(BaseHTTPRequestHandler):
                     except (ValueError, TypeError) as e:
                         return self._json(400, {"error": str(e)})
                     note = (str(body.get("note")).strip()[:200] or None) if body.get("note") else None
-                    result = record_symptom(conn, items=items, medication_status=med, note=note,
+                    result = record_symptom(conn, user_id=user_id, items=items, medication_status=med, note=note,
                                             recorded_at=recorded_at, latitude=self.latitude, longitude=self.longitude)
                     return self._json(200, result)
+        except LookupError as e:
+            return self._json(500, {"error": str(e)})
         except psycopg.Error as e:
             return self._json(500, {"error": "DB に繋がりません（docker compose up -d を確かめる）", "detail": type(e).__name__})
         self._send(404, b"not found", "text/plain")
@@ -263,6 +271,7 @@ def main() -> None:
     cfg = get_config()
     Handler.database_url = cfg.database_url
     Handler.latitude, Handler.longitude = cfg.latitude, cfg.longitude
+    Handler.user_id = cfg.user_id
     page()  # <script>・<style> の数がおかしければ、起動の時点で止める
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"dashboard: http://{HOST}:{PORT}")

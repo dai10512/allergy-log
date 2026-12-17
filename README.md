@@ -38,8 +38,23 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/004_hourly_weather.sql
 ```
 
+`005_users.sql`（人ごとの記録）は、今ある記録に `user_id` を付けるので、先にバックアップを取ってから流す。バックアップはリポジトリの外に置く（`.gitignore` で `*.dump` は除外済みだが、健康の記録なので中に置かない）。
+
+```sh
+docker compose exec -T db pg_dump -U allergy -d allergy_log -Fc > "$TMPDIR/allergy_log_before_step3.dump"
+docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/005_users.sql
+# 戻すとき（005 を流す前の状態にする）：
+#   docker compose exec -T db dropdb -U allergy allergy_log && docker compose exec -T db createdb -U allergy allergy_log
+#   docker compose exec -T db pg_restore -U allergy -d allergy_log --no-owner < "$TMPDIR/allergy_log_before_step3.dump"
+```
+
+流したあとは、ダッシュボード・MCP サーバーを再起動する（古いコードのままだと、記録の INSERT が `user_id` の NOT NULL で失敗する）。
+
 ## テーブル
 
+- `users`：使う人（`id`・`name`・`created_at`）。最初の1人 `owner` を `005_users.sql` が作る。本名・メールは入れない。段階4（認証）でログインの相手を結び付ける列を足す
+  - **人ごとに分かれるのは症状だけ**：`symptom_logs.user_id`（必須）。`symptom_items`・`weather_snapshots` は記録1件にぶら下がるので、たどれば人ごと。`daily_weather`・`hourly_weather` は地点の天気なので共有
+  - 画面・CLI・MCP・Lambda は、いつも1人の分だけを読み書きする。どの人かは `.env` の `ALLERGY_LOG_USER_ID`（`users.id`）。書かなければ、`users` が1人だけのときその人（2人以上なら止まる）。今は書かなくてよい
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）と、薬を飲む前か後か（`medication_status` = before / after / none / unknown、任意で `medicine_name`・`medicine_taken_at`）
 - `symptom_items`：症状ごとの3段階（`level` 0=なし 1=ちょっと 2=ひどい）。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
   - 既存の DB には `db/init/002_symptom_items.sql` を1回流す（上の「既存の DB にあとから足すとき」）
@@ -53,6 +68,8 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 データの取り先：天気・PM2.5 は Open-Meteo（キー不要。Forecast API と Air Quality API）。花粉は Google Pollen API（キーと課金が必要）なので、今は列だけ用意している。
 
 ## 集計 SQL の例
+
+下の例は全員の分をまとめて見る。人が2人以上になったら、`WHERE user_id = 1` のように絞る（`symptom_with_weather` にも `user_id` がある）。
 
 症状ごとに、段階（なし／ちょっと／ひどい）別の気象の平均を見る：
 
@@ -130,9 +147,9 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 
 | ファイル | 役割 | 依存 |
 |---|---|---|
-| `config.py` | 環境変数（ローカルは `.env`）から DB の接続先と地点を読む。日本時間の扱い | なし |
+| `config.py` | 環境変数（ローカルは `.env`）から DB の接続先・地点・人（`ALLERGY_LOG_USER_ID`）を読む。日本時間の扱い | なし |
 | `weather.py` | Open-Meteo から気象と PM2.5 を取る（記録した時刻・日ごと・1時間ごと） | 標準ライブラリと `config.py` |
-| `repository.py` | Postgres への接続（タイムゾーンを日本時間に固定）と INSERT / UPSERT | psycopg |
+| `repository.py` | Postgres への接続（タイムゾーンを日本時間に固定）と INSERT / UPSERT。今の人を決める `resolve_user_id`・人ごとの症状名 `known_symptoms` | psycopg |
 | `record.py` | 上をつなぐ `record_symptom()` と CLI | 上の3つ |
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
 | `daily.py` | 日ごとと1時間ごとの天気を `daily_weather`・`hourly_weather` に貯める（1日1回） | `weather.py`・`repository.py` |
@@ -191,6 +208,8 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 | `list_symptoms` | これまでの症状名（よく使う順）。表記ゆれで別の症状にならないよう、記録の前に見る |
 | `get_records` | 直近 `days` 日（7〜365、既定14）の、日ごとの朝7時の天気（天気・気温・湿度・風速・16方位・風力・PM2.5）・1日の雨・症状ごとのいちばん重い段階・予報の印と、最近の記録 |
 
+道具は、今の人（`ALLERGY_LOG_USER_ID`、なければ `users` の1人だけの人）の分だけを読み書きする。段階4からは認証した人にする（`mcp_server._user_id` の TODO）。
+
 入力の確かめ（段階 0〜2、未来・1年より前の時刻を弾く、症状名30文字・メモ200文字まで）は画面と同じ。DB のエラーは種類の名前だけを返す。
 
 試験の動かし方：
@@ -206,6 +225,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server  # stdio で起動（s
 docker compose exec -T db createdb -U allergy allergy_log_test
 for f in db/init/00*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
 ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_stdio -v
+ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_users -v   # 2人の記録が混ざらないこと（天気は取らない）
 docker compose exec -T db dropdb -U allergy allergy_log_test
 ```
 

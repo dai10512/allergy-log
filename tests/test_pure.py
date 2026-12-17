@@ -9,8 +9,9 @@ import unittest
 from datetime import datetime, timedelta
 
 from allergy_log.parse import normalize_parsed
-from allergy_log.config import TZ
+from allergy_log.config import TZ, parse_user_id
 from allergy_log.record import check_recorded_at, parse_items, validate
+from allergy_log.repository import choose_user_id
 from allergy_log.weather import at_hour, daily_mean, weather_text
 
 
@@ -150,3 +151,34 @@ class NormalizeParsedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParseUserIdTest(unittest.TestCase):
+    def test_empty_is_none(self):
+        self.assertIsNone(parse_user_id(None))
+        self.assertIsNone(parse_user_id("  "))
+
+    def test_value(self):
+        self.assertEqual(parse_user_id(" 2 "), 2)
+
+    def test_rejects_bad(self):
+        for bad in ("0", "-1", "abc", "1.5"):
+            with self.assertRaises(SystemExit, msg=bad):
+                parse_user_id(bad)
+
+
+class ChooseUserIdTest(unittest.TestCase):
+    def test_single_user_when_not_configured(self):
+        self.assertEqual(choose_user_id(None, [1]), 1)
+
+    def test_configured_must_exist(self):
+        self.assertEqual(choose_user_id(2, [1, 2]), 2)
+        with self.assertRaises(LookupError):
+            choose_user_id(3, [1, 2])
+
+    def test_ambiguous_or_empty_stops(self):
+        # 2人以上で指定がないときは、取り違えないように止める
+        with self.assertRaises(LookupError):
+            choose_user_id(None, [1, 2])
+        with self.assertRaises(LookupError):
+            choose_user_id(None, [])

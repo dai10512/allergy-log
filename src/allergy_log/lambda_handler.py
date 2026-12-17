@@ -1,7 +1,8 @@
 """将来 AWS Lambda に載せるときの入り口（まだ使わない。形の見本）。
 
 event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": "朝から"}
-環境変数: DATABASE_URL（または POSTGRES_*）, LOCATION_LAT, LOCATION_LON
+環境変数: DATABASE_URL（または POSTGRES_*）, LOCATION_LAT, LOCATION_LON, ALLERGY_LOG_USER_ID（users が2人以上なら必須）
+人は今は環境変数から決める。Function URL に認証を付けるとき（docs/TODO.md の (9)）に、ログインした人に替える
 タイムアウトは、天気の取得（最大30秒×2）を見込んで長めにする。症状は天気より先にコミットされる。
 """
 from __future__ import annotations
@@ -34,8 +35,10 @@ def handler(event, context):
 
     conn = _connection(cfg.database_url)
     try:
+        user_id = repository.resolve_user_id(conn, cfg.user_id)
         result = record_symptom(
             conn,
+            user_id=user_id,
             items=items,
             symptoms=event.get("symptoms"),
             severity=severity,

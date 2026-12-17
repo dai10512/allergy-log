@@ -43,6 +43,22 @@ class Config:
     database_url: str
     latitude: float
     longitude: float
+    # 記録を読み書きする人（users.id）。None なら、users が1人だけのときその人（repository.resolve_user_id）
+    # 段階4（認証）からは、MCP の HTTP ではログインした人を使う。ここは CLI・ダッシュボード・stdio 用
+    user_id: int | None = None
+
+
+def parse_user_id(text: str | None) -> int | None:
+    """ALLERGY_LOG_USER_ID を読む。空なら None。1 以上の整数でなければ止める。"""
+    if text is None or not text.strip():
+        return None
+    try:
+        value = int(text.strip())
+    except ValueError:
+        raise SystemExit(f"ALLERGY_LOG_USER_ID は users.id（1 以上の整数）: {text}") from None
+    if value < 1:
+        raise SystemExit(f"ALLERGY_LOG_USER_ID は users.id（1 以上の整数）: {text}")
+    return value
 
 
 DUMMY_PASSWORD = "change-me"  # env.example のダミー。このままでは動かさない
@@ -66,4 +82,5 @@ def get_config() -> Config:
         database_url=url,
         latitude=float(os.environ["LOCATION_LAT"]),
         longitude=float(os.environ["LOCATION_LON"]),
+        user_id=parse_user_id(os.environ.get("ALLERGY_LOG_USER_ID")),
     )
