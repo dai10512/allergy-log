@@ -51,8 +51,8 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 | 1 | ✅ | クラウドの MCP の土台を作り、手元で試験する（ローカルの Claude Code には登録しない）。`mcp_server.py`：`record_symptom`・`list_symptoms`・`get_records`。stdio で起動し、使い捨ての DB `allergy_log_test` で通しの試験（`tests/integration/test_mcp_stdio.py`）。`mcp==2.3.0` に固定 | ➖ なし |
 | 2 | ✅ | MCP を HTTP（Streamable HTTP）で動かす。`mcp_server.py --http`（または `MCP_TRANSPORT=http`）で `http://127.0.0.1:8766/mcp`（`MCP_PORT`）。`127.0.0.1` だけで待ち受け、Host・Origin をこのポートだけに絞る。stateless・JSON 応答。認証を入れる場所は `run_http` の TODO。通しの試験 `tests/integration/test_mcp_http.py` | ➖ なし |
 | 3 | ✅ | `users` 表を作り、記録に `user_id` を付ける（`db/init/005_users.sql`。今の記録は `owner` の分として埋めた）。画面・CLI・MCP・Lambda は `.env` の `ALLERGY_LOG_USER_ID`（なければ1人だけの人）の分だけを読み書きする。天気の表は地点のものなので共有。通しの試験 `tests/integration/test_users.py`（2人の記録が混ざらない） | ➖ なし |
-| 4 | ⏸️ | OAuth で、自分だけが使えるようにする。`users` にログインの相手（IdP の subject など）の列を足し、MCP の道具の人を `mcp_server._user_id` でトークンから決める | ⚠️ OAuth の方式（自前の認可サーバーか、外部の IdP か） |
-| 5 | ⏸️ | トンネルで公開し、claude.ai のカスタムコネクタに登録する | ⚠️ トンネルの方式（Cloudflare Tunnel など）／⚠️ 健康の記録を claude.ai に渡してよいか |
+| 4 | ⏸️ | 自分だけが使えるようにする。**おすすめは、まず固定の鍵**：長いランダムな鍵を `.env` に置き、MCP の HTTP で `Authorization: Bearer <鍵>` を確かめる（`run_http` の TODO）。鍵から `users` の人を決める（`mcp_server._user_id`）。claude.ai のカスタムコネクタは「リクエストヘッダー」に固定の鍵を入れられる（[ヘルプ](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)）。複数の人で使うときに OAuth（`users` に IdP の subject の列を足す）へ替える | ⚠️ 方式：固定の鍵（おすすめ・1人用）か OAuth か。**2026-12-17 時点で返事待ち** |
+| 5 | ⏸️ | トンネルで公開し、claude.ai のカスタムコネクタに登録する。claude.ai は Anthropic のサーバーから接続してくるので、公開の HTTPS の URL が要り、ポート番号付きの URL は使えない。公開するときは `transport_security()` の許可するホストにトンネルのホスト名を足す | ⚠️ トンネルの方式（Cloudflare Tunnel など）／⚠️ 健康の記録を claude.ai に渡してよいか |
 | 6 | ⏸️ | 画面（ダッシュボード）にも同じログインを付ける | ➖ なし |
 | 7 | ⏸️ | 運用：launchd での自動起動・毎日の天気の取得・暗号化したバックアップ（下の「要相談」の自動起動・(12) と合わせる） | ➖ なし |
 | 8 | ⏸️ | 必要なら AWS に移す（下の「要相談」の (9)） | ➖ なし |
