@@ -52,7 +52,7 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 | 2 | ✅ | MCP を HTTP（Streamable HTTP）で動かす。`mcp_server.py --http`（または `MCP_TRANSPORT=http`）で `http://127.0.0.1:8766/mcp`（`MCP_PORT`）。`127.0.0.1` だけで待ち受け、Host・Origin をこのポートだけに絞る。stateless・JSON 応答。通しの試験 `tests/integration/test_mcp_http.py` | ➖ なし |
 | 3 | ✅ | `users` 表を作り、記録に `user_id` を付ける（`db/init/005_users.sql`。今の記録は `owner` の分として埋めた）。画面・CLI・MCP・Lambda は `.env` の `ALLERGY_LOG_USER_ID`（なければ1人だけの人）の分だけを読み書きする。天気の表は地点のものなので共有。通しの試験 `tests/integration/test_users.py`（2人の記録が混ざらない） | ➖ なし |
 | 4 | 🟡 | 自分だけが使えるようにする（**Amazon Cognito＋Google でログイン**。2026-12-17 に固定の鍵から変更）。MCP の HTTP は、Cognito のアクセストークンを確かめるリソースサーバーになる（`src/allergy_log/auth.py`。JWKS での RS256 の署名・`iss`・期限・`token_use=access`・`client_id`・スコープ）。トークンの `sub` を `users.cognito_sub`（`db/init/006_users_cognito.sql`）で引き、登録した人の分だけを読み書きする（Google でログインできても、登録していない人は 401）。SDK の `AuthSettings` で、401 の `WWW-Authenticate` と `/.well-known/oauth-protected-resource/mcp`（Cognito の場所・スコープ）を出す。`.env` の `COGNITO_*` がなければ HTTP では起動しない。固定の鍵（`MCP_API_KEY`）は外した。✅ コード・ユニットテスト／✅ Terraform（`infra/cognito/`。コードだけ、未 apply）／⚠️ 通しの試験（作り物の Cognito。DB つきは未実行）／⏸️ 下の「段階4：AWS・Google の用意」（実行前に確認） | ⚠️ 下の「段階4：AWS・Google の用意」の各項目 |
-| 5 | ⏸️ | トンネルで公開し、claude.ai のカスタムコネクタに登録する。claude.ai は Anthropic のサーバーから接続してくるので、公開の HTTPS の URL が要り、ポート番号付きの URL は使えない。公開するときは `transport_security()` の許可するホストにトンネルのホスト名を足す | ⚠️ トンネルの方式（Cloudflare Tunnel など）／⚠️ 健康の記録を claude.ai に渡してよいか |
+| 5 | ⏸️ | トンネルで公開し、claude.ai のカスタムコネクタに登録する。claude.ai は Anthropic のサーバーから接続してくるので、公開の HTTPS の URL が要り、ポート番号付きの URL は使えない。✅ 下ごしらえ：`.env` の `MCP_PUBLIC_URL` を公開の https の URL（パスは `/mcp`）にすると、そのホスト名だけを Host・Origin の許可に足す（`public_host()`。`*` は使わない） | ⚠️ トンネルの方式（Cloudflare Tunnel など）／⚠️ 健康の記録を claude.ai に渡してよいか |
 | 6 | ⏸️ | 画面（ダッシュボード）にも同じログイン（Cognito＋Google）を付ける | ➖ なし |
 | 7 | ⏸️ | 運用：launchd での自動起動・毎日の天気の取得・暗号化したバックアップ（下の「要相談」の自動起動・(12) と合わせる） | ➖ なし |
 | 8 | ⏸️ | 必要なら AWS に移す（下の「要相談」の (9)） | ➖ なし |
@@ -74,7 +74,7 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 | 8 | ⏸️ | Cognito の側でも、自分以外の Google のアカウントでユーザーが作られないようにするか（Pre sign-up の Lambda でメールを絞るなど）。今は、作られても MCP の側で 401 になる | ⚠️ 入れるかどうか |
 
 - ⚠️ 段階5で確かめる：claude.ai が Cognito の OIDC の設定（`/.well-known/openid-configuration`）を読んでログインまで進めるか。Cognito の設定には `code_challenge_methods_supported` が載っていない場合があり、PKCE を必須にするクライアントだと止まるかもしれない
-- ⚠️ 段階5で確かめる：トンネルで公開したら、`.env` の `MCP_PUBLIC_URL` を公開の URL にする（メタデータの `resource` がこれになる）
+- ⚠️ 段階5で確かめる：トンネルで公開したら、`.env` の `MCP_PUBLIC_URL` を公開の URL にする（メタデータの `resource` と、Host・Origin の許可がこれになる）
 
 ## 要相談（まだ手を付けていない）
 

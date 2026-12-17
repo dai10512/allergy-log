@@ -276,7 +276,7 @@ MCP クライアント（claude.ai）──①──▶ MCP サーバー：401 �
 | `COGNITO_USER_POOL_ID` | `ap-northeast-1_AbCdEf123` | ユーザープールの ID |
 | `COGNITO_CLIENT_IDS` | `1a2b3c...` | 受け付けるアプリクライアントの ID（カンマ区切りで複数可） |
 | `COGNITO_SCOPE` | `allergy-log/mcp` | このサーバー用のスコープ（Cognito のリソースサーバーで作る） |
-| `MCP_PUBLIC_URL` | `https://<公開の名前>/mcp` | 任意。外から見た、この MCP サーバーの URL（既定 `http://127.0.0.1:<ポート>/mcp`。段階5で公開の URL にする） |
+| `MCP_PUBLIC_URL` | `https://<公開の名前>/mcp` | 任意。外から見た、この MCP サーバーの URL（既定 `http://127.0.0.1:<ポート>/mcp`。段階5で公開の URL にする。https なら、そのホスト名も Host・Origin の許可に足す。パスは `/mcp`） |
 
 - AWS・Google 側の用意（ユーザープール・Google の OAuth クライアントなど）は [`docs/TODO.md`](docs/TODO.md) の段階4にまとめている
 

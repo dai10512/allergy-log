@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import psycopg
 from pydantic import Field, StrictInt
@@ -351,17 +352,41 @@ def parse_port(text: str | None, default: int = DEFAULT_MCP_PORT) -> int:
     return port
 
 
-def transport_security(port: int) -> TransportSecuritySettings:
+def public_host(public_url: str | None) -> str | None:
+    """MCP_PUBLIC_URL（外から見た URL）が公開の https なら、その Host（例：mcp.example.com）。手元の URL なら None。
+
+    トンネル（段階5）は、外から来た要求の Host を公開の名前のまま渡してくるので、その名前も通す必要がある。
+    パスは、このサーバーの HTTP_PATH と同じにする（トンネルはパスを書き換えずに渡す前提。違うと道具が見つからない）。
+    """
+    if not public_url:
+        return None
+    parts = urlsplit(public_url)
+    if parts.scheme != "https":
+        return None  # http://127.0.0.1 など（auth.parse_settings が、手元の http だけを許している）
+    if parts.username is not None or parts.password is not None or not parts.hostname:
+        raise SystemExit(f"MCP_PUBLIC_URL に、ユーザー名やパスワードを入れない: {public_url}")
+    if parts.path != HTTP_PATH:
+        raise SystemExit(f"MCP_PUBLIC_URL のパスは {HTTP_PATH} にする（例: https://<公開の名前>{HTTP_PATH}）: {public_url}")
+    return parts.netloc.lower()
+
+
+def transport_security(port: int, public_url: str | None = None) -> TransportSecuritySettings:
     """DNS リバインディング対策。Host は 127.0.0.1・localhost のこのポートだけ、Origin も同じだけを許す。
 
     SDK は 127.0.0.1 で待ち受けると、どのポートでも通す設定（127.0.0.1:*）を自動で入れるので、ポートまで絞って渡す。
-    Origin がない要求（ブラウザ以外のクライアント）は SDK が通す。段階5で公開するときは、公開する名前（トンネルのホスト名）を足す。
+    Origin がない要求（ブラウザ以外のクライアント）は SDK が通す。
+    公開するとき（段階5。MCP_PUBLIC_URL が https）は、その名前（トンネルのホスト名）だけを足す。* は使わない。
     """
     hosts = [f"127.0.0.1:{port}", f"localhost:{port}"]
+    origins = [f"http://{h}" for h in hosts]
+    public = public_host(public_url)
+    if public:
+        hosts.append(public)
+        origins.append(f"https://{public}")
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=hosts,
-        allowed_origins=[f"http://{h}" for h in hosts],
+        allowed_origins=origins,
     )
 
 
@@ -392,7 +417,7 @@ def run_http(port: int, cs: CognitoSettings) -> None:
     server = create_server(auth=auth_settings(cs), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub))
     print(f"MCP（Streamable HTTP・Cognito の認証あり）: http://{HTTP_HOST}:{port}{HTTP_PATH}", file=sys.stderr)
     server.run("streamable-http", host=HTTP_HOST, port=port, streamable_http_path=HTTP_PATH,
-               stateless_http=True, json_response=True, transport_security=transport_security(port))
+               stateless_http=True, json_response=True, transport_security=transport_security(port, cs.resource_url))
 
 
 def main() -> None:
