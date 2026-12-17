@@ -106,9 +106,16 @@ def set_user_area(conn, user_id: int, area_id: int) -> None:
     conn.execute("UPDATE users SET area_id = %s WHERE id = %s", (area_id, user_id))
 
 
-def has_daily_weather(conn, area_id: int) -> bool:
-    return conn.execute("SELECT EXISTS (SELECT 1 FROM daily_weather WHERE area_id = %s)",
-                        (area_id,)).fetchone()[0]
+def has_weather_since(conn, area_id: int, since) -> bool:
+    """その地域の天気が since（日付）までさかのぼって、日ごと・1時間ごとの両方にあるか。
+
+    住まいの登録で過去の天気を取るかを決める。毎日の取得は直近3日だけなので、初回の取得が失敗・一部欠けたら、ここで取り直す。
+    """
+    return conn.execute(
+        """
+        SELECT EXISTS (SELECT 1 FROM daily_weather WHERE area_id = %(a)s AND date <= %(d)s)
+           AND EXISTS (SELECT 1 FROM hourly_weather WHERE area_id = %(a)s AND time < (%(d)s::date + 1)::timestamptz)
+        """, {"a": area_id, "d": since}).fetchone()[0]
 
 
 def known_symptoms(conn, user_id: int) -> list[str]:

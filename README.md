@@ -71,6 +71,7 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 - `areas`：住まいの地域（`007`）。市区町村（政令市は区）までで、細かい住所は持たない。`code`（全国地方公共団体コード）・`name`（例：神奈川県横浜市港北区）・役所の座標。`users.area_id` が人の住まい（NULL は未登録で、天気を取らない）。`id=1` の「既定の地点（.env）」だけは座標を持たず、`.env` の `LOCATION_LAT`・`LOCATION_LON` で天気を取る（`007` より前からの人と天気）
   - 登録は MCP の `set_home_area`（claude.ai で「住まいは港北区」と言う）。名前は国土地理院の市区町村の一覧（`src/allergy_log/municipalities.txt`）と照らし、座標は国土地理院の住所検索で引く。同じ名前が2つ以上（府中市・港区など）や、政令市の名前だけ（横浜市）なら、候補を返して聞き返す
   - 精度：天気（Open-Meteo の日本は気象庁 MSM）の格子が約5km、PM2.5 は約45km なので、市区町村より細かくしても値はほぼ変わらない
+  - 天気は住まいの地域ごとに1本なので、引っ越して登録し直すと、画面や `get_records` の過去の日も新しい地域の天気と並ぶ（症状の記録時点の天気 `weather_snapshots` はそのまま）
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）と、薬を飲む前か後か（`medication_status` = before / after / none / unknown、任意で `medicine_name`・`medicine_taken_at`）
 - `symptom_items`：症状ごとの3段階（`level` 0=なし 1=ちょっと 2=ひどい）。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
   - 既存の DB には `db/init/002_symptom_items.sql` を1回流す（上の「既存の DB にあとから足すとき」）

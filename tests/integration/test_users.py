@@ -46,6 +46,7 @@ class UserIsolationTest(unittest.TestCase):
         self.conn.rollback()
         self.conn.execute("UPDATE users SET area_id = NULL WHERE id = %s", (self.other,))
         self.conn.execute("DELETE FROM daily_weather WHERE area_id IN (SELECT id FROM areas WHERE code = '14109')")
+        self.conn.execute("DELETE FROM hourly_weather WHERE area_id IN (SELECT id FROM areas WHERE code = '14109')")
         self.conn.execute("DELETE FROM areas WHERE code = '14109'")
         self.conn.execute("DELETE FROM symptom_logs WHERE user_id IN (%s, %s)", (self.owner, self.other))
         self.conn.execute("DELETE FROM users WHERE id = %s", (self.other,))
@@ -107,7 +108,9 @@ class UserIsolationTest(unittest.TestCase):
 
     def test_home_area(self):
         from allergy_log import area, mcp_server, repository
-        from allergy_log.config import today_jst
+        from datetime import datetime, time, timedelta
+
+        from allergy_log.config import TZ, today_jst
 
         calls = []
 
@@ -117,7 +120,12 @@ class UserIsolationTest(unittest.TestCase):
                                  "humidity_mean", "wind_speed_max", "wind_direction_dominant", "pm2_5_mean",
                                  "at7_weather_code", "at7_weather_text", "at7_temperature", "at7_humidity",
                                  "at7_wind_speed", "at7_wind_direction", "at7_pm2_5"))
-            n = repository.upsert_daily_weather(conn, area_id, [{**row, "date": today_jst(), "at7_temperature": 12.5}])
+            old = today_jst() - timedelta(days=past_days - 1)
+            n = repository.upsert_daily_weather(conn, area_id, [{**row, "date": today_jst(), "at7_temperature": 12.5},
+                                                                {**row, "date": old}])
+            hour = dict.fromkeys(("weather_code", "temperature", "humidity", "precipitation", "wind_speed",
+                                  "wind_direction", "pressure", "pm2_5", "pm10"))
+            repository.upsert_hourly_weather(conn, area_id, [{**hour, "time": datetime.combine(old, time(7), TZ)}])
             conn.commit()
             return n
 
@@ -127,7 +135,7 @@ class UserIsolationTest(unittest.TestCase):
 
         with self.assertRaises(area.AreaError):  # 同じ名前が2つ → 候補つきで断る
             set_area("府中市")
-        self.assertEqual(set_area("港北区"), {"home_area": "神奈川県横浜市港北区", "weather_days_saved": 1})
+        self.assertEqual(set_area("港北区"), {"home_area": "神奈川県横浜市港北区", "weather_days_saved": 2})
         self.assertEqual(calls, [(35.519, 139.633, 92)])
         self.assertEqual(set_area("横浜市港北区"), {"home_area": "神奈川県横浜市港北区"})  # 2回目は天気を取り直さない
         self.assertEqual(len(calls), 1)
