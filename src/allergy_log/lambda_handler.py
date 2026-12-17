@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from . import repository
 from .config import get_config, parse_jst
-from .record import record_symptom, validate
+from .record import check_recorded_at, record_symptom, validate
 
 _conn = None  # 同じ実行環境が再利用される間は、接続を使い回す
 
@@ -27,6 +27,7 @@ def handler(event, context):
         medication_status = event.get("medication_status", "unknown")
         validate(items, medication_status)
         recorded_at = parse_jst(event["recorded_at"]) if event.get("recorded_at") else None
+        check_recorded_at(recorded_at)
         severity = int(event["severity"]) if event.get("severity") else None
     except (ValueError, TypeError) as e:
         return {"statusCode": 400, "error": str(e)}

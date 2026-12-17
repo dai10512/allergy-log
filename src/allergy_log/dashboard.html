@@ -70,6 +70,8 @@
   .strong { font-weight: 700; color: var(--wind); }
   .dir { display: block; font-size: 9px; color: var(--muted); letter-spacing: -0.5px; }
   .strong-rain { font-weight: 700; color: var(--rain); }
+  td.fc, td.fc .strong, td.fc .strong-rain, td.fc .arrow { color: var(--muted); }  /* 予報の値（その日のうちに取ったもの） */
+  td.fc .wx { opacity: .55; }
   .face { font-size: 18px; line-height: 1; }
   td.symcell { border-radius: 6px; }
   .blank { color: var(--line); font-weight: 700; }
@@ -131,7 +133,7 @@
     <div class="say">
       <div class="say-box">
         <textarea id="say" rows="1" maxlength="500" aria-label="話しかけて記録"
-                  placeholder="症状を話しかけて記録" title="例：目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ"></textarea>
+                  placeholder="症状を話しかけて記録" title="例：目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ（Enter で読み取る・Shift+Enter で改行）"></textarea>
         <button class="mic" id="mic" type="button" hidden title="声で入力">🎤</button>
       </div>
       <button class="primary" id="read" type="button">読み取る</button>
@@ -148,7 +150,7 @@
       <button class="more" id="more" aria-pressed="false">＋ PM2.5・気温</button>
     </div>
     <div class="table-wrap"><table id="days"></table></div>
-    <p class="muted" style="font-size:11px;margin:8px 0 0">日付は右へ進み、同じ日は縦の1列。🧭 の矢印は風が流れていく向き（↓ は北から吹く風）。太字は強い風（6 m/s 以上）・多い雨（5 mm 以上）。顔は 🙂 なし・😣 ちょっと・😫 ひどい</p>
+    <p class="muted" style="font-size:11px;margin:8px 0 0">日付は右へ進み、同じ日は縦の1列。🧭 の矢印は風が流れていく向き（↓ は北から吹く風）。太字は強い風（6 m/s 以上）・多い雨（5 mm 以上）。薄い字は予報（その日のうちに取った値。翌日以降に取り直すと確定値になる）。顔は 🙂 なし・😣 ちょっと・😫 ひどい</p>
   </section>
 
   <section class="card" id="recent-card" hidden>
@@ -192,10 +194,10 @@ function renderToday(data) {
   const t = data.daily[data.daily.length - 1];
   const latest = data.recent.find((r) => r.day === t.day) || null;  // day は DB が返す日本時間の日付
   const wx = h("div", {},
-    h("div", { className: "muted", textContent: `今日 ${md(t.day)}（${dow(t.day)}）・朝7時の天気` }),
+    h("div", { className: "muted", textContent: `今日 ${md(t.day)}（${dow(t.day)}）・朝7時の天気${t.at7_is_forecast ? "（予報）" : ""}` }),
     h("div", { className: "big", textContent: `${wxIcon(t.at7_weather_code)} ${t.at7_weather_text ?? "—"}　${fmt(t.at7_temperature)}℃` }),
     h("div", { className: "mid", textContent: `💨 ${windText(t)}` }),
-    h("div", { className: "muted", textContent: `湿度 ${fmt(t.at7_humidity, 0)}%・PM2.5 ${fmt(t.at7_pm2_5)}・雨（1日）${fmt(t.precipitation_sum)}mm` }));
+    h("div", { className: "muted", textContent: `湿度 ${fmt(t.at7_humidity, 0)}%・PM2.5 ${fmt(t.at7_pm2_5)}・雨（1日${t.day_is_forecast ? "・予報" : ""}）${fmt(t.precipitation_sum)}mm` }));
   const sym = h("div", { className: "sym" }, h("div", { className: "muted", textContent: "今日の症状" }));
   if (latest) {
     const chips = h("div", { className: "chips" });
@@ -223,7 +225,7 @@ function renderTable(data) {
   const item = (icon, pcText, spText) =>
     h("th", { className: "item", scope: "row" }, `${icon} `, h("span", { className: "pc", textContent: pcText }), h("span", { className: "sp", textContent: spText }));
 
-  // 天気の行（朝7時）。セルの中身を返す関数
+  // 天気の行（朝7時）。[項目名, セルの中身を返す関数, 予報かどうかの列]
   const wxRows = [
     [item("", "天気", "天気"), (d) => h("span", { className: "wx", title: d.at7_weather_text ?? "", textContent: wxIcon(d.at7_weather_code) || "—" })],
     [item("🧭", "風向き", "風向き"), (d) => {
@@ -244,7 +246,7 @@ function renderTable(data) {
     [item("💧", "湿度 %", "湿度"), (d) => fmt(d.at7_humidity, 0)],
     [item("☔", "雨 mm（1日）", "雨"), (d) => !d.precipitation_sum ? "0"
       : d.precipitation_sum >= 5 ? h("span", { className: "strong-rain", textContent: fmt(d.precipitation_sum) })
-      : fmt(d.precipitation_sum)],
+      : fmt(d.precipitation_sum), "day_is_forecast"],
     ...(showExtra ? [
       [item("🌡️", "気温 ℃", "気温"), (d) => fmt(d.at7_temperature)],
       [item("😷", "PM2.5", "PM2.5"), (d) => fmt(d.at7_pm2_5)],
@@ -257,8 +259,12 @@ function renderTable(data) {
     h("th", { className: "item", textContent: label }), ...days.map((d) => h("td", { className: cls(d) })));
 
   const rows = [groupRow("天気（朝7時）", false)];
-  for (const [th, f] of wxRows)
-    rows.push(h("tr", {}, th, ...days.map((d) => h("td", { className: cls(d) }, f(d)))));
+  for (const [th, f, fcKey = "at7_is_forecast"] of wxRows)
+    rows.push(h("tr", {}, th, ...days.map((d) => {
+      const td = h("td", { className: `${cls(d)}${d[fcKey] ? " fc" : ""}` }, f(d));
+      if (d[fcKey]) td.title = "予報（その日のうちに取った値）";
+      return td;
+    })));
   rows.push(groupRow("症状", true));
   for (const n of names) {
     rows.push(h("tr", {}, item(symIcon(n), n, n),
@@ -357,18 +363,24 @@ function showPreview(p) {
   const note = h("input", { type: "text", placeholder: "メモ（任意）", value: p.note || "", maxLength: 200 });
   const save = h("button", { className: "primary", type: "button", textContent: "記録する" });
   const cancel = h("button", { className: "ghost", type: "button", textContent: "やめる" });
-  cancel.addEventListener("click", () => { pvEl.hidden = true; setStatus(""); setReading(false); });
+  cancel.addEventListener("click", closePreview);
   save.addEventListener("click", async () => {
+    if (busy) return;  // 二度押し・Cmd+Enter の連打で2件入らないように
     if (!Object.keys(state).length) { setStatus("症状を1つ以上選んでください"); return; }
-    save.disabled = true; setStatus("記録しています…（天気も取得します）");
+    if (!when.value) { setStatus("時刻を入れてください"); when.focus(); return; }
+    setBusy(true); setStatus("記録しています…（天気も取得します）");
     try {
       const r = await post("/api/record", { items: state, medication_status: med.value, note: note.value,
                                             recorded_at: `${when.value}:00+09:00` });
-      setStatus(r.weather ? "記録しました ✅" : `記録しました ✅（天気は取れませんでした：${r.weather_error}）`);
-      pvEl.hidden = true; sayEl.value = ""; grow(); setReading(false);
+      const tm = when.value.slice(11, 16);
+      closePreview(); sayEl.value = ""; grow();
+      setStatus(r.weather ? `${tm} の記録を保存しました ✅` : `${tm} の記録を保存しました ✅（天気は取れませんでした：${r.weather_error}）`, !!r.weather);
       await load(currentPeriod);
-    } catch (e) { setStatus(`記録できませんでした：${e.message}`); save.disabled = false; }
+      sayEl.focus();
+    } catch (e) { setStatus(`記録できませんでした：${e.message}`); }
+    finally { setBusy(false); }
   });
+  saveBtn = save;
   pvEl.replaceChildren(h("div", { className: "pv" },
     h("div", { className: "muted", textContent: "読み取った内容を確かめて、違うところは直してください" }),
     ...rows,
@@ -378,6 +390,11 @@ function showPreview(p) {
     h("div", { className: "pv-actions" }, cancel, save)));
   pvEl.hidden = false;
   setReading(true);
+  pvEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function closePreview() {
+  pvEl.hidden = true; pvEl.replaceChildren(); saveBtn = null; setStatus(""); setReading(false);
 }
 
 // 確認中は「読み取る」を枠線だけの「読み直す」に下げ、黒いボタンは「記録する」の1つだけにする
@@ -385,19 +402,52 @@ function setReading(previewing) {
   readBtn.classList.toggle("ghost", previewing);
   readBtn.textContent = previewing ? "読み直す" : "読み取る";
 }
-function setStatus(text) { statusEl.textContent = text; statusEl.hidden = !text; }
+// 読み取り・記録の最中は、ほかのボタンを押せないようにする（途中で確認画面が入れ替わらないように）
+let busy = false, saveBtn = null;
+function setBusy(b) {
+  busy = b;
+  readBtn.disabled = b;
+  if (saveBtn) saveBtn.disabled = b;
+  pvEl.querySelectorAll("button, select, input").forEach((x) => { x.disabled = b; });
+}
+// autoClear：成功の知らせは、しばらくしたら消す（同じ文のままのときだけ）
+let statusTimer = null;
+function setStatus(text, autoClear = false) {
+  statusEl.textContent = text; statusEl.hidden = !text;
+  clearTimeout(statusTimer);
+  if (autoClear) statusTimer = setTimeout(() => { if (statusEl.textContent === text) setStatus(""); }, 8000);
+}
 
 // 入力欄は1行で始め、書いた分だけ広がる
 function grow() { sayEl.style.height = "auto"; sayEl.style.height = `${sayEl.scrollHeight + 2}px`; }
 sayEl.addEventListener("input", grow);
 
-readBtn.addEventListener("click", async () => {
+async function readText() {
+  if (busy) return;
   const text = sayEl.value.trim();
-  if (!text) { setStatus("症状を書くか、🎤 で話してください"); return; }
-  readBtn.disabled = true; setStatus("ローカル LLM で読み取っています…（数秒）");
-  try { showPreview(await post("/api/parse", { text })); setStatus(""); }
+  if (!text) { setStatus("症状を書くか、🎤 で話してください"); sayEl.focus(); return; }
+  setBusy(true); setStatus("ローカル LLM で読み取っています…（数秒）");
+  let parsed = null;
+  try { parsed = await post("/api/parse", { text }); }
   catch (e) { setStatus(`読み取れませんでした：${e.message}`); }
-  finally { readBtn.disabled = false; }
+  finally { setBusy(false); }
+  if (!parsed) return;
+  showPreview(parsed);
+  setStatus(Object.keys(parsed.items).length ? "" : "症状を読み取れませんでした。下の顔を押して選んでください");
+}
+readBtn.addEventListener("click", readText);
+
+// キーボード：Enter で読み取る（Shift+Enter は改行。日本語の変換中の Enter は無視）、
+// 確認中は Cmd/Ctrl+Enter で記録する、Esc でやめる
+sayEl.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  if ((e.metaKey || e.ctrlKey) && saveBtn && !pvEl.hidden) saveBtn.click(); else readText();
+});
+document.addEventListener("keydown", (e) => {
+  if (pvEl.hidden || busy || e.isComposing) return;
+  if (e.key === "Escape") closePreview();
+  else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target !== sayEl && saveBtn) { e.preventDefault(); saveBtn.click(); }
 });
 
 // 🎤 音声入力（ブラウザの音声認識。使えるブラウザだけボタンを出す）

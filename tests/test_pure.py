@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timedelta
 
 from allergy_log.parse import normalize_parsed
-from allergy_log.record import parse_items, validate
+from allergy_log.config import TZ
+from allergy_log.record import check_recorded_at, parse_items, validate
 from allergy_log.weather import at_hour, daily_mean, weather_text
 
 
@@ -49,6 +51,31 @@ class ValidateTest(unittest.TestCase):
             validate({"目のかゆみ": 1.0}, "before")
         with self.assertRaises(ValueError):
             validate({"目のかゆみ": 1}, "later")
+
+
+class CheckRecordedAtTest(unittest.TestCase):
+    NOW = datetime(2026, 12, 17, 8, 0, tzinfo=TZ)
+
+    def test_none_and_past_are_ok(self):
+        check_recorded_at(None, self.NOW)
+        check_recorded_at(self.NOW - timedelta(days=3), self.NOW)
+
+    def test_small_clock_skew_is_ok(self):
+        check_recorded_at(self.NOW + timedelta(minutes=10), self.NOW)
+
+    def test_future_is_rejected(self):
+        with self.assertRaises(ValueError):
+            check_recorded_at(self.NOW + timedelta(minutes=11), self.NOW)
+
+    def test_other_timezone_is_compared_as_instant(self):
+        # UTC の 23:30（前日）は日本時間の 8:30 なので、30分先で弾く
+        with self.assertRaises(ValueError):
+            check_recorded_at(datetime.fromisoformat("2026-12-16T23:30:00+00:00"), self.NOW)
+        check_recorded_at(datetime.fromisoformat("2026-12-16T22:55:00+00:00"), self.NOW)
+
+    def test_naive_is_rejected(self):
+        with self.assertRaises(ValueError):
+            check_recorded_at(datetime(2026, 12, 17, 7, 0), self.NOW)
 
 
 class WeatherTextTest(unittest.TestCase):

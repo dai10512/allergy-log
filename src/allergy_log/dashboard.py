@@ -20,7 +20,7 @@ from psycopg.rows import dict_row
 
 from .config import TZ, get_config, load_dotenv, parse_jst, today_jst
 from .parse import ModelNotFound, parse_text
-from .record import record_symptom, validate
+from .record import check_recorded_at, record_symptom, validate
 from .repository import connect
 
 load_dotenv()  # DASHBOARD_PORT を .env でも変えられるように、読む前に読み込む
@@ -47,7 +47,10 @@ items AS (  -- 日ごと・症状ごとの、いちばん重い段階
 )
 SELECT d.day, it.levels, w.precipitation_sum,
        w.at7_weather_code, w.at7_weather_text, w.at7_temperature, w.at7_humidity, w.at7_wind_speed,
-       w.at7_wind_direction, beaufort(w.at7_wind_speed) AS at7_beaufort, w.at7_pm2_5
+       w.at7_wind_direction, beaufort(w.at7_wind_speed) AS at7_beaufort, w.at7_pm2_5,
+       -- その日のうちに取った値は予報（あとの取得で確定値に上書きされる）。接続のタイムゾーンは日本時間
+       w.fetched_at < (d.day + 1)::timestamptz AS day_is_forecast,              -- 雨（1日）
+       w.fetched_at < (d.day + time '07:00')::timestamptz AS at7_is_forecast   -- 朝7時の値
 FROM days d
 LEFT JOIN items it ON it.day = d.day
 LEFT JOIN daily_weather w ON w.date = d.day
@@ -135,7 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, b"forbidden", "text/plain")
             return
         try:
-            length = min(int(self.headers.get("Content-Length") or 0), 10_000)
+            # 負の値だと rfile.read(-1) が終わりまで待ち続けるので、0 以上にそろえる
+            length = max(0, min(int(self.headers.get("Content-Length") or 0), 10_000))
             body = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, json.JSONDecodeError):
             return self._json(400, {"error": "JSON が読めません"})
@@ -172,7 +176,8 @@ class Handler(BaseHTTPRequestHandler):
                         validate(items, med)
                         if not items:
                             raise ValueError("症状が1つもありません")
-                        recorded_at = parse_jst(body["recorded_at"]) if body.get("recorded_at") else None
+                        recorded_at = parse_jst(str(body["recorded_at"])) if body.get("recorded_at") else None
+                        check_recorded_at(recorded_at)
                     except (ValueError, TypeError) as e:
                         return self._json(400, {"error": str(e)})
                     note = (str(body.get("note")).strip()[:200] or None) if body.get("note") else None

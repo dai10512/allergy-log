@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from . import repository, weather
 from .config import TZ, get_config, parse_jst
 
 MEDICATION_STATUSES = ("before", "after", "none", "unknown")
+FUTURE_SLACK = timedelta(minutes=10)  # 時計のずれを見込んで、これくらい先までは「今」とみなす
 
 
 def parse_items(text: str) -> dict[str, int]:
@@ -46,6 +47,16 @@ def validate(items: dict[str, int] | None, medication_status: str) -> None:
             raise ValueError(f"症状の段階は 0〜2: {name}={level}")
 
 
+def check_recorded_at(recorded_at: datetime | None, now: datetime | None = None) -> None:
+    """記録の時刻が未来でないかを確かめる（未来の時刻だと、天気が予報の値になり、日付もずれるため）。"""
+    if recorded_at is None:
+        return
+    if recorded_at.tzinfo is None:
+        raise ValueError("時刻に時差（+09:00 など）がありません")
+    if recorded_at > (now or datetime.now(TZ)) + FUTURE_SLACK:
+        raise ValueError(f"未来の時刻は記録できません: {recorded_at.astimezone(TZ):%Y-%m-%d %H:%M}")
+
+
 def record_symptom(conn, *, latitude: float, longitude: float,
                    items: dict[str, int] | None = None,
                    symptoms: list[str] | None = None, severity: int | None = None,
@@ -60,6 +71,7 @@ def record_symptom(conn, *, latitude: float, longitude: float,
     """
     items = items or {}
     validate(items, medication_status)
+    check_recorded_at(recorded_at)
     if symptoms is None:
         symptoms = [k for k, v in items.items() if v > 0]
     log_id = repository.insert_symptom(
