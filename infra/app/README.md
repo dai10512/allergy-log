@@ -14,7 +14,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 | ALB | 内部（外から直接届かない）。`/mcp` と `/.well-known/oauth-protected-resource/mcp` だけを通し、ほかは 404 |
 | ECS | ARM の Fargate（0.25 vCPU・512 MiB）で1台。ルートのファイルシステムは読み取りだけ |
 | RDS | Postgres 18・db.t4g.micro・暗号化・バックアップ7日・削除保護。パスワードは RDS が Secrets Manager に作る |
-| 秘密情報 | DB のユーザー名・パスワード（Secrets Manager）と地点（SSM の SecureString）を、ECS がタスクの環境変数に埋める |
+| 秘密情報 | DB のユーザー名・パスワード（Secrets Manager）を、ECS がタスクの環境変数に埋める。住まいの地点は AWS には預けず、claude.ai で市区町村を登録する（`set_home_area`） |
 
 月の費用の目安（東京・推測）：ALB 約 20 ドル、RDS 約 20 ドル、Fargate 約 8 ドル、公開の IPv4 約 4 ドル、ほか数ドルで、合わせて 50 ドル前後。
 
@@ -39,7 +39,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
    ```
 8. claude.ai のカスタムコネクタに `mcp_url` と、Cognito のクライアント ID・シークレットを入れ、Google でログインする
 9. ✅ 自分の Cognito の `sub` を owner に結び付ける（7 の命令を `["python","-m","allergy_log.db_init","--cognito-sub","<sub>"]` にする）
-10. 過去の天気を入れる（7 の命令を `["python","-m","allergy_log.daily","--past-days","92"]` にする）
+10. claude.ai で住まいの市区町村を登録する（例：「住まいは〇〇区」）。過去92日の天気もこのとき取る
 
 ログは CloudWatch Logs の `log_group`（30日で消える）。
 
@@ -50,5 +50,5 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 - 手元の DB の記録を RDS に移す手順は、まだ用意していない
 - CloudFront に WAF（回数の制限）は付けていない（月に数ドルかかるため）。トークンのない要求は、DB に触れる前に 401 で断る
 - CloudFront の既定の証明書は、古い TLS の版も受け付ける（独自のドメインと証明書を使えば絞れる）
-- tfstate には地点の座標が平文で入る。git には入れない（`.gitignore` 済み）
+- tfstate には DB の接続先などが入る。git には入れない（`.gitignore` 済み）
 - 消すとき：RDS は削除保護を外してから。最後のスナップショット（`allergy-log-final`）が残る

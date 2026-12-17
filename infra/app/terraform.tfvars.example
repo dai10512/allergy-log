@@ -6,7 +6,3 @@ image_tag   = "abc1234"
 # infra/cognito の terraform output の値
 cognito_user_pool_id = "ap-northeast-1_XXXXXXXXX"
 cognito_client_ids   = "xxxxxxxxxxxxxxxxxxxxxxxxxx"
-
-# 天気を取る地点（下はダミー。赤道上の海）
-location_lat = "0.000"
-location_lon = "0.000"

@@ -16,8 +16,6 @@ locals {
   db_secrets = [
     { name = "POSTGRES_USER", valueFrom = "${local.db_secret}:username::" },
     { name = "POSTGRES_PASSWORD", valueFrom = "${local.db_secret}:password::" },
-    { name = "LOCATION_LAT", valueFrom = aws_ssm_parameter.location_lat.arn },
-    { name = "LOCATION_LON", valueFrom = aws_ssm_parameter.location_lon.arn },
   ]
   log_configuration = {
     logDriver = "awslogs"
@@ -41,18 +39,6 @@ resource "aws_ecs_cluster" "this" {
 resource "aws_cloudwatch_log_group" "this" {
   name              = "/ecs/${var.name}"
   retention_in_days = var.log_retention_days
-}
-
-resource "aws_ssm_parameter" "location_lat" {
-  name  = "/${var.name}/location_lat"
-  type  = "SecureString"
-  value = var.location_lat
-}
-
-resource "aws_ssm_parameter" "location_lon" {
-  name  = "/${var.name}/location_lon"
-  type  = "SecureString"
-  value = var.location_lon
 }
 
 # ---- 実行ロール（ECS がイメージを取り、秘密情報を埋め、ログを書くため）。アプリ自身は AWS の API を使わないので、タスクロールは作らない ----
@@ -81,10 +67,6 @@ data "aws_iam_policy_document" "execution_secrets" {
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [local.db_secret]
-  }
-  statement {
-    actions   = ["ssm:GetParameters"]
-    resources = [aws_ssm_parameter.location_lat.arn, aws_ssm_parameter.location_lon.arn]
   }
 }
 
