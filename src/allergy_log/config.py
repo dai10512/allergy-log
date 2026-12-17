@@ -8,6 +8,7 @@ import os
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -71,9 +72,11 @@ def get_config() -> Config:
                          ".env で自分だけのパスワードに変えてから起動する")
     url = os.environ.get("DATABASE_URL")
     if not url:
+        # パスワードは URL の中に入るので、記号（@ / : # % など）をエスケープする。
+        # AWS では RDS が作ったパスワード（Secrets Manager）を入れるので、記号が混ざる
         url = "postgresql://{u}:{p}@{h}:{port}/{db}".format(
-            u=os.environ["POSTGRES_USER"],
-            p=os.environ["POSTGRES_PASSWORD"],
+            u=quote(os.environ["POSTGRES_USER"], safe=""),
+            p=quote(os.environ["POSTGRES_PASSWORD"], safe=""),
             h=os.environ.get("POSTGRES_HOST", "127.0.0.1"),
             port=os.environ.get("POSTGRES_PORT", "5432"),
             db=os.environ["POSTGRES_DB"],

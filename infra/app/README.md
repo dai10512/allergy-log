@@ -1,0 +1,52 @@
+# infra/app：MCP サーバーを AWS（ECS Fargate・RDS・CloudFront）で動かす
+
+claude.ai のカスタムコネクタから `https://xxxx.cloudfront.net/mcp` に繋ぐ。独自のドメインは要らない。
+ログイン（Cognito）は `infra/cognito/` で先に作っておく。
+
+```
+claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（プライベート）─▶ ECS Fargate（MCP サーバー）─▶ RDS Postgres（プライベート）
+                                                                          └ 毎日 8:30 に天気の取得（EventBridge Scheduler → 1回きりのタスク）
+```
+
+| 部品 | 中身 |
+|---|---|
+| ネットワーク | VPC・2つの AZ。NAT は使わない（タスクに公開の IP を持たせて外へ出る。入ってくるのは ALB からだけ） |
+| ALB | 内部（外から直接届かない）。`/mcp` と `/.well-known/oauth-protected-resource/mcp` だけを通し、ほかは 404 |
+| ECS | ARM の Fargate（0.25 vCPU・512 MiB）で1台。ルートのファイルシステムは読み取りだけ |
+| RDS | Postgres 18・db.t4g.micro・暗号化・バックアップ7日・削除保護。パスワードは RDS が Secrets Manager に作る |
+| 秘密情報 | DB のユーザー名・パスワード（Secrets Manager）と地点（SSM の SecureString）を、ECS がタスクの環境変数に埋める |
+
+月の費用の目安（東京・推測）：ALB 約 20 ドル、RDS 約 20 ドル、Fargate 約 8 ドル、公開の IPv4 約 4 ドル、ほか数ドルで、合わせて 50 ドル前後。
+
+## 手順（✅ は AWS に変更が出る。実行の前に確かめる）
+
+1. ✅ `infra/cognito/` を apply し、`terraform output` の値を控える
+2. `cp terraform.tfvars.example terraform.tfvars` で値を入れる（`image_tag` は、これから push するタグ）
+3. `terraform init` → `terraform validate` → `terraform plan`
+4. ✅ ECR だけ先に作る：`terraform apply -target=aws_ecr_repository.this -target=aws_ecr_lifecycle_policy.this`
+5. ✅ イメージを作って push する（リポジトリの根から）
+   ```
+   aws ecr get-login-password --profile <プロファイル> | docker login --username AWS --password-stdin <ecr_repository_url のホスト>
+   docker build --platform linux/arm64 -t <ecr_repository_url>:<image_tag> .
+   docker push <ecr_repository_url>:<image_tag>
+   ```
+6. ✅ `terraform apply`（RDS は作るのに10分ほどかかる）
+7. ✅ 表を作る（1回だけ。`job` のタスクの命令を差し替えて動かす）
+   ```
+   aws ecs run-task --cluster <cluster_name> --task-definition <job_task_definition> --launch-type FARGATE \
+     --network-configuration "<run_task_network>" \
+     --overrides '{"containerOverrides":[{"name":"job","command":["python","-m","allergy_log.db_init"]}]}'
+   ```
+8. claude.ai のカスタムコネクタに `mcp_url` と、Cognito のクライアント ID・シークレットを入れ、Google でログインする
+9. ✅ 自分の Cognito の `sub` を owner に結び付ける（7 の命令を `["python","-m","allergy_log.db_init","--cognito-sub","<sub>"]` にする）
+10. 過去の天気を入れる（7 の命令を `["python","-m","allergy_log.daily","--past-days","92"]` にする）
+
+ログは CloudWatch Logs の `log_group`（30日で消える）。
+
+## 気をつけること
+
+- CloudFront から ALB までは HTTP（AWS の中の通信）。ALB は外に開いていない
+- RDS への接続は暗号化する（`rds.force_ssl=1`・`PGSSLMODE=require`）。証明書の確かめ（`verify-full`）はまだしていない
+- 手元の DB の記録を RDS に移す手順は、まだ用意していない
+- tfstate には地点の座標が平文で入る。git には入れない（`.gitignore` 済み）
+- 消すとき：RDS は削除保護を外してから。最後のスナップショット（`allergy-log-final`）が残る

@@ -1,0 +1,187 @@
+# ECS（Fargate・ARM）。MCP サーバーを1台常に動かし、天気の取得（daily）と表の作成（db_init）は同じイメージで1回きりのタスクにする
+
+locals {
+  image      = "${aws_ecr_repository.this.repository_url}:${var.image_tag}"
+  public_url = "https://${aws_cloudfront_distribution.this.domain_name}/mcp"
+  db_secret  = aws_db_instance.this.master_user_secret[0].secret_arn
+
+  # DB と地点：どのタスクにも渡す。ユーザー名・パスワードは Secrets Manager、地点は SSM から ECS が埋める
+  db_environment = [
+    { name = "POSTGRES_HOST", value = aws_db_instance.this.address },
+    { name = "POSTGRES_PORT", value = tostring(aws_db_instance.this.port) },
+    { name = "POSTGRES_DB", value = aws_db_instance.this.db_name },
+    { name = "PGSSLMODE", value = "require" },
+    { name = "PGCONNECT_TIMEOUT", value = "10" },
+  ]
+  db_secrets = [
+    { name = "POSTGRES_USER", valueFrom = "${local.db_secret}:username::" },
+    { name = "POSTGRES_PASSWORD", valueFrom = "${local.db_secret}:password::" },
+    { name = "LOCATION_LAT", valueFrom = aws_ssm_parameter.location_lat.arn },
+    { name = "LOCATION_LON", valueFrom = aws_ssm_parameter.location_lon.arn },
+  ]
+  log_configuration = {
+    logDriver = "awslogs"
+    options = {
+      awslogs-group         = aws_cloudwatch_log_group.this.name
+      awslogs-region        = var.aws_region
+      awslogs-stream-prefix = "ecs"
+    }
+  }
+}
+
+resource "aws_ecs_cluster" "this" {
+  name = var.name
+
+  setting {
+    name  = "containerInsights"
+    value = "disabled" # 費用を抑える。要るときに有効にする
+  }
+}
+
+resource "aws_cloudwatch_log_group" "this" {
+  name              = "/ecs/${var.name}"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_ssm_parameter" "location_lat" {
+  name  = "/${var.name}/location_lat"
+  type  = "SecureString"
+  value = var.location_lat
+}
+
+resource "aws_ssm_parameter" "location_lon" {
+  name  = "/${var.name}/location_lon"
+  type  = "SecureString"
+  value = var.location_lon
+}
+
+# ---- 実行ロール（ECS がイメージを取り、秘密情報を埋め、ログを書くため）。アプリ自身は AWS の API を使わないので、タスクロールは作らない ----
+
+data "aws_iam_policy_document" "ecs_tasks_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "execution" {
+  name               = "${var.name}-ecs-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "execution" {
+  role       = aws_iam_role.execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+data "aws_iam_policy_document" "execution_secrets" {
+  statement {
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [local.db_secret]
+  }
+  statement {
+    actions   = ["ssm:GetParameters"]
+    resources = [aws_ssm_parameter.location_lat.arn, aws_ssm_parameter.location_lon.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "execution_secrets" {
+  name   = "secrets"
+  role   = aws_iam_role.execution.id
+  policy = data.aws_iam_policy_document.execution_secrets.json
+}
+
+# ---- MCP サーバー ----
+
+resource "aws_ecs_task_definition" "mcp" {
+  family                   = "${var.name}-mcp"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = var.task_cpu
+  memory                   = var.task_memory
+  execution_role_arn       = aws_iam_role.execution.arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "ARM64"
+  }
+
+  container_definitions = jsonencode([{
+    name                   = "mcp"
+    image                  = local.image
+    essential              = true
+    readonlyRootFilesystem = true
+    portMappings           = [{ containerPort = local.app_port, protocol = "tcp" }]
+    environment = concat(local.db_environment, [
+      { name = "MCP_TRANSPORT", value = "http" },
+      { name = "MCP_HOST", value = "0.0.0.0" },
+      { name = "MCP_PORT", value = tostring(local.app_port) },
+      { name = "MCP_PUBLIC_URL", value = local.public_url },
+      { name = "COGNITO_REGION", value = var.aws_region },
+      { name = "COGNITO_USER_POOL_ID", value = var.cognito_user_pool_id },
+      { name = "COGNITO_CLIENT_IDS", value = var.cognito_client_ids },
+      { name = "COGNITO_SCOPE", value = var.cognito_scope },
+    ])
+    secrets          = local.db_secrets
+    logConfiguration = local.log_configuration
+  }])
+}
+
+resource "aws_ecs_service" "mcp" {
+  name            = "${var.name}-mcp"
+  cluster         = aws_ecs_cluster.this.id
+  task_definition = aws_ecs_task_definition.mcp.arn
+  desired_count   = 1
+  launch_type     = "FARGATE"
+
+  health_check_grace_period_seconds = 30
+
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  network_configuration {
+    subnets          = aws_subnet.public[*].id
+    security_groups  = [aws_security_group.app.id]
+    assign_public_ip = true # NAT を使わずに外へ出るため。入ってくるのはセキュリティグループで ALB からだけ
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.mcp.arn
+    container_name   = "mcp"
+    container_port   = local.app_port
+  }
+
+  depends_on = [aws_lb_listener_rule.mcp]
+}
+
+# ---- 1回きりのタスク：天気の取得（毎日）・表の作成（最初に1回。README） ----
+
+resource "aws_ecs_task_definition" "job" {
+  family                   = "${var.name}-job"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.execution.arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "ARM64"
+  }
+
+  container_definitions = jsonencode([{
+    name                   = "job"
+    image                  = local.image
+    essential              = true
+    readonlyRootFilesystem = true
+    command                = ["python", "-m", "allergy_log.daily"]
+    environment            = local.db_environment
+    secrets                = local.db_secrets
+    logConfiguration       = local.log_configuration
+  }])
+}
