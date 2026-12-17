@@ -33,6 +33,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
 
 from . import repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
@@ -43,7 +45,9 @@ from .record import MEDICATION_STATUSES, check_recorded_at, record_symptom, vali
 
 MAX_NAME = 30    # 症状名の長さの上限（画面と同じ）
 MAX_NOTE = 200   # メモの長さの上限（画面と同じ）
-HTTP_HOST = "127.0.0.1"  # HTTP はこのアドレスだけで待ち受ける（LAN からは繋がらない）
+HTTP_HOST = "127.0.0.1"  # HTTP は既定でこのアドレスだけで待ち受ける（LAN からは繋がらない）
+CONTAINER_HOST = "0.0.0.0"  # AWS のコンテナ（ECS）の中だけ。ロードバランサーから届くように全部で待ち受ける（MCP_HOST）
+HEALTH_PATH = "/healthz"  # ロードバランサーの死活確認。認証なしで ok を返すだけ（DB にも触れない）
 HTTP_PATH = "/mcp"
 DEFAULT_MCP_PORT = 8766  # ダッシュボード（8765）の隣
 MIN_DAYS, MAX_DAYS = 7, 365  # get_records の日数（dashboard.summary と同じ範囲）
@@ -321,6 +325,11 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     server.add_tool(get_records, title="天気と症状の記録を見る", description=GET_RECORDS_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+
+    @server.custom_route(HEALTH_PATH, methods=["GET"], include_in_schema=False)
+    async def healthz(request: Request) -> PlainTextResponse:  # noqa: ARG001
+        return PlainTextResponse("ok")
+
     return server
 
 
@@ -350,6 +359,16 @@ def parse_port(text: str | None, default: int = DEFAULT_MCP_PORT) -> int:
     if not 1 <= port <= 65535:
         raise SystemExit(f"MCP_PORT は 1〜65535 の数字: {text}")
     return port
+
+
+def parse_bind_host(text: str | None) -> str:
+    """MCP_HOST を読む。空なら 127.0.0.1。ほかに許すのはコンテナ用の 0.0.0.0 だけ（手元の Mac で LAN に開かないように）。"""
+    if text is None or not text.strip():
+        return HTTP_HOST
+    host = text.strip()
+    if host not in (HTTP_HOST, CONTAINER_HOST):
+        raise SystemExit(f"MCP_HOST は {HTTP_HOST}（既定）か {CONTAINER_HOST}（AWS のコンテナの中だけ）: {text}")
+    return host
 
 
 def public_host(public_url: str | None) -> str | None:
@@ -406,7 +425,7 @@ def auth_settings(cs: CognitoSettings) -> AuthSettings:
     )
 
 
-def run_http(port: int, cs: CognitoSettings) -> None:
+def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST) -> None:
     # stateless_http=True：要求ごとに完結させ、セッションをサーバーに持たない（道具は1回の呼び出しで終わるものだけなので要らない）。
     #   再起動しても繋ぎ直しが要らず、段階5以降にトンネルの先や Lambda などで複数台・使い捨てで動かしても、そのまま通る。
     # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
@@ -415,8 +434,8 @@ def run_http(port: int, cs: CognitoSettings) -> None:
     global _auth_required
     _auth_required = True
     server = create_server(auth=auth_settings(cs), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub))
-    print(f"MCP（Streamable HTTP・Cognito の認証あり）: http://{HTTP_HOST}:{port}{HTTP_PATH}", file=sys.stderr)
-    server.run("streamable-http", host=HTTP_HOST, port=port, streamable_http_path=HTTP_PATH,
+    print(f"MCP（Streamable HTTP・Cognito の認証あり）: http://{host}:{port}{HTTP_PATH}", file=sys.stderr)
+    server.run("streamable-http", host=host, port=port, streamable_http_path=HTTP_PATH,
                stateless_http=True, json_response=True, transport_security=transport_security(port, cs.resource_url))
 
 
@@ -424,7 +443,7 @@ def main() -> None:
     _cfg()  # 設定がおかしければ、起動の時点で止める（メッセージは stderr に出る）。.env もここで読み込まれる
     if use_http(sys.argv[1:], os.environ):
         port = parse_port(os.environ.get("MCP_PORT"))
-        run_http(port, parse_settings(os.environ, port))
+        run_http(port, parse_settings(os.environ, port), parse_bind_host(os.environ.get("MCP_HOST")))
     else:
         mcp.run("stdio")
 

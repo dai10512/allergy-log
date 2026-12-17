@@ -12,7 +12,7 @@ from decimal import Decimal
 from allergy_log.config import TZ
 from allergy_log.mcp_server import (
     DEFAULT_MCP_PORT, clamp_days, clean_items, clean_note, compact_day, compact_record, dir16, parse_port,
-    parse_recorded_at, public_host, transport_security, use_http,
+    mcp, parse_bind_host, parse_recorded_at, public_host, transport_security, use_http,
 )
 
 
@@ -160,6 +160,30 @@ class TransportSecurityTest(unittest.TestCase):
         for bad in ("https://mcp.example.com/", "https://mcp.example.com/other", "https://user:pw@mcp.example.com/mcp"):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 public_host(bad)
+
+
+class BindHostTest(unittest.TestCase):
+    def test_default_is_loopback(self):
+        self.assertEqual(parse_bind_host(None), "127.0.0.1")
+        self.assertEqual(parse_bind_host(" "), "127.0.0.1")
+
+    def test_container(self):
+        self.assertEqual(parse_bind_host("0.0.0.0"), "0.0.0.0")
+
+    def test_rejects_others(self):
+        for bad in ("192.168.0.10", "localhost", "::"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                parse_bind_host(bad)
+
+
+class HealthzTest(unittest.TestCase):
+    def test_ok_without_auth(self):
+        from starlette.testclient import TestClient
+        app = mcp.streamable_http_app(stateless_http=True, json_response=True,
+                                      transport_security=transport_security(8766))
+        with TestClient(app, base_url="http://10.0.1.5:8766") as client:  # ロードバランサーは IP で叩いてくる
+            r = client.get("/healthz")
+        self.assertEqual((r.status_code, r.text), (200, "ok"))
 
 
 if __name__ == "__main__":

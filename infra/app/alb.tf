@@ -1,0 +1,66 @@
+# 内部の ALB（外からは直接届かない）。CloudFront の VPC オリジンからだけ入ってくる。
+# MCP の道（/mcp）と、保護されたリソースのメタデータ（/.well-known/oauth-protected-resource/mcp）だけを通し、ほかは 404。
+# ダッシュボードはまだ出さない（段階6でログインを付けてから）
+
+locals {
+  app_port = 8766
+}
+
+resource "aws_lb" "this" {
+  name                       = var.name
+  internal                   = true
+  load_balancer_type         = "application"
+  subnets                    = aws_subnet.private[*].id
+  security_groups            = [aws_security_group.alb.id]
+  drop_invalid_header_fields = true
+  idle_timeout               = 60
+}
+
+resource "aws_lb_target_group" "mcp" {
+  name        = "${var.name}-mcp"
+  port        = local.app_port
+  protocol    = "HTTP"
+  target_type = "ip"
+  vpc_id      = aws_vpc.this.id
+
+  deregistration_delay = 10 # 1台だけで、要求は1回で終わる（stateless）ので、長く待たない
+
+  health_check {
+    path                = "/healthz"
+    matcher             = "200"
+    interval            = 30
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+}
+
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.this.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "not found"
+      status_code  = "404"
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "mcp" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 10
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.mcp.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/mcp", "/.well-known/oauth-protected-resource/mcp"]
+    }
+  }
+}

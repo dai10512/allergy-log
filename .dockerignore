@@ -1,0 +1,7 @@
+# イメージには src・db/init・requirements.txt だけを入れる（.env・記録・状態を入れない）
+*
+!requirements.txt
+!src/
+!db/init/
+**/__pycache__
+**/*.pyc
