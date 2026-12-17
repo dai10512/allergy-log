@@ -37,9 +37,15 @@ def choose_user_id(configured: int | None, user_ids: list[int]) -> int:
 
 
 def resolve_user_id(conn, configured: int | None) -> int:
-    """今の人（users.id）を返す。CLI・ダッシュボード・MCP（認証が入るまで）・Lambda で使う。"""
+    """今の人（users.id）を返す。CLI・ダッシュボード・MCP の stdio・Lambda で使う（MCP の HTTP はログインした人）。"""
     ids = [r[0] for r in conn.execute("SELECT id FROM users ORDER BY id").fetchall()]
     return choose_user_id(configured, ids)
+
+
+def user_id_for_cognito_sub(conn, sub: str) -> int | None:
+    """Cognito の sub（ログインした人）に結び付けた users.id。登録していなければ None。"""
+    row = conn.execute("SELECT id FROM users WHERE cognito_sub = %s", (sub,)).fetchone()
+    return row[0] if row else None
 
 
 def known_symptoms(conn, user_id: int) -> list[str]:

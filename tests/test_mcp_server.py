@@ -12,7 +12,7 @@ from decimal import Decimal
 from allergy_log.config import TZ
 from allergy_log.mcp_server import (
     DEFAULT_MCP_PORT, clamp_days, clean_items, clean_note, compact_day, compact_record, dir16, parse_port,
-    parse_recorded_at, transport_security, use_http,
+    parse_recorded_at, public_host, transport_security, use_http,
 )
 
 
@@ -141,6 +141,27 @@ class TransportSecurityTest(unittest.TestCase):
         self.assertEqual(s.allowed_origins, ["http://127.0.0.1:8766", "http://localhost:8766"])
         self.assertFalse(any(h.endswith(":*") for h in s.allowed_hosts + s.allowed_origins))
 
+    def test_local_public_url_adds_nothing(self):
+        for url in (None, "", "http://127.0.0.1:8766/mcp"):
+            with self.subTest(url=url):
+                s = transport_security(8766, url)
+                self.assertEqual(s.allowed_hosts, ["127.0.0.1:8766", "localhost:8766"])
+
+    def test_public_url_adds_only_that_host(self):
+        s = transport_security(8766, "https://MCP.Example.com/mcp")
+        self.assertEqual(s.allowed_hosts, ["127.0.0.1:8766", "localhost:8766", "mcp.example.com"])
+        self.assertEqual(s.allowed_origins[-1], "https://mcp.example.com")
+        self.assertFalse(any("*" in h for h in s.allowed_hosts + s.allowed_origins))
+
+    def test_public_url_keeps_explicit_port(self):
+        self.assertEqual(public_host("https://mcp.example.com:8443/mcp"), "mcp.example.com:8443")
+
+    def test_public_url_rejects_bad(self):
+        for bad in ("https://mcp.example.com/", "https://mcp.example.com/other", "https://user:pw@mcp.example.com/mcp"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                public_host(bad)
+
 
 if __name__ == "__main__":
     unittest.main()
+

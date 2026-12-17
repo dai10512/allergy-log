@@ -10,7 +10,8 @@ claude.ai のカスタムコネクタから使うための土台（段階5でつ
 stdout は MCP のやり取りだけに使う（stdio のとき）。ログやエラーは stderr に出す（print しない）。
 
 中身の処理は MCP に依存しない関数（do_record・known_symptoms・records など）にし、道具はそれを呼ぶだけにする。
-読み書きは、いつも1人（user_id）の分だけ。今は .env の ALLERGY_LOG_USER_ID（または users の1人だけの人）。段階4から認証の人にする（_user_id）。
+読み書きは、いつも1人（user_id）の分だけ。.env の ALLERGY_LOG_USER_ID（または users の1人だけの人）。
+HTTP では、Amazon Cognito（Google でログイン）のアクセストークンを確かめ、その人（users.cognito_sub）の分だけを読み書きする（段階4。auth.py）。
 """
 from __future__ import annotations
 
@@ -21,16 +22,20 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import psycopg
 from pydantic import Field, StrictInt
 
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
 
 from . import repository
+from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
 from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst
 from .dashboard import summary
@@ -218,13 +223,20 @@ def _connect():
     return repository.connect(_cfg().database_url, connect_timeout=5)
 
 
+_auth_required = False  # HTTP（認証あり）で動いているか。True なら、トークンの人のほかは使わない
+
+
 def _user_id(conn) -> int:
     """道具を呼んだ人（users.id）。
 
-    TODO(段階4 認証)：認証が入ったら、ここで .env の値ではなく、アクセストークンの人（run_http の TODO の
-      token_verifier が確かめた subject を users に結び付けたもの）を返す。トークンがない・知らない人なら断る。
-      今は .env の ALLERGY_LOG_USER_ID（なければ users の1人だけの人）。
+    HTTP：Cognito のトークンを確かめた人（CognitoTokenVerifier が users.cognito_sub から引いた id）。.env の値は使わない。
+    stdio：.env の ALLERGY_LOG_USER_ID（なければ users の1人だけの人）。手元で動かすときだけ。
     """
+    token = get_access_token()
+    if token is not None:
+        return int(token.claims["user_id"])
+    if _auth_required:  # 認証の層を通らずにここへ来ることはないはずだが、来たら .env の人に落とさず断る
+        raise ToolError("ログインしていません")
     try:
         return repository.resolve_user_id(conn, _cfg().user_id)
     except LookupError as e:
@@ -236,12 +248,9 @@ def _db_error(e: psycopg.Error) -> ToolError:
     return ToolError(f"DB に繋がりません（{type(e).__name__}）。記録用の DB が動いているか確かめる")
 
 
-mcp = MCPServer(
-    name="allergy-log",
-    instructions=("アレルギー・花粉の症状を記録し、その時点の天気（気温・湿度・風・PM2.5）と並べて見るための道具。"
-                  "ユーザーが症状を話したら record_symptom で記録する。症状名は list_symptoms の既存の名前にそろえる。"
-                  "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。"),
-)
+INSTRUCTIONS = ("アレルギー・花粉の症状を記録し、その時点の天気（気温・湿度・風・PM2.5）と並べて見るための道具。"
+                "ユーザーが症状を話したら record_symptom で記録する。症状名は list_symptoms の既存の名前にそろえる。"
+                "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。")
 
 RECORD_DESCRIPTION = """\
 ユーザーのアレルギー・花粉の症状を1件記録し、その時刻の天気（気温・湿度・風・PM2.5）も自動で保存する。
@@ -256,13 +265,6 @@ RECORD_DESCRIPTION = """\
 
 
 # 関数名は record.record_symptom とぶつからないように変え、道具の名前は name で record_symptom にする
-@mcp.tool(
-    name="record_symptom",
-    title="症状を記録する",
-    description=RECORD_DESCRIPTION,
-    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
-                                openWorldHint=True),
-)
 def record_symptom_tool(
     items: Annotated[dict[str, StrictInt], Field(
         description="症状ごとの段階。例: {\"目のかゆみ\": 2, \"鼻づまり\": 1}。0=なし 1=ちょっと 2=ひどい")],
@@ -282,12 +284,6 @@ def record_symptom_tool(
         raise _db_error(e) from None
 
 
-@mcp.tool(
-    title="記録した症状名の一覧",
-    description=("これまでに記録した症状名を、よく使う順に返す。record_symptom の前に呼び、"
-                 "同じ症状を同じ名前で記録する（表記ゆれで別の症状にしない）ために使う。"),
-    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
-)
 def list_symptoms() -> dict[str, Any]:
     try:
         with _connect() as conn:
@@ -296,14 +292,12 @@ def list_symptoms() -> dict[str, Any]:
         raise _db_error(e) from None
 
 
-@mcp.tool(
-    title="天気と症状の記録を見る",
-    description=("直近 days 日（7〜365、既定14）の、日ごとの天気（朝7時の天気・気温・湿度・風速・16方位の風向・風力・PM2.5、"
-                 "1日の雨量）と、症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）、最近の記録数件を返す。"
-                 "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5 など）を分析したり、最近の様子をまとめたりするときに使う。"
-                 "forecast に入っている値は予報で、あとで確定値に置き換わる。"),
-    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
-)
+GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ごとの天気（朝7時の天気・気温・湿度・風速・16方位の風向・風力・PM2.5、"
+                           "1日の雨量）と、症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）、最近の記録数件を返す。"
+                           "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5 など）を分析したり、最近の様子をまとめたりするときに使う。"
+                           "forecast に入っている値は予報で、あとで確定値に置き換わる。")
+
+
 def get_records(
     days: Annotated[int, Field(description="さかのぼる日数（7〜365。範囲外は端にそろえる）")] = 14,
 ) -> dict[str, Any]:
@@ -312,6 +306,25 @@ def get_records(
             return records(conn, _user_id(conn), days)
     except psycopg.Error as e:
         raise _db_error(e) from None
+
+
+def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None) -> MCPServer:
+    """道具3つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。"""
+    server = MCPServer(name="allergy-log", instructions=INSTRUCTIONS, auth=auth, token_verifier=token_verifier)
+    server.add_tool(record_symptom_tool, name="record_symptom", title="症状を記録する",
+                    description=RECORD_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                                                openWorldHint=True))
+    server.add_tool(list_symptoms, title="記録した症状名の一覧",
+                    description=("これまでに記録した症状名を、よく使う順に返す。record_symptom の前に呼び、"
+                                 "同じ症状を同じ名前で記録する（表記ゆれで別の症状にしない）ために使う。"),
+                    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    server.add_tool(get_records, title="天気と症状の記録を見る", description=GET_RECORDS_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    return server
+
+
+mcp = create_server()  # stdio と、ユニットテスト用（認証なし）
 
 
 # ---- 起動（stdio か Streamable HTTP か） ----
@@ -339,37 +352,79 @@ def parse_port(text: str | None, default: int = DEFAULT_MCP_PORT) -> int:
     return port
 
 
-def transport_security(port: int) -> TransportSecuritySettings:
+def public_host(public_url: str | None) -> str | None:
+    """MCP_PUBLIC_URL（外から見た URL）が公開の https なら、その Host（例：mcp.example.com）。手元の URL なら None。
+
+    トンネル（段階5）は、外から来た要求の Host を公開の名前のまま渡してくるので、その名前も通す必要がある。
+    パスは、このサーバーの HTTP_PATH と同じにする（トンネルはパスを書き換えずに渡す前提。違うと道具が見つからない）。
+    """
+    if not public_url:
+        return None
+    parts = urlsplit(public_url)
+    if parts.scheme != "https":
+        return None  # http://127.0.0.1 など（auth.parse_settings が、手元の http だけを許している）
+    if parts.username is not None or parts.password is not None or not parts.hostname:
+        raise SystemExit(f"MCP_PUBLIC_URL に、ユーザー名やパスワードを入れない: {public_url}")
+    if parts.path != HTTP_PATH:
+        raise SystemExit(f"MCP_PUBLIC_URL のパスは {HTTP_PATH} にする（例: https://<公開の名前>{HTTP_PATH}）: {public_url}")
+    return parts.netloc.lower()
+
+
+def transport_security(port: int, public_url: str | None = None) -> TransportSecuritySettings:
     """DNS リバインディング対策。Host は 127.0.0.1・localhost のこのポートだけ、Origin も同じだけを許す。
 
     SDK は 127.0.0.1 で待ち受けると、どのポートでも通す設定（127.0.0.1:*）を自動で入れるので、ポートまで絞って渡す。
-    Origin がない要求（ブラウザ以外のクライアント）は SDK が通す。段階5で公開するときは、公開する名前（トンネルのホスト名）を足す。
+    Origin がない要求（ブラウザ以外のクライアント）は SDK が通す。
+    公開するとき（段階5。MCP_PUBLIC_URL が https）は、その名前（トンネルのホスト名）だけを足す。* は使わない。
     """
     hosts = [f"127.0.0.1:{port}", f"localhost:{port}"]
+    origins = [f"http://{h}" for h in hosts]
+    public = public_host(public_url)
+    if public:
+        hosts.append(public)
+        origins.append(f"https://{public}")
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=hosts,
-        allowed_origins=[f"http://{h}" for h in hosts],
+        allowed_origins=origins,
     )
 
 
-def run_http(port: int) -> None:
+def find_user_by_sub(sub: str) -> int | None:
+    """users.cognito_sub が sub の人の id。いなければ None（→ 401）。トークンを確かめるたびに、別スレッドで呼ばれる。"""
+    with _connect() as conn:
+        return repository.user_id_for_cognito_sub(conn, sub)
+
+
+def auth_settings(cs: CognitoSettings) -> AuthSettings:
+    """SDK に渡す認証の設定。/.well-known/oauth-protected-resource/mcp で、Cognito の場所とスコープを知らせる。"""
+    return AuthSettings(
+        issuer_url=cs.issuer, resource_server_url=cs.resource_url, required_scopes=[cs.scope],
+        # Cognito のアクセストークンには、どのリソース向けか（aud・resource）が入らない。
+        # 代わりに client_id とスコープ（このサーバー用の COGNITO_SCOPE）で、このサーバー向けのトークンかを確かめる
+        validate_token_resource=False,
+    )
+
+
+def run_http(port: int, cs: CognitoSettings) -> None:
     # stateless_http=True：要求ごとに完結させ、セッションをサーバーに持たない（道具は1回の呼び出しで終わるものだけなので要らない）。
     #   再起動しても繋ぎ直しが要らず、段階5以降にトンネルの先や Lambda などで複数台・使い捨てで動かしても、そのまま通る。
     # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
-    #
-    # TODO(段階4 認証)：ここに Bearer トークンの確かめを入れる（確かめた人を、道具の中では _user_id で使う）。SDK の MCPServer(token_verifier=..., auth=AuthSettings(...))
-    #   を使うと、streamable_http_app が /mcp の前に BearerAuthBackend・RequireAuthMiddleware を挟む。
-    #   方式（自前の認可サーバーか、外部の IdP か）は docs/TODO.md の段階4で決める。今は認証なし（127.0.0.1 だけなので）。
-    print(f"MCP（Streamable HTTP）: http://{HTTP_HOST}:{port}{HTTP_PATH}", file=sys.stderr)
-    mcp.run("streamable-http", host=HTTP_HOST, port=port, streamable_http_path=HTTP_PATH,
-            stateless_http=True, json_response=True, transport_security=transport_security(port))
+    # 認証（段階4）：SDK が /mcp の前に、トークンの確かめ（CognitoTokenVerifier）とスコープの確かめを挟む。
+    #   トークンがない・だめなら 401（WWW-Authenticate に保護されたリソースのメタデータの場所）、スコープが足りなければ 403。
+    global _auth_required
+    _auth_required = True
+    server = create_server(auth=auth_settings(cs), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub))
+    print(f"MCP（Streamable HTTP・Cognito の認証あり）: http://{HTTP_HOST}:{port}{HTTP_PATH}", file=sys.stderr)
+    server.run("streamable-http", host=HTTP_HOST, port=port, streamable_http_path=HTTP_PATH,
+               stateless_http=True, json_response=True, transport_security=transport_security(port, cs.resource_url))
 
 
 def main() -> None:
     _cfg()  # 設定がおかしければ、起動の時点で止める（メッセージは stderr に出る）。.env もここで読み込まれる
     if use_http(sys.argv[1:], os.environ):
-        run_http(parse_port(os.environ.get("MCP_PORT")))
+        port = parse_port(os.environ.get("MCP_PORT"))
+        run_http(port, parse_settings(os.environ, port))
     else:
         mcp.run("stdio")
 
