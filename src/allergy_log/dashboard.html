@@ -9,13 +9,13 @@
   :root {
     --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb; --soft: #eef0f3;
     --lv0: #3fa66b; --lv1: #f0a020; --lv2: #d63939;            /* 症状の段階だけに使う（なし／ちょっと／ひどい） */
-    --wind: #4b5b7c; --rain: #4a90d9; --hum: #2f9e8f; --pm: #b7791f; --temp: #8b5cf6;  /* 天気だけに使う */
+    --wind: #4b5b7c; --rain: #4a90d9;  /* 天気だけに使う */
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #131518; --card: #1d2024; --text: #e8eaed; --muted: #9aa1aa; --line: #2d3238; --soft: #272b30;
       --lv0: #4cc283; --lv1: #f5b445; --lv2: #f06464;
-      --wind: #8a9cc0; --rain: #6aa8ec; --hum: #4cc2b2; --pm: #d9a445; --temp: #a78bfa;
+      --wind: #8a9cc0; --rain: #6aa8ec;
     }
   }
   * { box-sizing: border-box; }
@@ -48,7 +48,6 @@
   .chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 5px 12px; font-size: 14px; font-weight: 600; }
   .today .note { font-size: 13px; margin-top: 2px; }
   @media (max-width: 559px) { .chip { padding: 5px 10px; font-size: 13px; } }
-  .chip .dot { width: 9px; height: 9px; border-radius: 50%; }
 
   /* 毎日の表：日付が横に進む。行は上に天気（朝7時）、区切りの下に症状。同じ日は縦の1列にそろう */
   .table-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
@@ -92,8 +91,6 @@
   button.primary:disabled { opacity: .5; cursor: default; }
   button.ghost, button.primary.ghost { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer;
                  background: transparent; color: var(--muted); min-height: 44px; }
-  .icon-btn { border: 1px solid var(--line); border-radius: 10px; background: transparent; font-size: 20px; min-width: 44px; min-height: 44px; cursor: pointer; }
-  .icon-btn.on { background: color-mix(in srgb, var(--lv2) 16%, transparent); border-color: var(--lv2); }
   .pv { margin-top: 10px; display: grid; gap: 10px; }
   .pv-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .pv-row .name { font-weight: 600; }
@@ -109,10 +106,10 @@
 
   /* 最近の記録 */
   .list { display: grid; gap: 8px; margin-top: 8px; }
-  .item { padding: 10px 12px; border-radius: 10px; background: var(--soft); }
-  .item .when { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .item .lv { margin-top: 2px; }
-  .item .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .rec { padding: 10px 12px; border-radius: 10px; background: var(--soft); }
+  .rec .when { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .rec .lv { margin-top: 2px; }
+  .rec .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .empty { color: var(--muted); padding: 12px 0; text-align: center; font-size: 13px; }
   footer { color: var(--muted); font-size: 12px; margin-top: 18px; text-align: center; }
   :focus-visible { outline: 2px solid var(--rain); outline-offset: 2px; }
@@ -154,12 +151,6 @@
     <p class="muted" style="font-size:11px;margin:8px 0 0">日付は右へ進み、同じ日は縦の1列。🧭 の矢印は風が流れていく向き（↓ は北から吹く風）。太字は強い風（6 m/s 以上）・多い雨（5 mm 以上）。顔は 🙂 なし・😣 ちょっと・😫 ひどい</p>
   </section>
 
-  <section class="card" id="wind-card" hidden>
-    <h2>風向き別</h2>
-    <p class="muted">記録したときに風が吹いてきた方角。棒は回数、色は症状の段階の平均</p>
-    <div id="wind"></div>
-  </section>
-
   <section class="card" id="recent-card" hidden>
     <h2>最近の記録</h2>
     <div class="list" id="recent"></div>
@@ -169,14 +160,7 @@
 </main>
 
 <script>
-const NS = "http://www.w3.org/2000/svg";
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const S = (tag, attrs = {}, text) => {
-  const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  if (text !== undefined) e.textContent = text;
-  return e;
-};
 // HTML 要素。文字は必ず textContent で入れる（症状名・メモは自由入力なので XSS を防ぐ）
 const h = (tag, props = {}, ...kids) => {
   const e = Object.assign(document.createElement(tag), props);
@@ -206,7 +190,7 @@ let current = null, showExtra = false;
 // ---------- 今日 ----------
 function renderToday(data) {
   const t = data.daily[data.daily.length - 1];
-  const latest = data.recent.find((r) => r.recorded_at.slice(0, 10) === t.day) || null;
+  const latest = data.recent.find((r) => r.day === t.day) || null;  // day は DB が返す日本時間の日付
   const wx = h("div", {},
     h("div", { className: "muted", textContent: `今日 ${md(t.day)}（${dow(t.day)}）・朝7時の天気` }),
     h("div", { className: "big", textContent: `${wxIcon(t.at7_weather_code)} ${t.at7_weather_text ?? "—"}　${fmt(t.at7_temperature)}℃` }),
@@ -225,7 +209,7 @@ function renderToday(data) {
                latest.note ? h("div", { className: "note", textContent: latest.note }) : null);
   } else {
     sym.append(h("div", { className: "mid", textContent: "まだ記録がありません" }),
-               h("div", { className: "muted", textContent: "Claude に話しかけると記録できます" }));
+               h("div", { className: "muted", textContent: "上の欄に話しかけると記録できます" }));
   }
   document.getElementById("today").replaceChildren(wx, sym);
 }
@@ -296,49 +280,21 @@ function renderTable(data) {
   wrap.scrollLeft = wrap.scrollWidth;  // 開いたときは右端（今日）を見せる
 }
 
-function windRose(W) {
-  const wind = current.wind, narrow = W < 560;
-  const SHORT = ["北","","北東","","東","","南東","","南","","南西","","西","","北西",""];
-  const by = Object.fromEntries(wind.map((w) => [w.wind_dir_16, w]));
-  const max = Math.max(1, ...wind.map((w) => w.records));
-  const H = 150, padB = 22, top = 16, step = W / 16, bw = step * 0.6;
-  const svg = S("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "風向き別の症状" });
-  DIRS16.forEach((dir, i) => {
-    const w = by[dir], cx = step * i + step / 2;
-    if (w) {
-      const hh = ((H - padB - top) * w.records) / max;
-      const r = S("rect", { x: cx - bw / 2, y: H - padB - hh, width: bw, height: hh, rx: 3, fill: levelColor(w.avg_level) });
-      r.append(S("title", {}, `${dir}：${w.records}件、症状の段階の平均 ${fmt(w.avg_level)}`));
-      svg.append(r, S("text", { x: cx, y: H - padB - hh - 4, "text-anchor": "middle" }, w.records));
-    }
-    const lab = narrow ? SHORT[i] : dir;
-    if (lab) svg.append(S("text", { x: cx, y: H - 6, "text-anchor": "middle" }, lab));
-  });
-  return svg;
-}
-
 function renderRecent(data) {
   const todayDay = data.daily[data.daily.length - 1].day;
-  const shownToday = data.recent.find((r) => r.recorded_at.slice(0, 10) === todayDay);
+  const shownToday = data.recent.find((r) => r.day === todayDay);
   const rows = data.recent.filter((r) => r !== shownToday).slice(0, 3);  // 今日のカードと同じものは出さない
   document.getElementById("recent-card").hidden = rows.length === 0;
   document.getElementById("recent").replaceChildren(...rows.map((r) => {
     const when = new Date(r.recorded_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
     const lv = Object.entries(r.levels || {}).map(([k, v]) => `${k}：${LEVEL[v]}`).join("　");
     const wx = [r.weather_text, r.wind_dir_16 && `${r.wind_dir_16}の風 ${fmt(r.wind_speed)}m/s`, r.humidity != null && `湿度${fmt(r.humidity, 0)}%`].filter(Boolean).join("・");
-    return h("div", { className: "item" },
+    return h("div", { className: "rec" },
       h("div", { className: "when", textContent: when }),
       h("div", { className: "lv", textContent: lv || "—" }),
       h("div", { className: "meta", textContent: [wx, MED[r.medication_status]].filter(Boolean).join("・") }),
       r.note ? h("div", { className: "meta", textContent: r.note }) : null);
   }));
-}
-
-function drawCharts() {
-  if (!current) return;
-  const count = current.wind.reduce((a, w) => a + w.records, 0);
-  document.getElementById("wind-card").hidden = count < 5;  // 記録が少ないうちは偏るので出さない
-  if (count >= 5) document.getElementById("wind").replaceChildren(windRose(Math.max(300, document.getElementById("wind").clientWidth)));
 }
 
 let currentPeriod = "month";
@@ -356,7 +312,6 @@ async function load(period) {
   }
   renderToday(current);
   renderTable(current);
-  drawCharts();
   renderRecent(current);
 }
 
@@ -461,15 +416,14 @@ if (SR) {
   });
 }
 
-let timer;
-window.addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(drawCharts, 120); });
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { renderToday(current); renderTable(current); drawCharts(); });
+// 段階の色は CSS の変数から取るので、ライト・ダークが切り替わったら描き直す
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (current) { renderToday(current); renderTable(current); } });
 document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => load(b.dataset.period)));
 document.getElementById("more").addEventListener("click", (e) => {
   showExtra = !showExtra;
   e.currentTarget.setAttribute("aria-pressed", showExtra);
   e.currentTarget.textContent = showExtra ? "− PM2.5・気温" : "＋ PM2.5・気温";
-  renderTable(current);
+  if (current) renderTable(current);
 });
 load("month");
 </script>

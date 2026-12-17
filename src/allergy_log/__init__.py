@@ -1,7 +1,10 @@
 """アレルギー・花粉の症状記録。
 
 - config:     環境変数から設定を読む（ローカルは .env、Lambda なら環境変数や Secrets Manager）
-- weather:    Open-Meteo から現在の気象と PM2.5 を取る（DB に依存しない）
-- repository: Postgres への書き込み（API に依存しない）
+- weather:    Open-Meteo から気象と PM2.5 を取る（現在・過去の時刻・日ごと・1時間ごと。DB に依存しない）
+- repository: Postgres への接続と書き込み（API に依存しない）
 - record:     上の2つをつなぐ「症状を記録する」処理。CLI・Lambda・MCP サーバーから同じ関数を呼ぶ
+- parse:      話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る
+- daily:      日ごとと1時間ごとの天気を daily_weather・hourly_weather に貯める（1日1回）
+- dashboard:  ローカル専用の画面（話しかけて記録・今日・毎日の天気と症状の表）
 """

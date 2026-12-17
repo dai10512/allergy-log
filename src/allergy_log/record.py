@@ -10,8 +10,6 @@ import json
 from datetime import datetime
 from typing import Any
 
-import psycopg
-
 from . import repository, weather
 from .config import TZ, get_config, parse_jst
 
@@ -43,7 +41,8 @@ def validate(items: dict[str, int] | None, medication_status: str) -> None:
     if medication_status not in MEDICATION_STATUSES:
         raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
     for name, level in (items or {}).items():
-        if not str(name).strip() or level not in (0, 1, 2):
+        # True/False は int の仲間なので、型で弾く（True が 1 として通らないように）
+        if not str(name).strip() or type(level) is not int or level not in (0, 1, 2):
             raise ValueError(f"症状の段階は 0〜2: {name}={level}")
 
 
@@ -107,7 +106,7 @@ def main() -> None:
         p.error(str(e))
 
     cfg = get_config()
-    with psycopg.connect(cfg.database_url) as conn:
+    with repository.connect(cfg.database_url) as conn:
         result = record_symptom(
             conn,
             items=items,

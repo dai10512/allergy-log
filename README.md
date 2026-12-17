@@ -26,16 +26,26 @@ docker compose exec db psql -U allergy -d allergy_log          # コンテナ内
 psql "postgresql://allergy:<パスワード>@127.0.0.1:5432/allergy_log"   # Mac の psql・GUI ツールから
 ```
 
-動作確認：`docker compose exec -T db psql -U allergy -d allergy_log < db/tests/smoke.sql`（1件入れて読み、取り消す）
+動作確認：`docker compose exec -T db psql -U allergy -d allergy_log -v ON_ERROR_STOP=1 -f /dev/stdin < db/tests/smoke.sql`（1件入れて読み、取り消す。風力の境目も確かめる）
+
+### 既存の DB にあとから足すとき
+
+`db/init/*.sql` は、ボリュームが空の初回起動のときだけ流れる。それより前に作った DB には、足りないものを番号順に1回ずつ流す（同じものを2回流すとエラーになる）。
+
+```sh
+docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/002_symptom_items.sql
+docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/003_daily_at7.sql
+docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/004_hourly_weather.sql
+```
 
 ## テーブル
 
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）と、薬を飲む前か後か（`medication_status` = before / after / none / unknown、任意で `medicine_name`・`medicine_taken_at`）
 - `symptom_items`：症状ごとの3段階（`level` 0=なし 1=ちょっと 2=ひどい）。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
-  - 既存の DB には `docker compose exec -T db psql -U allergy -d allergy_log -1 -f /dev/stdin < db/init/002_symptom_items.sql` を1回流す
+  - 既存の DB には `db/init/002_symptom_items.sql` を1回流す（上の「既存の DB にあとから足すとき」）
   - 記録の例：`PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=ひどい,鼻づまり=ちょっと" --medication before --recorded-at 2026-12-17T08:00+09:00`（過去の時刻なら、その時刻の天気を取る）
-- `hourly_weather`：1時間ごとの天気（0〜24時をそのまま。雨・湿度・風・気圧・PM2.5 など）。日ごとの集計や「何時から何時まで」の区切りは、ここから後で決め直せる。`daily.py` が日ごとの天気と一緒に貯める。既存の DB には `db/init/004_hourly_weather.sql` を1回流す
-- `daily_weather` の朝7時の値（`at7_*`）：症状は7時半ごろに出ることが多いので、画面の天気は朝7時を基準にする（雨だけ1日の合計）。風力は `beaufort(m/s)` で求める。既存の DB には `db/init/003_daily_at7.sql` を1回流す
+- `hourly_weather`：1時間ごとの天気（0〜24時をそのまま。雨・湿度・風・気圧・PM2.5 など）。日ごとの集計や「何時から何時まで」の区切りは、ここから後で決め直せる。`daily.py` が日ごとの天気と一緒に貯める。既存の DB には `db/init/004_hourly_weather.sql` を1回流す（上の「既存の DB にあとから足すとき」）
+- `daily_weather` の朝7時の値（`at7_*`）：症状は7時半ごろに出ることが多いので、画面の天気は朝7時を基準にする（雨だけ1日の合計）。風力は `beaufort(m/s)` で求める。既存の DB には `db/init/003_daily_at7.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather`：症状と関係なく、日ごとの天気（雨量・湿度の平均・PM2.5 の平均など）。前日・2日前との比較用
 - `weather_snapshots`：記録時点の気象（症状1件に1件）。天気コード（WMO）・気温・湿度・風速（m/s）・風向（度）・気圧・PM2.5・PM10・花粉（jsonb）・API の応答そのもの（`raw`）
 - `symptom_with_weather`：上の2つを結合したビュー。風向を16方位に丸めた `wind_dir_16` 付き
@@ -120,24 +130,49 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 
 | ファイル | 役割 | 依存 |
 |---|---|---|
-| `config.py` | 環境変数（ローカルは `.env`）から DB の接続先と地点を読む | なし |
-| `weather.py` | Open-Meteo から現在の気象と PM2.5 を取る | 標準ライブラリだけ |
-| `repository.py` | Postgres への INSERT | psycopg |
+| `config.py` | 環境変数（ローカルは `.env`）から DB の接続先と地点を読む。日本時間の扱い | なし |
+| `weather.py` | Open-Meteo から気象と PM2.5 を取る（記録した時刻・日ごと・1時間ごと） | 標準ライブラリと `config.py` |
+| `repository.py` | Postgres への接続（タイムゾーンを日本時間に固定）と INSERT / UPSERT | psycopg |
 | `record.py` | 上をつなぐ `record_symptom()` と CLI | 上の3つ |
-| `daily.py` | 日ごとの天気を `daily_weather` に貯める（1日1回） | 上の3つ |
-| `dashboard.py` / `dashboard.html` | グラフで見るローカル専用の画面 | psycopg |
+| `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
+| `daily.py` | 日ごとと1時間ごとの天気を `daily_weather`・`hourly_weather` に貯める（1日1回） | `weather.py`・`repository.py` |
+| `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |
 | `lambda_handler.py` | Lambda に載せるときの入り口の見本（今は使わない） | `record.py` |
 
-## ダッシュボード（グラフで見る）
+テスト（DB にも外部の API にも繋がない、純粋な関数だけ。標準ライブラリの unittest）：
+
+```sh
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
+```
+
+## ダッシュボード（話しかけて記録・天気と症状を見る）
 
 ```sh
 PYTHONPATH=src .venv/bin/python -m allergy_log.dashboard   # http://127.0.0.1:8765
 ```
 
-- 日ごとの3段グラフ（症状の重さ／雨量と湿度／PM2.5 と最高気温）、風向き別の症状、最近の記録
-- 期間は 2週間・30日・90日 を切り替えられる。ライト・ダークの両方に対応
-- 127.0.0.1 だけで待ち受ける。外部のライブラリや CDN は使わない（グラフは SVG で描く）
+上から順に、次のものが並ぶ。
+
+- **話しかけて記録**：欄に書くか 🎤 で話す（例：「目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ」）→「読み取る」で、ローカル LLM が症状ごとの段階・薬・時刻・メモに読み取る → 画面で確かめて直し、「記録する」で保存する。読み取っただけでは保存しない
+- **今日**：朝7時の天気（天気・気温・風・湿度・PM2.5・1日の雨）と、今日の最新の記録の症状
+- **毎日の天気と症状**：日付が右へ進む表。上に天気（朝7時）、区切りの下に症状（🙂 なし・😣 ちょっと・😫 ひどい）。同じ日は縦の1列。右端が今日で、開くと右端を見せる。「＋ PM2.5・気温」で行を足せる
+- **最近の記録**：今日のカードに出したもの以外の、直近の記録
+- 期間は 今月（既定）・2週間・30日・90日 を切り替えられる。ライト・ダークの両方に対応
+- 127.0.0.1 だけで待ち受ける（Host・Origin を確かめる）。外部のライブラリや CDN は使わない
 - 過去の天気をまとめて入れるときは `PYTHONPATH=src .venv/bin/python -m allergy_log.daily --past-days 30`（最大92日。それより前は `--since 2025-12-01`）
+- ポートは `.env` の `DASHBOARD_PORT` で変えられる（既定 8765）
+
+### ローカル LLM（Ollama）の用意
+
+話しかけた文の読み取りは、Mac の上の Ollama だけで行う（API キーも外部への送信も要らない）。
+
+```sh
+brew install ollama            # または https://ollama.com のアプリを入れる
+ollama pull qwen2.5:7b         # 初回だけ。モデル（約 4.7GB）を取ってくる
+ollama serve                   # 起動（アプリを入れた場合は、アプリを開けば上がっている）
+```
+
+URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる（既定は `http://127.0.0.1:11434`・`qwen2.5:7b`）。画面に「モデルがありません」と出たら `ollama pull`、「繋がりません」と出たら `ollama serve` を確かめる。
 
 ## Lambda への移行の考え方
 

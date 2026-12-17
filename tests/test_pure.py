@@ -1,0 +1,118 @@
+"""DB にも外部の API にも繋がずに確かめられる、純粋な関数のテスト（標準ライブラリの unittest だけ）。
+
+使い方:
+    PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
+"""
+from __future__ import annotations
+
+import unittest
+
+from allergy_log.parse import normalize_parsed
+from allergy_log.record import parse_items, validate
+from allergy_log.weather import at_hour, daily_mean, weather_text
+
+
+class ParseItemsTest(unittest.TestCase):
+    def test_words_and_numbers(self):
+        self.assertEqual(parse_items("目のかゆみ=ひどい, 鼻づまり=ちょっと,くしゃみ=0"),
+                         {"目のかゆみ": 2, "鼻づまり": 1, "くしゃみ": 0})
+
+    def test_empty_parts_are_skipped(self):
+        self.assertEqual(parse_items("目のかゆみ=なし,,"), {"目のかゆみ": 0})
+
+    def test_missing_equal(self):
+        with self.assertRaises(ValueError):
+            parse_items("目のかゆみ")
+
+    def test_missing_name(self):
+        with self.assertRaises(ValueError):
+            parse_items("=ひどい")
+
+    def test_bad_level(self):
+        for bad in ("目のかゆみ=3", "目のかゆみ=すごい", "目のかゆみ="):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_items(bad)
+
+
+class ValidateTest(unittest.TestCase):
+    def test_ok(self):
+        validate({"目のかゆみ": 2, "鼻づまり": 0}, "before")
+
+    def test_bool_level_is_rejected(self):
+        with self.assertRaises(ValueError):
+            validate({"目のかゆみ": True}, "before")
+
+    def test_bad_level_and_status(self):
+        with self.assertRaises(ValueError):
+            validate({"目のかゆみ": 3}, "before")
+        with self.assertRaises(ValueError):
+            validate({"目のかゆみ": 1.0}, "before")
+        with self.assertRaises(ValueError):
+            validate({"目のかゆみ": 1}, "later")
+
+
+class WeatherTextTest(unittest.TestCase):
+    def test_known_unknown_none(self):
+        self.assertEqual(weather_text(0), "快晴")
+        self.assertEqual(weather_text(63), "雨")
+        self.assertEqual(weather_text(42), "不明（42）")
+        self.assertIsNone(weather_text(None))
+
+
+class HourlyHelpersTest(unittest.TestCase):
+    HOURLY = {
+        "time": ["2026-12-16T06:00", "2026-12-16T07:00", "2026-12-16T08:00",
+                 "2026-12-17T07:00", "2026-12-17T08:00"],
+        "rh": [60, 70, None, 50, 54],
+    }
+
+    def test_daily_mean_skips_none(self):
+        self.assertEqual(daily_mean(self.HOURLY, "rh"), {"2026-12-16": 65.0, "2026-12-17": 52.0})
+
+    def test_daily_mean_missing_key(self):
+        self.assertEqual(daily_mean(self.HOURLY, "pm2_5"), {})
+        self.assertEqual(daily_mean({}, "rh"), {})
+
+    def test_at_hour_default_is_7am(self):
+        self.assertEqual(at_hour(self.HOURLY, "rh"), {"2026-12-16": 70, "2026-12-17": 50})
+
+    def test_at_hour_other_time(self):
+        self.assertEqual(at_hour(self.HOURLY, "rh", "08:00"), {"2026-12-16": None, "2026-12-17": 54})
+
+
+class NormalizeParsedTest(unittest.TestCase):
+    def test_valid(self):
+        raw = {"items": [{"symptom": " 目のかゆみ ", "level": 2}, {"symptom": "鼻水", "level": 0}],
+               "medication_status": "before", "note": " 朝から ", "minutes_ago": 30}
+        self.assertEqual(normalize_parsed(raw), {"items": {"目のかゆみ": 2, "鼻水": 0},
+                                                 "medication_status": "before", "note": "朝から",
+                                                 "minutes_ago": 30})
+
+    def test_drops_bad_values(self):
+        raw = {"items": [{"symptom": "目のかゆみ", "level": True},   # bool は段階として認めない
+                         {"symptom": "鼻づまり", "level": 3},
+                         {"symptom": "", "level": 1},
+                         {"symptom": "くしゃみ", "level": 1.0},
+                         "くしゃみ"],
+               "medication_status": "maybe", "note": "  ", "minutes_ago": True}
+        self.assertEqual(normalize_parsed(raw), {"items": {}, "medication_status": "unknown",
+                                                 "note": None, "minutes_ago": 0})
+
+    def test_minutes_are_clamped(self):
+        self.assertEqual(normalize_parsed({"minutes_ago": -5})["minutes_ago"], 0)
+        self.assertEqual(normalize_parsed({"minutes_ago": 99999})["minutes_ago"], 24 * 60)
+        self.assertEqual(normalize_parsed({"minutes_ago": "30"})["minutes_ago"], 0)
+
+    def test_missing_fields(self):
+        self.assertEqual(normalize_parsed({}), {"items": {}, "medication_status": "unknown",
+                                                "note": None, "minutes_ago": 0})
+
+    def test_broken_shape_raises(self):
+        with self.assertRaises(ValueError):
+            normalize_parsed(["目のかゆみ"])
+        with self.assertRaises(ValueError):
+            normalize_parsed({"items": "目のかゆみ=2"})
+
+
+if __name__ == "__main__":
+    unittest.main()

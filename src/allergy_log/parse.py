@@ -9,13 +9,26 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 from typing import Any
 
+from .config import load_dotenv
 from .record import MEDICATION_STATUSES
 
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_MODEL = "qwen2.5:7b"
+
+
+class ModelNotFound(Exception):
+    """Ollama にモデルがない（ollama pull していない）。"""
+
+
+def ollama_settings() -> tuple[str, str]:
+    """Ollama の URL とモデル名。.env か環境変数で変えられる（呼ぶたびに読むので、import の順番に左右されない）。"""
+    load_dotenv()
+    return (os.environ.get("OLLAMA_URL", DEFAULT_OLLAMA_URL).rstrip("/"),
+            os.environ.get("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL))
 
 # 返してほしい形（Ollama の structured outputs で JSON の形を固定する）
 SCHEMA = {
@@ -60,9 +73,45 @@ def _prompt(known: list[str]) -> str:
 （「目は大丈夫」は、目の症状が「なし」なので level 0 で入れる）"""
 
 
+def normalize_parsed(raw: Any) -> dict[str, Any]:
+    """LLM の出力（JSON を読んだもの）を記録の形に整え、ありえない値は落とす（LLM の出力はそのまま信じない）。
+
+    形が崩れていれば ValueError を出す。
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("LLM の出力が JSON のオブジェクトではありません")
+    raw_items = raw.get("items") or []
+    if not isinstance(raw_items, list):
+        raise ValueError("LLM の出力の items が配列ではありません")
+    items: dict[str, int] = {}
+    for it in raw_items:
+        if not isinstance(it, dict):
+            continue
+        name = str(it.get("symptom") or "").strip()[:30]
+        level = it.get("level")
+        # True/False は int の仲間なので、型で弾く
+        if name and type(level) is int and level in (0, 1, 2):
+            items[name] = level
+    med = raw.get("medication_status")
+    note = raw.get("note")
+    minutes = raw.get("minutes_ago")
+    return {
+        "items": items,
+        "medication_status": med if med in MEDICATION_STATUSES else "unknown",
+        "note": (str(note).strip()[:200] or None) if note else None,
+        "minutes_ago": max(0, min(24 * 60, minutes)) if type(minutes) is int else 0,
+    }
+
+
 def parse_text(text: str, known_symptoms: list[str], timeout: int = 60) -> dict[str, Any]:
+    """Ollama に読み取らせる。
+
+    繋がらなければ OSError、モデルがなければ ModelNotFound、出力の形が崩れていれば ValueError など
+    （json.JSONDecodeError・KeyError・TypeError）を出す。
+    """
+    url, model = ollama_settings()
     body = json.dumps({
-        "model": OLLAMA_MODEL,
+        "model": model,
         "stream": False,
         "format": SCHEMA,
         "options": {"temperature": 0},
@@ -71,24 +120,12 @@ def parse_text(text: str, known_symptoms: list[str], timeout: int = 60) -> dict[
             {"role": "user", "content": text},
         ],
     }).encode()
-    req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as res:
-        content = json.load(res)["message"]["content"]
-    raw = json.loads(content)
-
-    # 形を整え、ありえない値は落とす（LLM の出力はそのまま信じない）
-    items: dict[str, int] = {}
-    for it in raw.get("items", []):
-        name = str(it.get("symptom", "")).strip()[:30]
-        level = it.get("level")
-        if name and level in (0, 1, 2):
-            items[name] = level
-    med = raw.get("medication_status")
-    note = raw.get("note")
-    minutes = raw.get("minutes_ago")
-    return {
-        "items": items,
-        "medication_status": med if med in MEDICATION_STATUSES else "unknown",
-        "note": str(note).strip()[:200] if note else None,
-        "minutes_ago": max(0, min(24 * 60, int(minutes))) if isinstance(minutes, int) else 0,
-    }
+    req = urllib.request.Request(f"{url}/api/chat", data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            content = json.load(res)["message"]["content"]
+    except urllib.error.HTTPError as e:  # HTTPError は OSError の仲間なので、先に分ける
+        if e.code == 404:
+            raise ModelNotFound(model) from e
+        raise
+    return normalize_parsed(json.loads(content))

@@ -7,10 +7,14 @@ from __future__ import annotations
 import json
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from typing import Any
+
+from .config import TZ
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"  # 過去の観測の再解析（数日遅れで確定）
 TIMEOUT_SEC = 30  # テザリングなど遅い回線でも取れるように長めにする
 
 # WMO の天気コード → 日本語（Open-Meteo の weather_code）
@@ -37,9 +41,6 @@ def _get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
     req = urllib.request.Request(full, headers={"User-Agent": "allergy-log"})
     with urllib.request.urlopen(req, timeout=TIMEOUT_SEC) as res:
         return json.load(res)
-
-
-ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"  # 過去の観測の再解析（数日遅れで確定）
 
 
 def fetch_daily(latitude: float, longitude: float, past_days: int = 3) -> list[dict[str, Any]]:
@@ -70,8 +71,6 @@ def fetch_hourly(latitude: float, longitude: float, past_days: int = 3) -> list[
         aq = _get_json(AIR_QUALITY_URL, {**params, "hourly": "pm2_5,pm10"})
     except Exception:
         aq = {}
-    from datetime import datetime
-    from .config import TZ
     now = datetime.now(TZ)
     h, a = fc.get("hourly", {}), aq.get("hourly", {})
     aq_by_time = {t: i for i, t in enumerate(a.get("time", []))}
@@ -96,6 +95,20 @@ def fetch_hourly(latitude: float, longitude: float, past_days: int = 3) -> list[
     return rows
 
 
+def daily_mean(hourly: dict[str, Any], key: str) -> dict[str, float]:
+    """日付 → その日の1時間ごとの値の平均（値がない時間は除く）。"""
+    sums: dict[str, list[float]] = {}
+    for t, v in zip(hourly.get("time", []), hourly.get(key, [])):
+        if v is not None:
+            sums.setdefault(t[:10], []).append(v)
+    return {d: sum(vs) / len(vs) for d, vs in sums.items()}
+
+
+def at_hour(hourly: dict[str, Any], key: str, hhmm: str = "07:00") -> dict[str, Any]:
+    """日付 → その日の hhmm の値（朝7時を基準にする）。"""
+    return {t[:10]: v for t, v in zip(hourly.get("time", []), hourly.get(key, [])) if t[11:16] == hhmm}
+
+
 def _fetch_daily(weather_url: str, params: dict[str, Any]) -> list[dict[str, Any]]:
     fc = _get_json(weather_url, {
         **params,
@@ -104,22 +117,10 @@ def _fetch_daily(weather_url: str, params: dict[str, Any]) -> list[dict[str, Any
         "hourly": "relative_humidity_2m,temperature_2m,weather_code,wind_speed_10m,wind_direction_10m",
         "wind_speed_unit": "ms",
     })
-    aq_params = {k: v for k, v in params.items() if k != "forecast_days"} if "start_date" in params else params
     try:
-        aq = _get_json(AIR_QUALITY_URL, {**aq_params, "hourly": "pm2_5"})
+        aq = _get_json(AIR_QUALITY_URL, {**params, "hourly": "pm2_5"})
     except Exception:  # 大気の過去データがない期間は PM2.5 を空にする
         aq = {}
-
-    def daily_mean(hourly: dict[str, Any], key: str) -> dict[str, float]:
-        sums: dict[str, list[float]] = {}
-        for t, v in zip(hourly.get("time", []), hourly.get(key, [])):
-            if v is not None:
-                sums.setdefault(t[:10], []).append(v)
-        return {d: sum(vs) / len(vs) for d, vs in sums.items()}
-
-    def at_hour(hourly: dict[str, Any], key: str, hhmm: str = "07:00") -> dict[str, Any]:
-        """日付 → その日の hhmm の値（朝7時を基準にする）。"""
-        return {t[:10]: v for t, v in zip(hourly.get("time", []), hourly.get(key, [])) if t[11:16] == hhmm}
 
     fh, ah = fc.get("hourly", {}), aq.get("hourly", {})
     hum = daily_mean(fh, "relative_humidity_2m")
@@ -156,7 +157,6 @@ def _fetch_daily(weather_url: str, params: dict[str, Any]) -> list[dict[str, Any
 
 def fetch_snapshot_at(latitude: float, longitude: float, at) -> dict[str, Any]:
     """過去の時刻 at（Asia/Tokyo）の1時間ごとの値から、その時刻の気象を返す（過去92日まで）。"""
-    from .config import TZ
     local = (at if at.tzinfo else at.replace(tzinfo=TZ)).astimezone(TZ)
     day, hour_key = local.strftime("%Y-%m-%d"), local.strftime("%Y-%m-%dT%H:00")
     base = {"latitude": latitude, "longitude": longitude, "timezone": "Asia/Tokyo",
@@ -167,7 +167,10 @@ def fetch_snapshot_at(latitude: float, longitude: float, at) -> dict[str, Any]:
                   "wind_speed_10m,wind_direction_10m,pressure_msl",
         "wind_speed_unit": "ms",
     })
-    aq = _get_json(AIR_QUALITY_URL, {**base, "hourly": "pm2_5,pm10"})
+    try:
+        aq = _get_json(AIR_QUALITY_URL, {**base, "hourly": "pm2_5,pm10"})
+    except Exception:  # 大気だけ取れなくても、天気は残す（PM2.5・PM10 は空）
+        aq = {}
 
     def pick(block: dict[str, Any], key: str):
         times = block.get("time", [])
@@ -204,12 +207,15 @@ def fetch_snapshot(latitude: float, longitude: float) -> dict[str, Any]:
         "wind_speed_unit": "ms",
         "timezone": "Asia/Tokyo",
     })
-    air = _get_json(AIR_QUALITY_URL, {
-        "latitude": latitude,
-        "longitude": longitude,
-        "current": "pm2_5,pm10",
-        "timezone": "Asia/Tokyo",
-    })
+    try:
+        air = _get_json(AIR_QUALITY_URL, {
+            "latitude": latitude,
+            "longitude": longitude,
+            "current": "pm2_5,pm10",
+            "timezone": "Asia/Tokyo",
+        })
+    except Exception:  # 大気だけ取れなくても、天気は残す（PM2.5・PM10 は空）
+        air = {}
     cur = forecast.get("current", {})
     aq = air.get("current", {})
     code = cur.get("weather_code")

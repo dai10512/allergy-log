@@ -11,8 +11,6 @@ from __future__ import annotations
 import argparse
 from datetime import date, timedelta
 
-import psycopg
-
 from . import repository, weather
 from .config import get_config, today_jst
 
@@ -23,9 +21,14 @@ def collect_daily_weather(conn, latitude: float, longitude: float, past_days: in
     """日ごとの天気と、1時間ごとの天気を一緒に貯める（1時間ごとは、あとから区切り方を変えて集計するための元の値）。"""
     rows = weather.fetch_daily(latitude, longitude, past_days=past_days)
     n = repository.upsert_daily_weather(conn, rows)
-    hours = repository.upsert_hourly_weather(conn, weather.fetch_hourly(latitude, longitude, past_days=past_days))
-    conn.commit()
-    print(f"  hourly_weather: {hours} 時間分")
+    conn.commit()  # 日ごとの分は先に確定させる（1時間ごとが失敗しても残す）
+    try:
+        hours = repository.upsert_hourly_weather(conn, weather.fetch_hourly(latitude, longitude, past_days=past_days))
+        conn.commit()
+        print(f"  hourly_weather: {hours} 時間分")
+    except Exception as e:  # 通信エラーなど。日ごとの分は残し、1時間ごとだけあきらめる
+        conn.rollback()
+        print(f"  ⚠️ hourly_weather: 取得・保存に失敗しました（{type(e).__name__}: {e}）")
     return n
 
 
@@ -55,7 +58,7 @@ def main() -> None:
     p.add_argument("--since", type=date.fromisoformat, help="この日からまとめて埋める（例: 2025-12-17）")
     a = p.parse_args()
     cfg = get_config()
-    with psycopg.connect(cfg.database_url) as conn:
+    with repository.connect(cfg.database_url) as conn:
         n = 0
         if a.since:
             n += backfill(conn, cfg.latitude, cfg.longitude, a.since)

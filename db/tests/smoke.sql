@@ -23,3 +23,17 @@ FROM symptom_with_weather;
 ROLLBACK;
 
 SELECT count(*) AS rows_after_rollback FROM symptom_logs;
+
+-- 風力（beaufort）の境目：ok がすべて t になること
+SELECT ms, beaufort(ms) AS got, expected, beaufort(ms) IS NOT DISTINCT FROM expected AS ok
+FROM (VALUES (0.2, 0::smallint), (0.3, 1::smallint), (5.5, 4::smallint), (32.7, 12::smallint),
+             (NULL::numeric, NULL::smallint)) AS t(ms, expected);
+
+-- 境目が1つでもずれていたら止める（ON_ERROR_STOP=1 で流すと失敗として分かる）
+DO $$
+BEGIN
+    IF beaufort(0.2) <> 0 OR beaufort(0.3) <> 1 OR beaufort(5.5) <> 4 OR beaufort(32.7) <> 12
+       OR beaufort(NULL) IS NOT NULL THEN
+        RAISE EXCEPTION 'beaufort の境目がずれています';
+    END IF;
+END $$;

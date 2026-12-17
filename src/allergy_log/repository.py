@@ -7,10 +7,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 
 LEVELS = {"なし": 0, "ちょっと": 1, "ひどい": 2}
+
+
+def connect(database_url: str, **kwargs) -> psycopg.Connection:
+    """DB に繋ぐ。セッションのタイムゾーンを日本時間に固定する（日付の区切りが DB サーバーの設定に左右されないように）。"""
+    return psycopg.connect(database_url, options="-c TimeZone=Asia/Tokyo", **kwargs)
 
 
 def insert_symptom_items(conn, symptom_log_id: int, items: dict[str, int]) -> int:

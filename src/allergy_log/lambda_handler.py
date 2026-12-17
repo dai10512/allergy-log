@@ -6,8 +6,7 @@ event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_s
 """
 from __future__ import annotations
 
-import psycopg
-
+from . import repository
 from .config import get_config, parse_jst
 from .record import record_symptom, validate
 
@@ -17,7 +16,7 @@ _conn = None  # 同じ実行環境が再利用される間は、接続を使い�
 def _connection(url: str):
     global _conn
     if _conn is None or _conn.closed or _conn.broken:
-        _conn = psycopg.connect(url)
+        _conn = repository.connect(url)
     return _conn
 
 
