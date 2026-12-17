@@ -37,20 +37,6 @@ variable "cognito_scope" {
   default     = "allergy-log/mcp"
 }
 
-# ---- 天気を取る地点（個人の情報。tfvars にだけ書く） ----
-
-variable "location_lat" {
-  description = "天気を取る地点の緯度（.env の LOCATION_LAT）。SSM のパラメータ（SecureString）に入れて、タスクに渡す"
-  type        = string
-  sensitive   = true
-}
-
-variable "location_lon" {
-  description = "天気を取る地点の経度（.env の LOCATION_LON）"
-  type        = string
-  sensitive   = true
-}
-
 # ---- 大きさ（費用に効く） ----
 
 variable "vpc_cidr" {
