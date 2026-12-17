@@ -50,9 +50,15 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 
 流したあとは、ダッシュボード・MCP サーバーを再起動する（古いコードのままだと、記録の INSERT が `user_id` の NOT NULL で失敗する）。
 
+`006_users_cognito.sql`（ログインした人の結び付け）は、`users` に列を1つ足すだけ。
+
+```sh
+docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/006_users_cognito.sql
+```
+
 ## テーブル
 
-- `users`：使う人（`id`・`name`・`created_at`）。最初の1人 `owner` を `005_users.sql` が作る。本名・メールは入れない。複数の人で使う（OAuth に替える）ときに、ログインの相手を結び付ける列を足す
+- `users`：使う人（`id`・`name`・`created_at`）。最初の1人 `owner` を `005_users.sql` が作る。本名・メールは入れない。`cognito_sub`（`006`）：ログインした人（Cognito の sub）。MCP の HTTP は、ここにある人だけを通す
   - **人ごとに分かれるのは症状だけ**：`symptom_logs.user_id`（必須）。`symptom_items`・`weather_snapshots` は記録1件にぶら下がるので、たどれば人ごと。`daily_weather`・`hourly_weather` は地点の天気なので共有
   - 画面・CLI・MCP・Lambda は、いつも1人の分だけを読み書きする。どの人かは `.env` の `ALLERGY_LOG_USER_ID`（`users.id`）。書かなければ、`users` が1人だけのときその人（2人以上なら止まる）。今は書かなくてよい
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）と、薬を飲む前か後か（`medication_status` = before / after / none / unknown、任意で `medicine_name`・`medicine_taken_at`）
@@ -208,7 +214,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 | `list_symptoms` | これまでの症状名（よく使う順）。表記ゆれで別の症状にならないよう、記録の前に見る |
 | `get_records` | 直近 `days` 日（7〜365、既定14）の、日ごとの朝7時の天気（天気・気温・湿度・風速・16方位・風力・PM2.5）・1日の雨・症状ごとのいちばん重い段階・予報の印と、最近の記録 |
 
-道具は、今の人（`ALLERGY_LOG_USER_ID`、なければ `users` の1人だけの人）の分だけを読み書きする。HTTP の鍵（下）の持ち主も、この人。
+道具は、今の人（`ALLERGY_LOG_USER_ID`、なければ `users` の1人だけの人）の分だけを読み書きする。HTTP では、ログインした人（下の「認証（Cognito）」）。
 
 入力の確かめ（段階 0〜2、未来・1年より前の時刻を弾く、症状名30文字・メモ200文字まで）は画面と同じ。DB のエラーは種類の名前だけを返す。
 
@@ -233,23 +239,46 @@ docker compose exec -T db dropdb -U allergy allergy_log_test
 
 ### HTTP（Streamable HTTP）で動かす
 
-同じ道具を、HTTP でも出せる。`127.0.0.1` だけで待ち受ける（LAN からは繋がらない）。**鍵（`MCP_API_KEY`）を送ってきた要求だけを通す**（段階4）。
+同じ道具を、HTTP でも出せる。`127.0.0.1` だけで待ち受ける（LAN からは繋がらない）。**Amazon Cognito のアクセストークン（Google でログイン）を送ってきた、登録済みの人だけを通す**（段階4）。
 
 ```sh
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"      # 鍵を作り、.env の MCP_API_KEY= に書く（初回だけ）
 PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server --http   # http://127.0.0.1:8766/mcp（MCP_TRANSPORT=http でも同じ）
 ```
 
 - ポートは `.env` の `MCP_PORT` で変えられる（既定 8766）
-- 鍵：要求に `Authorization: Bearer <MCP_API_KEY>` を付ける。ない・違うと 401（中身は返さない）。`.env` に鍵がない・32文字より短い・見本のダミーのままなら、HTTP では起動しない（stdio は鍵を使わない）
-  - 鍵は1本で、持ち主は上の「今の人」。claude.ai のカスタムコネクタでは「リクエストヘッダー」に `Authorization: Bearer <鍵>` を入れる（段階5でつなぐ）
-  - 鍵が漏れたかもしれないときは、新しい鍵を作って `.env` を書き換え、サーバーを起動し直す（古い鍵はすぐ使えなくなる）。鍵は Git・チャット・画面の写真に載せない
-  - 鍵の確かめは、MCP（Host・Origin の確かめ）より前に行う。鍵のない要求は MCP まで届かない
 - Host は `127.0.0.1:<ポート>`・`localhost:<ポート>` だけを通す（DNS リバインディング対策。ほかは 421）。Origin が付いていれば、同じ2つだけを通す（ほかは 403）
 - セッションを持たない形（stateless）で、応答は SSE でなく JSON 1つで返す（道具は1回の呼び出しで終わるため。再起動や、あとで複数台で動かすときに困らない）
-- 試し方（どちらも任意）：公式 SDK のクライアントなら、`Authorization` ヘッダーを付けた HTTP クライアントを渡して繋ぐ（`tests/integration/test_mcp_http.py` が例）。画面で見るなら MCP Inspector（`npx @modelcontextprotocol/inspector` を開き、Transport に Streamable HTTP、URL に `http://127.0.0.1:8766/mcp`、Authentication の Bearer Token に鍵）。Inspector の画面の Origin（`http://localhost:6274` など）は通さないので、Inspector の中継（proxy）経由で繋ぐ
-- 通しの試験（上と同じ使い捨ての DB で。`--http` で空いているポートに起動し、使い捨ての鍵で3つの道具を呼び、鍵のない要求と悪い Host・Origin が断られるのを確かめて止める）：`ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_http -v`
+- 試し方：MCP Inspector（`npx @modelcontextprotocol/inspector` を開き、Transport に Streamable HTTP、URL に `http://127.0.0.1:8766/mcp`）。Inspector の画面の Origin（`http://localhost:6274` など）は通さないので、Inspector の中継（proxy）経由で繋ぐ。ログインまで試すには、Cognito のアプリクライアントのコールバック URL に Inspector の URL を足す
+- 通しの試験（上と同じ使い捨ての DB で。手元に作り物の Cognito（JWKS を返す小さなサーバーと、そこで署名したトークン）を立て、`--http` で空いているポートに起動する。トークンなし・偽物・期限切れ・登録していない人・スコープ不足が断られ、登録した人なら3つの道具が呼べるのを確かめて止める）：`ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_http -v`
 - claude.ai のカスタムコネクタは、公開の HTTPS の URL（ポートの指定なし）が要るので、このままでは繋がらない。トンネルで公開するのは段階5
+
+### 認証（Cognito）
+
+ログインは、Cognito のユーザープールのマネージドログインから、Google で行う（Cognito に Google を外部の IdP として足す）。MCP サーバーは、トークンを確かめるだけ（`src/allergy_log/auth.py`）。
+
+```
+MCP クライアント（claude.ai）──①──▶ MCP サーバー：401 と、保護されたリソースのメタデータの場所
+                              ──②──▶ /.well-known/oauth-protected-resource/mcp：Cognito の場所・スコープ
+                              ──③──▶ Cognito のマネージドログイン ──▶ Google でログイン
+                              ◀─④── Cognito のアクセストークン（JWT）
+                              ──⑤──▶ MCP サーバー：Bearer トークン → 確かめて道具を呼ぶ
+```
+
+- 確かめること：Cognito の公開鍵（JWKS）での RS256 の署名・`iss`（このユーザープール）・期限・`token_use=access`・`client_id`（`.env` のもの）・スコープ（`COGNITO_SCOPE`）・`sub` が `users.cognito_sub` にあること
+- だめなら 401（`WWW-Authenticate` にメタデータの場所）。スコープが足りなければ 403。理由はログに種類だけ出し、トークンは出さない
+- **Google でログインできる人なら、だれでも Cognito のユーザーにはなれる。** 記録を読み書きできるのは `users.cognito_sub` に登録した人だけ
+- 自分を登録する：一度ログインしたあと、Cognito のユーザーの一覧で自分の `sub` を見て、`UPDATE users SET cognito_sub = '<sub>' WHERE name = 'owner';`
+- `.env` に書くもの（HTTP で動かすときは必須。足りなければ起動しない）：
+
+| 名前 | 例 | 中身 |
+|---|---|---|
+| `COGNITO_REGION` | `ap-northeast-1` | ユーザープールのリージョン |
+| `COGNITO_USER_POOL_ID` | `ap-northeast-1_AbCdEf123` | ユーザープールの ID |
+| `COGNITO_CLIENT_IDS` | `1a2b3c...` | 受け付けるアプリクライアントの ID（カンマ区切りで複数可） |
+| `COGNITO_SCOPE` | `allergy-log/mcp` | このサーバー用のスコープ（Cognito のリソースサーバーで作る） |
+| `MCP_PUBLIC_URL` | `https://<公開の名前>/mcp` | 任意。外から見た、この MCP サーバーの URL（既定 `http://127.0.0.1:<ポート>/mcp`。段階5で公開の URL にする） |
+
+- AWS・Google 側の用意（ユーザープール・Google の OAuth クライアントなど）は [`docs/TODO.md`](docs/TODO.md) の段階4にまとめている
 
 ## Lambda への移行の考え方
 

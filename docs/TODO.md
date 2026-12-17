@@ -51,11 +51,29 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 | 1 | ✅ | クラウドの MCP の土台を作り、手元で試験する（ローカルの Claude Code には登録しない）。`mcp_server.py`：`record_symptom`・`list_symptoms`・`get_records`。stdio で起動し、使い捨ての DB `allergy_log_test` で通しの試験（`tests/integration/test_mcp_stdio.py`）。`mcp==2.3.0` に固定 | ➖ なし |
 | 2 | ✅ | MCP を HTTP（Streamable HTTP）で動かす。`mcp_server.py --http`（または `MCP_TRANSPORT=http`）で `http://127.0.0.1:8766/mcp`（`MCP_PORT`）。`127.0.0.1` だけで待ち受け、Host・Origin をこのポートだけに絞る。stateless・JSON 応答。通しの試験 `tests/integration/test_mcp_http.py` | ➖ なし |
 | 3 | ✅ | `users` 表を作り、記録に `user_id` を付ける（`db/init/005_users.sql`。今の記録は `owner` の分として埋めた）。画面・CLI・MCP・Lambda は `.env` の `ALLERGY_LOG_USER_ID`（なければ1人だけの人）の分だけを読み書きする。天気の表は地点のものなので共有。通しの試験 `tests/integration/test_users.py`（2人の記録が混ざらない） | ➖ なし |
-| 4 | ✅ | 自分だけが使えるようにする（**固定の鍵**。2026-12-17 に決定）。`.env` の `MCP_API_KEY`（32文字以上）を、MCP の HTTP で `Authorization: Bearer <鍵>` として確かめる（`ApiKeyMiddleware`。SDK の app の外側に挟み、鍵のない要求は MCP まで届かない。違えば 401）。鍵がない・短い・ダミーなら HTTP では起動しない。比べるのは `hmac.compare_digest`。鍵は1本で、持ち主は `ALLERGY_LOG_USER_ID` の人（`_user_id`）。通しの試験 `tests/integration/test_mcp_http.py` に、鍵なし・違う鍵・Basic が 401 になる確かめを足した。複数の人で使うときは OAuth（`users` に IdP の subject の列を足す）に替える | ➖ なし |
+| 4 | 🟡 | 自分だけが使えるようにする（**Amazon Cognito＋Google でログイン**。2026-12-17 に固定の鍵から変更）。MCP の HTTP は、Cognito のアクセストークンを確かめるリソースサーバーになる（`src/allergy_log/auth.py`。JWKS での RS256 の署名・`iss`・期限・`token_use=access`・`client_id`・スコープ）。トークンの `sub` を `users.cognito_sub`（`db/init/006_users_cognito.sql`）で引き、登録した人の分だけを読み書きする（Google でログインできても、登録していない人は 401）。SDK の `AuthSettings` で、401 の `WWW-Authenticate` と `/.well-known/oauth-protected-resource/mcp`（Cognito の場所・スコープ）を出す。`.env` の `COGNITO_*` がなければ HTTP では起動しない。固定の鍵（`MCP_API_KEY`）は外した。✅ コード・ユニットテスト／⚠️ 通しの試験（作り物の Cognito。DB つきは未実行）／⏸️ 下の「段階4：AWS・Google の用意」（実行前に確認） | ⚠️ 下の「段階4：AWS・Google の用意」の各項目 |
 | 5 | ⏸️ | トンネルで公開し、claude.ai のカスタムコネクタに登録する。claude.ai は Anthropic のサーバーから接続してくるので、公開の HTTPS の URL が要り、ポート番号付きの URL は使えない。公開するときは `transport_security()` の許可するホストにトンネルのホスト名を足す | ⚠️ トンネルの方式（Cloudflare Tunnel など）／⚠️ 健康の記録を claude.ai に渡してよいか |
-| 6 | ⏸️ | 画面（ダッシュボード）にも同じログインを付ける | ➖ なし |
+| 6 | ⏸️ | 画面（ダッシュボード）にも同じログイン（Cognito＋Google）を付ける | ➖ なし |
 | 7 | ⏸️ | 運用：launchd での自動起動・毎日の天気の取得・暗号化したバックアップ（下の「要相談」の自動起動・(12) と合わせる） | ➖ なし |
 | 8 | ⏸️ | 必要なら AWS に移す（下の「要相談」の (9)） | ➖ なし |
+
+## 段階4：AWS・Google の用意（Mac の外に変更が出るので、どれも実行前に確認する）
+
+- AWS のリソース（Cognito など）は **Terraform** で作る。CDK は使わない（2026-12-17 にユーザーが決定）。`terraform apply` など AWS に変更が出る操作は、実行前に確認する。Google の OAuth クライアントは Google Cloud の画面で作る
+
+| 順 | 状態 | やること | 決めること |
+|---|---|---|---|
+| 1 | ⏸️ | Cognito のユーザープールを作る（リージョン・名前）。自分でのサインアップは止め、ログインは Google だけにする | ⚠️ リージョン（例：ap-northeast-1）／⚠️ AWS のアカウント・プロファイル |
+| 2 | ⏸️ | ユーザープールのドメイン（マネージドログイン。`https://<名前>.auth.<リージョン>.amazoncognito.com`） | ⚠️ ドメインの名前 |
+| 3 | ⏸️ | リソースサーバー（識別子 `allergy-log`）とスコープ `mcp` を作る → `COGNITO_SCOPE=allergy-log/mcp` | ➖ なし |
+| 4 | ⏸️ | Google Cloud で OAuth クライアント（ウェブアプリ）を作る。承認済みのリダイレクト URI は `https://<ドメイン>/oauth2/idpresponse`。同意画面は「テスト」のまま、テストユーザーに自分だけを入れる | ⚠️ Google Cloud のプロジェクト |
+| 5 | ⏸️ | ユーザープールに Google を IdP として足す（4 のクライアント ID・シークレット。スコープ `openid email profile`） | ⚠️ Google のシークレットの置き場所（Cognito にだけ入れ、リポジトリ・`.env` には置かない） |
+| 6 | ⏸️ | アプリクライアントを作る（シークレットあり・認可コード＋PKCE・IdP は Google だけ・スコープ `openid` と `allergy-log/mcp`・コールバック URL `https://claude.ai/api/mcp/auth_callback`）→ `.env` の `COGNITO_CLIENT_IDS`。クライアント ID・シークレットは claude.ai のカスタムコネクタの詳細設定に入れる（段階5） | ⚠️ アクセストークンの有効期間（既定 1時間） |
+| 7 | ⏸️ | 一度ログインして、自分の `sub` を `users.cognito_sub` に登録する（README の「認証（Cognito）」） | ➖ なし |
+| 8 | ⏸️ | Cognito の側でも、自分以外の Google のアカウントでユーザーが作られないようにするか（Pre sign-up の Lambda でメールを絞るなど）。今は、作られても MCP の側で 401 になる | ⚠️ 入れるかどうか |
+
+- ⚠️ 段階5で確かめる：claude.ai が Cognito の OIDC の設定（`/.well-known/openid-configuration`）を読んでログインまで進めるか。Cognito の設定には `code_challenge_methods_supported` が載っていない場合があり、PKCE を必須にするクライアントだと止まるかもしれない
+- ⚠️ 段階5で確かめる：トンネルで公開したら、`.env` の `MCP_PUBLIC_URL` を公開の URL にする（メタデータの `resource` がこれになる）
 
 ## 要相談（まだ手を付けていない）
 

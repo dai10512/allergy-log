@@ -5,15 +5,14 @@
 """
 from __future__ import annotations
 
-import asyncio
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from allergy_log.config import TZ
 from allergy_log.mcp_server import (
-    DEFAULT_MCP_PORT, ApiKeyMiddleware, bearer_ok, clamp_days, clean_items, clean_note, compact_day, compact_record, dir16, parse_port,
-    parse_api_key, parse_recorded_at, transport_security, use_http,
+    DEFAULT_MCP_PORT, clamp_days, clean_items, clean_note, compact_day, compact_record, dir16, parse_port,
+    parse_recorded_at, transport_security, use_http,
 )
 
 
@@ -146,61 +145,3 @@ class TransportSecurityTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-
-KEY = "k" * 43
-
-
-class ParseApiKeyTest(unittest.TestCase):
-    def test_ok(self):
-        self.assertEqual(parse_api_key(f"  {KEY} "), KEY)
-
-    def test_rejects_missing_short_dummy_and_spaces(self):
-        for bad in (None, "", "   ", "change-me", "CHANGE-ME", "k" * 31, "k" * 20 + " " + "k" * 20):
-            with self.assertRaises(SystemExit, msg=repr(bad)) as cm:
-                parse_api_key(bad)
-            if bad and len(bad) >= 32:
-                self.assertNotIn(bad.strip(), str(cm.exception))  # 鍵の中身をメッセージに出さない
-
-
-class BearerOkTest(unittest.TestCase):
-    def test_match(self):
-        self.assertTrue(bearer_ok(f"Bearer {KEY}".encode(), KEY))
-        self.assertTrue(bearer_ok(f"bearer {KEY}".encode(), KEY))  # 方式名は大文字・小文字を問わない
-
-    def test_mismatch(self):
-        for bad in (None, b"", KEY.encode(), f"Basic {KEY}".encode(), b"Bearer ", f"Bearer {KEY}x".encode(),
-                    f"Bearer {KEY[:-1]}".encode(), "Bearer ｋ".encode()):
-            self.assertFalse(bearer_ok(bad, KEY), bad)
-
-
-class ApiKeyMiddlewareTest(unittest.TestCase):
-    def call(self, scope):
-        reached, sent = [], []
-
-        async def app(scope, receive, send):
-            reached.append(scope["type"])
-
-        async def receive():
-            return {}
-
-        async def send(msg):
-            sent.append(msg)
-
-        asyncio.run(ApiKeyMiddleware(app, KEY)(scope, receive, send))
-        return reached, sent
-
-    def test_passes_with_key(self):
-        reached, sent = self.call({"type": "http", "headers": [(b"authorization", f"Bearer {KEY}".encode())]})
-        self.assertEqual(reached, ["http"])
-        self.assertEqual(sent, [])
-
-    def test_rejects_without_key(self):
-        for headers in ([], [(b"authorization", b"Bearer wrong")]):
-            reached, sent = self.call({"type": "http", "headers": headers})
-            self.assertEqual(reached, [])  # MCP には届かない
-            self.assertEqual(sent[0]["status"], 401)
-            self.assertIn((b"www-authenticate", b'Bearer realm="allergy-log"'), sent[0]["headers"])
-
-    def test_lifespan_passes(self):
-        reached, _ = self.call({"type": "lifespan"})
-        self.assertEqual(reached, ["lifespan"])
