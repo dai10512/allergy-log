@@ -245,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(raw_items, dict):
                         return self._json(400, {"error": "items は {症状: 段階} の形で送ってください"})
                     items = {str(k).strip()[:30]: v for k, v in raw_items.items() if str(k).strip()}
-                    med = body.get("medication_status", "unknown")
+                    med = body.get("medication_status", "before")
                     try:
                         validate(items, med)
                         if not items:

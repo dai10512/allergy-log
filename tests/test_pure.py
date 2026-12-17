@@ -130,7 +130,7 @@ class NormalizeParsedTest(unittest.TestCase):
                          {"symptom": "くしゃみ", "level": 1.0},
                          "くしゃみ"],
                "medication_status": "maybe", "note": "  ", "minutes_ago": True}
-        self.assertEqual(normalize_parsed(raw), {"items": {}, "medication_status": "unknown",
+        self.assertEqual(normalize_parsed(raw), {"items": {}, "medication_status": "before",
                                                  "note": None, "minutes_ago": 0})
 
     def test_minutes_are_clamped(self):
@@ -139,7 +139,7 @@ class NormalizeParsedTest(unittest.TestCase):
         self.assertEqual(normalize_parsed({"minutes_ago": "30"})["minutes_ago"], 0)
 
     def test_missing_fields(self):
-        self.assertEqual(normalize_parsed({}), {"items": {}, "medication_status": "unknown",
+        self.assertEqual(normalize_parsed({}), {"items": {}, "medication_status": "before",
                                                 "note": None, "minutes_ago": 0})
 
     def test_broken_shape_raises(self):

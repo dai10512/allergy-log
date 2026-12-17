@@ -113,7 +113,7 @@ def parse_recorded_at(text: str | None, now: datetime | None = None) -> datetime
     return dt
 
 
-def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status: str = "unknown",
+def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status: str = "before",
               note: str | None = None, recorded_at: str | None = None) -> dict[str, Any]:
     """入力を確かめて、user_id の人の分として1件記録し、保存した内容と天気の要約を返す。"""
     cleaned = clean_items(items)
@@ -317,7 +317,7 @@ RECORD_DESCRIPTION = """\
 - ユーザーの話（例：「目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ」）から、症状ごとの段階を読み取って items に入れる
 - 段階：0=なし（その症状が出ていない）、1=ちょっと（軽い・少し）、2=ひどい（すごく・強い）
 - 症状名は、先に list_symptoms で既存の名前を見て、意味が同じならその名前を使う（例：「目がかゆい」→ 既存の「目のかゆみ」）。新しい症状だけ新しい名前にする
-- medication_status：薬を飲む前（「薬はまだ」「これから飲む」）= before、飲んだ後 = after、飲んでいない・飲まない = none、話に出てこない = unknown
+- medication_status：薬を飲む前（「薬はまだ」「これから飲む」）= before、飲んだ後 = after、飲んでいない・飲まない = none。薬の話が出てこなければ before（飲んだと言われたときだけ after）
 - recorded_at：「30分前」「今朝8時ごろ」など過去の話なら、その時刻を ISO 8601（例：2026-12-17T08:00、時差なしは日本時間）で渡す。今なら省略する。未来や1年より前は記録できない
 - 症状や段階があいまいなときだけ、記録する前にユーザーに確かめる。はっきりしていれば確かめずに記録してよい
 - 戻り値：保存した id・時刻・段階と、天気の要約（取れなかったときは weather_error。症状は保存済み）"""
@@ -328,7 +328,7 @@ def record_symptom_tool(
     items: Annotated[dict[str, StrictInt], Field(
         description="症状ごとの段階。例: {\"目のかゆみ\": 2, \"鼻づまり\": 1}。0=なし 1=ちょっと 2=ひどい")],
     medication_status: Annotated[Literal["before", "after", "none", "unknown"], Field(
-        description="薬を飲む前(before)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")] = "unknown",
+        description="薬を飲む前(before。既定)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")] = "before",
     note: Annotated[str | None, Field(description="メモ（任意・200文字まで）。症状の補足や、いた場所など")] = None,
     recorded_at: Annotated[str | None, Field(
         description="症状が出た時刻（ISO 8601。時差なしは日本時間）。省略すると今")] = None,
