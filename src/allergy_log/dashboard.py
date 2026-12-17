@@ -17,13 +17,19 @@ from urllib.parse import parse_qs, urlparse
 import psycopg
 from psycopg.rows import dict_row
 
-from .config import get_config, today_jst
+from datetime import timedelta
+
+from .config import TZ, get_config, parse_jst, today_jst
+from .parse import parse_text
+from .record import record_symptom, validate
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("DASHBOARD_PORT", "8765"))
 HTML = Path(__file__).with_name("dashboard.html")
 # DNS リバインディング対策：この名前で来たリクエストだけに答える
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+# 書き込み（POST）は、この画面から来たものだけ受ける（ほかのサイトから勝手に記録されないように）
+ALLOWED_ORIGINS = {f"http://{h}" for h in ALLOWED_HOSTS}
 
 DAILY_SQL = """
 WITH days AS (
@@ -97,6 +103,8 @@ def summary(conn, period: str) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     database_url = ""
+    latitude = 0.0
+    longitude = 0.0
 
     def _send(self, status: int, body: bytes, ctype: str) -> None:
         self.send_response(status)
@@ -128,12 +136,63 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, b"not found", "text/plain")
 
+    def _json(self, status: int, obj) -> None:
+        self._send(status, json.dumps(obj, ensure_ascii=False, default=_json_default).encode(),
+                   "application/json; charset=utf-8")
+
+    def do_POST(self) -> None:  # noqa: N802
+        # Host・Origin・Content-Type をすべて確かめる（DNS リバインディングと CSRF の対策）
+        if (self.headers.get("Host") not in ALLOWED_HOSTS
+                or self.headers.get("Origin") not in ALLOWED_ORIGINS
+                or not (self.headers.get("Content-Type") or "").startswith("application/json")):
+            self._send(403, b"forbidden", "text/plain")
+            return
+        try:
+            length = min(int(self.headers.get("Content-Length") or 0), 10_000)
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            return self._json(400, {"error": "JSON が読めません"})
+        path = urlparse(self.path).path
+        try:
+            with psycopg.connect(self.database_url, connect_timeout=5) as conn:
+                if path == "/api/parse":
+                    text = str(body.get("text", "")).strip()[:500]
+                    if not text:
+                        return self._json(400, {"error": "文が空です"})
+                    known = [r[0] for r in conn.execute(
+                        "SELECT symptom FROM symptom_items GROUP BY 1 ORDER BY count(*) DESC").fetchall()]
+                    try:
+                        parsed = parse_text(text, known)
+                    except OSError:
+                        return self._json(503, {"error": "ローカル LLM（Ollama）に繋がりません。ollama serve を確かめる"})
+                    recorded = datetime.now(TZ) - timedelta(minutes=parsed.pop("minutes_ago"))
+                    return self._json(200, {**parsed, "recorded_at": recorded.replace(second=0, microsecond=0)})
+                if path == "/api/record":
+                    items = {str(k).strip()[:30]: v for k, v in (body.get("items") or {}).items() if str(k).strip()}
+                    med = body.get("medication_status", "unknown")
+                    try:
+                        validate(items, med)
+                        if not items:
+                            raise ValueError("症状が1つもありません")
+                        recorded_at = parse_jst(body["recorded_at"]) if body.get("recorded_at") else None
+                    except (ValueError, TypeError) as e:
+                        return self._json(400, {"error": str(e)})
+                    note = (str(body.get("note")).strip()[:200] or None) if body.get("note") else None
+                    result = record_symptom(conn, items=items, medication_status=med, note=note,
+                                            recorded_at=recorded_at, latitude=self.latitude, longitude=self.longitude)
+                    return self._json(200, result)
+        except psycopg.Error as e:
+            return self._json(500, {"error": "DB に繋がりません（docker compose up -d を確かめる）", "detail": type(e).__name__})
+        self._send(404, b"not found", "text/plain")
+
     def log_message(self, fmt, *args) -> None:  # アクセスログは出さない
         pass
 
 
 def main() -> None:
-    Handler.database_url = get_config().database_url
+    cfg = get_config()
+    Handler.database_url = cfg.database_url
+    Handler.latitude, Handler.longitude = cfg.latitude, cfg.longitude
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"dashboard: http://{HOST}:{PORT}")
     server.serve_forever()

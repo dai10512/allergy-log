@@ -77,6 +77,36 @@
   @media (max-width: 559px) { th, td { min-width: 36px; } th.item { min-width: 90px; font-size: 11px; padding-right: 6px; } .pc { display: none; } }
   @media (min-width: 560px) { .sp { display: none; } }
 
+  /* 話しかけて記録 */
+  #input-card { padding: 10px; }
+  .say { display: flex; gap: 8px; align-items: flex-end; }
+  .say-box { position: relative; flex: 1; display: flex; }
+  .say textarea { flex: 1; font: inherit; font-size: 15px; line-height: 1.4; padding: 11px 44px 11px 12px; border-radius: 10px;
+                  resize: none; overflow: hidden; min-height: 44px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .mic { position: absolute; right: 4px; bottom: 4px; width: 36px; height: 36px; border: 0; border-radius: 8px;
+         background: transparent; font-size: 18px; cursor: pointer; }
+  .mic.on { background: color-mix(in srgb, var(--lv2) 18%, transparent); }
+  #say-status { margin: 6px 2px 0; }
+  button.primary { border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer;
+                   background: var(--text); color: var(--card); min-height: 44px; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.ghost, button.primary.ghost { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer;
+                 background: transparent; color: var(--muted); min-height: 44px; }
+  .icon-btn { border: 1px solid var(--line); border-radius: 10px; background: transparent; font-size: 20px; min-width: 44px; min-height: 44px; cursor: pointer; }
+  .icon-btn.on { background: color-mix(in srgb, var(--lv2) 16%, transparent); border-color: var(--lv2); }
+  .pv { margin-top: 10px; display: grid; gap: 10px; }
+  .pv-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .pv-row .name { font-weight: 600; }
+  .faces { display: inline-flex; gap: 4px; }
+  .faces button { border: 1px solid var(--line); background: transparent; border-radius: 10px; font-size: 22px;
+                  min-width: 46px; min-height: 42px; cursor: pointer; opacity: .55; }
+  .faces button[aria-pressed="true"] { opacity: 1; border-color: currentColor;
+                                       background: color-mix(in srgb, currentColor 16%, transparent); }
+  .pv select, .pv input { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+                          background: var(--bg); color: var(--text); }
+  .pv input[type=text] { flex: 1; min-width: 160px; }
+  .pv-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
   /* 最近の記録 */
   .list { display: grid; gap: 8px; margin-top: 8px; }
   .item { padding: 10px 12px; border-radius: 10px; background: var(--soft); }
@@ -99,6 +129,19 @@
       <button data-period="90">90日</button>
     </div>
   </header>
+
+  <section class="card" id="input-card">
+    <div class="say">
+      <div class="say-box">
+        <textarea id="say" rows="1" maxlength="500" aria-label="話しかけて記録"
+                  placeholder="症状を話しかけて記録" title="例：目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ"></textarea>
+        <button class="mic" id="mic" type="button" hidden title="声で入力">🎤</button>
+      </div>
+      <button class="primary" id="read" type="button">読み取る</button>
+    </div>
+    <p class="muted" id="say-status" aria-live="polite" hidden></p>
+    <div id="preview" hidden></div>
+  </section>
 
   <section class="card today" id="today" aria-live="polite"></section>
 
@@ -298,7 +341,9 @@ function drawCharts() {
   if (count >= 5) document.getElementById("wind").replaceChildren(windRose(Math.max(300, document.getElementById("wind").clientWidth)));
 }
 
+let currentPeriod = "month";
 async function load(period) {
+  currentPeriod = period;
   document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
   try {
     const res = await fetch(`/api/summary?period=${period}`);
@@ -313,6 +358,107 @@ async function load(period) {
   renderTable(current);
   drawCharts();
   renderRecent(current);
+}
+
+
+// ---------- 話しかけて記録（ローカル LLM で読み取り → 確かめて → 記録） ----------
+const sayEl = document.getElementById("say"), statusEl = document.getElementById("say-status");
+const pvEl = document.getElementById("preview"), readBtn = document.getElementById("read");
+const post = async (path, obj) => {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+};
+const toLocalInput = (iso) => {  // ISO → <input type=datetime-local> の値（日本時間）
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, "0");
+  const j = new Date(d.toLocaleString("en-US", { timeZone: "Asia/Tokyo" }));
+  return `${j.getFullYear()}-${p(j.getMonth() + 1)}-${p(j.getDate())}T${p(j.getHours())}:${p(j.getMinutes())}`;
+};
+
+function showPreview(p) {
+  // 読み取った症状に加えて、これまでの症状も並べる（言わなかったものは未選択のまま）
+  const names = [...new Set([...Object.keys(p.items), ...(current?.symptoms || [])])];
+  const state = { ...p.items };
+  const rows = names.map((n) => {
+    const faces = h("span", { className: "faces", role: "group", "aria-label": n });
+    FACE.forEach((f, lv) => {
+      const b = h("button", { type: "button", textContent: f, title: `${LEVEL[lv]}（もう一度押すと外す）` });
+      b.style.color = levelColor(lv);
+      b.setAttribute("aria-pressed", state[n] === lv);
+      b.addEventListener("click", () => {
+        if (state[n] === lv) delete state[n]; else state[n] = lv;  // もう一度押すと外す
+        faces.querySelectorAll("button").forEach((x, i) => x.setAttribute("aria-pressed", state[n] === i));
+      });
+      faces.append(b);
+    });
+    return h("div", { className: "pv-row" }, h("span", { className: "name", textContent: `${symIcon(n)} ${n}` }), faces);
+  });
+  const med = h("select", { id: "pv-med" },
+    ...[["before", "薬を飲む前"], ["after", "薬を飲んだ後"], ["none", "薬は飲んでいない"], ["unknown", "薬：不明"]]
+      .map(([v, t]) => h("option", { value: v, textContent: t, selected: v === p.medication_status })));
+  const when = h("input", { type: "datetime-local", value: toLocalInput(p.recorded_at) });
+  const note = h("input", { type: "text", placeholder: "メモ（任意）", value: p.note || "", maxLength: 200 });
+  const save = h("button", { className: "primary", type: "button", textContent: "記録する" });
+  const cancel = h("button", { className: "ghost", type: "button", textContent: "やめる" });
+  cancel.addEventListener("click", () => { pvEl.hidden = true; setStatus(""); setReading(false); });
+  save.addEventListener("click", async () => {
+    if (!Object.keys(state).length) { setStatus("症状を1つ以上選んでください"); return; }
+    save.disabled = true; setStatus("記録しています…（天気も取得します）");
+    try {
+      const r = await post("/api/record", { items: state, medication_status: med.value, note: note.value,
+                                            recorded_at: `${when.value}:00+09:00` });
+      setStatus(r.weather ? "記録しました ✅" : `記録しました ✅（天気は取れませんでした：${r.weather_error}）`);
+      pvEl.hidden = true; sayEl.value = ""; grow(); setReading(false);
+      await load(currentPeriod);
+    } catch (e) { setStatus(`記録できませんでした：${e.message}`); save.disabled = false; }
+  });
+  pvEl.replaceChildren(h("div", { className: "pv" },
+    h("div", { className: "muted", textContent: "読み取った内容を確かめて、違うところは直してください" }),
+    ...rows,
+    h("div", { className: "pv-row" }, h("span", { className: "name", textContent: "💊 薬" }), med),
+    h("div", { className: "pv-row" }, h("span", { className: "name", textContent: "🕘 時刻" }), when),
+    h("div", { className: "pv-row" }, note),
+    h("div", { className: "pv-actions" }, cancel, save)));
+  pvEl.hidden = false;
+  setReading(true);
+}
+
+// 確認中は「読み取る」を枠線だけの「読み直す」に下げ、黒いボタンは「記録する」の1つだけにする
+function setReading(previewing) {
+  readBtn.classList.toggle("ghost", previewing);
+  readBtn.textContent = previewing ? "読み直す" : "読み取る";
+}
+function setStatus(text) { statusEl.textContent = text; statusEl.hidden = !text; }
+
+// 入力欄は1行で始め、書いた分だけ広がる
+function grow() { sayEl.style.height = "auto"; sayEl.style.height = `${sayEl.scrollHeight + 2}px`; }
+sayEl.addEventListener("input", grow);
+
+readBtn.addEventListener("click", async () => {
+  const text = sayEl.value.trim();
+  if (!text) { setStatus("症状を書くか、🎤 で話してください"); return; }
+  readBtn.disabled = true; setStatus("ローカル LLM で読み取っています…（数秒）");
+  try { showPreview(await post("/api/parse", { text })); setStatus(""); }
+  catch (e) { setStatus(`読み取れませんでした：${e.message}`); }
+  finally { readBtn.disabled = false; }
+});
+
+// 🎤 音声入力（ブラウザの音声認識。使えるブラウザだけボタンを出す）
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SR) {
+  const mic = document.getElementById("mic"); mic.hidden = false;
+  let rec = null;
+  mic.addEventListener("click", () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = "ja-JP"; rec.interimResults = true;
+    const base = sayEl.value ? sayEl.value + "　" : "";
+    rec.onresult = (e) => { sayEl.value = base + [...e.results].map((r) => r[0].transcript).join(""); grow(); };
+    rec.onend = () => { mic.classList.remove("on"); rec = null; };
+    rec.onerror = (e) => { setStatus(`音声入力が使えませんでした（${e.error}）`); };
+    mic.classList.add("on"); rec.start();
+  });
 }
 
 let timer;
