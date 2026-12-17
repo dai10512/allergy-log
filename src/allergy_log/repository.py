@@ -144,7 +144,7 @@ def insert_symptom_items(conn, symptom_log_id: int, items: dict[str, int]) -> in
 
 def insert_symptom(conn, *, user_id: int, symptoms: list[str], severity: int | None,
                    note: str | None = None, recorded_at: datetime | None = None,
-                   medication_status: str = "unknown", medicine_name: str | None = None,
+                   medication_status: str = "before", medicine_name: str | None = None,
                    medicine_taken_at: datetime | None = None) -> int:
     row = conn.execute(
         """

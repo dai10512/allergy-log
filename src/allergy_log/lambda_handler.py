@@ -25,7 +25,7 @@ def handler(event, context):
     cfg = get_config()
     try:
         items = event.get("items")  # 例: {"目のかゆみ": 2, "鼻づまり": 1}
-        medication_status = event.get("medication_status", "unknown")
+        medication_status = event.get("medication_status", "before")
         validate(items, medication_status)
         recorded_at = parse_jst(event["recorded_at"]) if event.get("recorded_at") else None
         check_recorded_at(recorded_at)

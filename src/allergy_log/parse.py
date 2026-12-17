@@ -65,7 +65,7 @@ def _prompt(known: list[str]) -> str:
   - 症状の名前は、できるだけ既存の名前にそろえる：{names}
   - 既存にない症状（くしゃみ、鼻水、喉の痛み、肌のかゆみなど）は、短い名前で新しく作ってよい
   - 話に出てこない症状は入れない。「〜はない」「〜は大丈夫」と言われたものは 0 で入れる
-- medication_status: 薬を飲む前なら before、飲んだ後なら after、飲んでいない・飲まないなら none、話に出なければ unknown
+- medication_status: 薬を飲む前なら before、飲んだ後なら after、飲んでいない・飲まないなら none、話に出なければ before（飲んだと言われたときだけ after）
   - 「薬はまだ」「これから飲む」は before
 - note: 症状の段階や薬で表せない補足があれば短く。なければ null
 - minutes_ago: 症状がいつのことか。「今」「さっきから」なら 0、「30分前」なら 30、「朝起きたとき」など時刻がはっきりしなければ 0
@@ -101,7 +101,7 @@ def normalize_parsed(raw: Any) -> dict[str, Any]:
     minutes = raw.get("minutes_ago")
     return {
         "items": items,
-        "medication_status": med if med in MEDICATION_STATUSES else "unknown",
+        "medication_status": med if med in MEDICATION_STATUSES else "before",
         "note": (str(note).strip()[:200] or None) if note else None,
         "minutes_ago": max(0, min(24 * 60, minutes)) if type(minutes) is int else 0,
     }

@@ -78,7 +78,7 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
                    symptoms: list[str] | None = None, severity: int | None = None,
                    note: str | None = None,
                    recorded_at: datetime | None = None,
-                   medication_status: str = "unknown", medicine_name: str | None = None,
+                   medication_status: str = "before", medicine_name: str | None = None,
                    medicine_taken_at: datetime | None = None) -> dict[str, Any]:
     """症状を1件、user_id の人の分として入れ、その時点の気象も保存する。
 
@@ -123,8 +123,8 @@ def main() -> None:
     p.add_argument("--severity", type=int, choices=range(1, 6), help="全体の重さ（任意・旧方式）")
     p.add_argument("--note")
     p.add_argument("--recorded-at", help="ISO 8601。省略時は今。時差がなければ日本時間。例: 2026-12-17T08:30")
-    p.add_argument("--medication", default="unknown", choices=MEDICATION_STATUSES,
-                   help="薬を飲む前(before)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")
+    p.add_argument("--medication", default="before", choices=MEDICATION_STATUSES,
+                   help="薬を飲む前(before。既定)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")
     p.add_argument("--medicine-name")
     p.add_argument("--medicine-taken-at", help="ISO 8601。時差がなければ日本時間")
     a = p.parse_args()
