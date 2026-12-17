@@ -48,5 +48,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 - CloudFront から ALB までは HTTP（AWS の中の通信）。ALB は外に開いていない
 - RDS への接続は暗号化する（`rds.force_ssl=1`・`PGSSLMODE=require`）。証明書の確かめ（`verify-full`）はまだしていない
 - 手元の DB の記録を RDS に移す手順は、まだ用意していない
+- CloudFront に WAF（回数の制限）は付けていない（月に数ドルかかるため）。トークンのない要求は、DB に触れる前に 401 で断る
+- CloudFront の既定の証明書は、古い TLS の版も受け付ける（独自のドメインと証明書を使えば絞れる）
 - tfstate には地点の座標が平文で入る。git には入れない（`.gitignore` 済み）
 - 消すとき：RDS は削除保護を外してから。最後のスナップショット（`allergy-log-final`）が残る
