@@ -14,6 +14,8 @@ resource "aws_db_parameter_group" "this" {
   parameter {
     name  = "rds.force_ssl"
     value = "1"
+    # AWS は pending-reboot と返すので、合わせておく（省くと毎回の plan に差分が出る）
+    apply_method = "pending-reboot"
   }
 
   lifecycle {
