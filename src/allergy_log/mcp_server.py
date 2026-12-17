@@ -10,10 +10,13 @@ claude.ai のカスタムコネクタから使うための土台（段階5でつ
 stdout は MCP のやり取りだけに使う（stdio のとき）。ログやエラーは stderr に出す（print しない）。
 
 中身の処理は MCP に依存しない関数（do_record・known_symptoms・records など）にし、道具はそれを呼ぶだけにする。
-読み書きは、いつも1人（user_id）の分だけ。今は .env の ALLERGY_LOG_USER_ID（または users の1人だけの人）。段階4から認証の人にする（_user_id）。
+読み書きは、いつも1人（user_id）の分だけ。.env の ALLERGY_LOG_USER_ID（または users の1人だけの人）。
+HTTP では、.env の MCP_API_KEY を `Authorization: Bearer <鍵>` で送ってきた要求だけを通す（段階4。鍵の持ち主＝この人）。
 """
 from __future__ import annotations
 
+import hmac
+import json
 import math
 import os
 import sys
@@ -219,11 +222,10 @@ def _connect():
 
 
 def _user_id(conn) -> int:
-    """道具を呼んだ人（users.id）。
+    """道具を呼んだ人（users.id）。.env の ALLERGY_LOG_USER_ID（なければ users の1人だけの人）。
 
-    TODO(段階4 認証)：認証が入ったら、ここで .env の値ではなく、アクセストークンの人（run_http の TODO の
-      token_verifier が確かめた subject を users に結び付けたもの）を返す。トークンがない・知らない人なら断る。
-      今は .env の ALLERGY_LOG_USER_ID（なければ users の1人だけの人）。
+    HTTP では、鍵（MCP_API_KEY）を確かめた要求だけがここに来る（ApiKeyMiddleware）。鍵は1本で、持ち主はこの人。
+    複数の人で使うようになったら、OAuth に替えて、ログインした人（IdP の subject を users に結び付けたもの）を返す。
     """
     try:
         return repository.resolve_user_id(conn, _cfg().user_id)
@@ -353,23 +355,80 @@ def transport_security(port: int) -> TransportSecuritySettings:
     )
 
 
-def run_http(port: int) -> None:
+MIN_API_KEY_LEN = 32  # 鍵の長さの下限。secrets.token_urlsafe(32) なら 43 文字
+DUMMY_API_KEYS = ("change-me", "your-key-here")
+
+
+def parse_api_key(text: str | None) -> str:
+    """MCP_API_KEY を読む。HTTP で動かすときは必須。ない・短い・ダミーなら起動しない（鍵の中身はメッセージに出さない）。"""
+    key = (text or "").strip()
+    how = ('.env に MCP_API_KEY を書く（作り方: python3 -c "import secrets; print(secrets.token_urlsafe(32))"）')
+    if not key:
+        raise SystemExit(f"HTTP で動かすには鍵が要ります。{how}")
+    if key.lower() in DUMMY_API_KEYS:
+        raise SystemExit(f"MCP_API_KEY が見本のダミーのままです。{how}")
+    if len(key) < MIN_API_KEY_LEN:
+        raise SystemExit(f"MCP_API_KEY が短すぎます（{MIN_API_KEY_LEN} 文字以上）。{how}")
+    if any(c.isspace() for c in key):
+        raise SystemExit("MCP_API_KEY に空白を入れない")
+    return key
+
+
+def bearer_ok(authorization: bytes | None, key: str) -> bool:
+    """Authorization ヘッダーが `Bearer <鍵>` で、鍵が一致するか。比べるのにかかる時間で鍵を推測されないよう hmac で比べる。"""
+    if not authorization:
+        return False
+    scheme, _, token = authorization.decode("latin-1").strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return False
+    return hmac.compare_digest(token.strip().encode("latin-1", "replace"), key.encode())
+
+
+class ApiKeyMiddleware:
+    """HTTP の要求をすべて、鍵（Bearer）を確かめてから MCP に渡す。合わなければ 401 で断る。
+
+    SDK の token_verifier・AuthSettings（OAuth 向け。認可サーバーの URL などが要る）は使わず、固定の鍵1本だけを見る。
+    401 は中身を何も返さない（どこが違うのかを教えない）。鍵の値はログに出さない。
+    """
+
+    def __init__(self, app, key: str):
+        self.app = app
+        self.key = key
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":  # lifespan などは、そのまま通す
+            await self.app(scope, receive, send)
+            return
+        auth = dict(scope.get("headers") or []).get(b"authorization")
+        if bearer_ok(auth, self.key):
+            await self.app(scope, receive, send)
+            return
+        body = json.dumps({"error": "unauthorized"}).encode()
+        await send({"type": "http.response.start", "status": 401, "headers": [
+            (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
+            (b"www-authenticate", b'Bearer realm="allergy-log"'), (b"cache-control", b"no-store")]})
+        await send({"type": "http.response.body", "body": body})
+
+
+def run_http(port: int, key: str) -> None:
     # stateless_http=True：要求ごとに完結させ、セッションをサーバーに持たない（道具は1回の呼び出しで終わるものだけなので要らない）。
     #   再起動しても繋ぎ直しが要らず、段階5以降にトンネルの先や Lambda などで複数台・使い捨てで動かしても、そのまま通る。
     # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
-    #
-    # TODO(段階4 認証)：ここに Bearer トークンの確かめを入れる（確かめた人を、道具の中では _user_id で使う）。SDK の MCPServer(token_verifier=..., auth=AuthSettings(...))
-    #   を使うと、streamable_http_app が /mcp の前に BearerAuthBackend・RequireAuthMiddleware を挟む。
-    #   方式（自前の認可サーバーか、外部の IdP か）は docs/TODO.md の段階4で決める。今は認証なし（127.0.0.1 だけなので）。
-    print(f"MCP（Streamable HTTP）: http://{HTTP_HOST}:{port}{HTTP_PATH}", file=sys.stderr)
-    mcp.run("streamable-http", host=HTTP_HOST, port=port, streamable_http_path=HTTP_PATH,
-            stateless_http=True, json_response=True, transport_security=transport_security(port))
+    # 認証（段階4）：SDK の app の外側に ApiKeyMiddleware を挟み、鍵のない要求は MCP（Host・Origin の確かめを含む）まで届かせない。
+    #   mcp.run は app を差し込めないので、SDK の run_streamable_http_async と同じ形で uvicorn を自分で起動する。
+    import uvicorn
+
+    app = mcp.streamable_http_app(streamable_http_path=HTTP_PATH, stateless_http=True, json_response=True,
+                                  transport_security=transport_security(port), host=HTTP_HOST)
+    print(f"MCP（Streamable HTTP・鍵あり）: http://{HTTP_HOST}:{port}{HTTP_PATH}", file=sys.stderr)
+    uvicorn.run(ApiKeyMiddleware(app, key), host=HTTP_HOST, port=port, log_level="info",
+                server_header=False)
 
 
 def main() -> None:
     _cfg()  # 設定がおかしければ、起動の時点で止める（メッセージは stderr に出る）。.env もここで読み込まれる
     if use_http(sys.argv[1:], os.environ):
-        run_http(parse_port(os.environ.get("MCP_PORT")))
+        run_http(parse_port(os.environ.get("MCP_PORT")), parse_api_key(os.environ.get("MCP_API_KEY")))
     else:
         mcp.run("stdio")
 

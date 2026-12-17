@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import http.client
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -29,6 +30,10 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+API_KEY = secrets.token_urlsafe(32)  # 試験のたびに作る使い捨ての鍵（.env の鍵は使わない）
+AUTH = {"Authorization": f"Bearer {API_KEY}"}
 
 
 def post_raw(port: int, headers: dict[str, str]) -> int:
@@ -54,7 +59,7 @@ class McpHttpTest(unittest.TestCase):
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "allergy_log.mcp_server", "--http"],
             env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT / "src"), "DATABASE_URL": self.db_url,
-                 "MCP_PORT": str(self.port)},
+                 "MCP_PORT": str(self.port), "MCP_API_KEY": API_KEY},
             cwd=str(PROJECT_ROOT), stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
         )
         self.addCleanup(self._stop)
@@ -82,14 +87,22 @@ class McpHttpTest(unittest.TestCase):
             self.proc.wait()
         self.log.close()
 
+    def test_rejects_without_key(self):
+        # 段階4：鍵がない・違う・方式が違う要求は 401。Host が正しくても通さない
+        host = {"Host": f"127.0.0.1:{self.port}"}
+        self.assertEqual(post_raw(self.port, host), 401)
+        self.assertEqual(post_raw(self.port, {**host, "Authorization": "Bearer wrong"}), 401)
+        self.assertEqual(post_raw(self.port, {**host, "Authorization": f"Basic {API_KEY}"}), 401)
+        self.assertEqual(post_raw(self.port, {**host, **AUTH}), 200)
+
     def test_rejects_bad_host_and_origin(self):
-        # DNS リバインディング対策：許していない Host は 421、Origin は 403。許した組み合わせは通る
-        self.assertEqual(post_raw(self.port, {"Host": "evil.example"}), 421)
-        self.assertEqual(post_raw(self.port, {"Host": f"evil.example:{self.port}"}), 421)
-        self.assertEqual(post_raw(self.port, {"Host": "127.0.0.1:1"}), 421)  # 別のポートも通さない
-        self.assertEqual(post_raw(self.port, {"Host": f"127.0.0.1:{self.port}",
+        # DNS リバインディング対策（鍵が正しくても）：許していない Host は 421、Origin は 403。許した組み合わせは通る
+        self.assertEqual(post_raw(self.port, {**AUTH, "Host": "evil.example"}), 421)
+        self.assertEqual(post_raw(self.port, {**AUTH, "Host": f"evil.example:{self.port}"}), 421)
+        self.assertEqual(post_raw(self.port, {**AUTH, "Host": "127.0.0.1:1"}), 421)  # 別のポートも通さない
+        self.assertEqual(post_raw(self.port, {**AUTH, "Host": f"127.0.0.1:{self.port}",
                                               "Origin": "http://evil.example"}), 403)
-        self.assertEqual(post_raw(self.port, {"Host": f"localhost:{self.port}",
+        self.assertEqual(post_raw(self.port, {**AUTH, "Host": f"localhost:{self.port}",
                                               "Origin": f"http://localhost:{self.port}"}), 200)
 
     def test_tools_over_http(self):
@@ -102,9 +115,12 @@ class McpHttpTest(unittest.TestCase):
 
     async def _run(self) -> None:
         from mcp import Client
+        from mcp.client.streamable_http import streamable_http_client
+        from mcp.shared._httpx_utils import create_mcp_http_client
 
         try:
-            async with Client(f"http://127.0.0.1:{self.port}/mcp") as c:
+            async with create_mcp_http_client(headers=AUTH) as http, \
+                    Client(streamable_http_client(f"http://127.0.0.1:{self.port}/mcp", http_client=http)) as c:
                 names = {t.name for t in (await c.list_tools()).tools}
                 self.assertEqual(names, {"record_symptom", "list_symptoms", "get_records"})
 
