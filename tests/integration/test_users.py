@@ -120,12 +120,13 @@ class UserIsolationTest(unittest.TestCase):
                                  "humidity_mean", "wind_speed_max", "wind_direction_dominant", "pm2_5_mean",
                                  "at7_weather_code", "at7_weather_text", "at7_temperature", "at7_humidity",
                                  "at7_wind_speed", "at7_wind_direction", "at7_pm2_5"))
-            old = today_jst() - timedelta(days=past_days - 1)
-            n = repository.upsert_daily_weather(conn, area_id, [{**row, "date": today_jst(), "at7_temperature": 12.5},
-                                                                {**row, "date": old}])
+            days = [today_jst() - timedelta(days=i) for i in range(past_days + 1)]  # 92日前〜今日
+            n = repository.upsert_daily_weather(conn, area_id, [{**row, "date": d} for d in days[1:]]
+                                                + [{**row, "date": days[0], "at7_temperature": 12.5}])
             hour = dict.fromkeys(("weather_code", "temperature", "humidity", "precipitation", "wind_speed",
                                   "wind_direction", "pressure", "pm2_5", "pm10"))
-            repository.upsert_hourly_weather(conn, area_id, [{**hour, "time": datetime.combine(old, time(7), TZ)}])
+            repository.upsert_hourly_weather(conn, area_id, [{**hour, "time": datetime.combine(d, time(7), TZ)}
+                                                             for d in days])
             conn.commit()
             return n
 
@@ -135,7 +136,7 @@ class UserIsolationTest(unittest.TestCase):
 
         with self.assertRaises(area.AreaError):  # 同じ名前が2つ → 候補つきで断る
             set_area("府中市")
-        self.assertEqual(set_area("港北区"), {"home_area": "神奈川県横浜市港北区", "weather_days_saved": 2})
+        self.assertEqual(set_area("港北区"), {"home_area": "神奈川県横浜市港北区", "weather_days_saved": 93})
         self.assertEqual(calls, [(35.519, 139.633, 92)])
         self.assertEqual(set_area("横浜市港北区"), {"home_area": "神奈川県横浜市港北区"})  # 2回目は天気を取り直さない
         self.assertEqual(len(calls), 1)

@@ -106,16 +106,20 @@ def set_user_area(conn, user_id: int, area_id: int) -> None:
     conn.execute("UPDATE users SET area_id = %s WHERE id = %s", (area_id, user_id))
 
 
-def has_weather_since(conn, area_id: int, since) -> bool:
-    """その地域の天気が since（日付）までさかのぼって、日ごと・1時間ごとの両方にあるか。
+def has_weather_days(conn, area_id: int, since, until) -> bool:
+    """その地域の天気が since〜until（日付・両端を含む）の毎日、日ごと・1時間ごとの両方にそろっているか。
 
-    住まいの登録で過去の天気を取るかを決める。毎日の取得は直近3日だけなので、初回の取得が失敗・一部欠けたら、ここで取り直す。
+    住まいの登録で過去の天気を取り直すかを決める。毎日の取得は直近3日だけなので、初回の取得が失敗した・
+    住む人がいない間に取得が止まって穴が空いた、といった欠けは、ここで見つけて取り直す。
     """
     return conn.execute(
         """
-        SELECT EXISTS (SELECT 1 FROM daily_weather WHERE area_id = %(a)s AND date <= %(d)s)
-           AND EXISTS (SELECT 1 FROM hourly_weather WHERE area_id = %(a)s AND time < (%(d)s::date + 1)::timestamptz)
-        """, {"a": area_id, "d": since}).fetchone()[0]
+        SELECT (SELECT count(DISTINCT date) FROM daily_weather
+                 WHERE area_id = %(a)s AND date BETWEEN %(s)s AND %(u)s) = %(u)s::date - %(s)s::date + 1
+           AND (SELECT count(DISTINCT (time AT TIME ZONE 'Asia/Tokyo')::date) FROM hourly_weather
+                 WHERE area_id = %(a)s AND time >= %(s)s::date::timestamptz
+                   AND time < (%(u)s::date + 1)::timestamptz) = %(u)s::date - %(s)s::date + 1
+        """, {"a": area_id, "s": since, "u": until}).fetchone()[0]
 
 
 def known_symptoms(conn, user_id: int) -> list[str]:

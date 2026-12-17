@@ -33,7 +33,7 @@ class DoSetHomeAreaTest(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def run_set(self, has_history, collect):
-        with mock.patch("allergy_log.repository.has_weather_since", return_value=has_history):
+        with mock.patch("allergy_log.repository.has_weather_days", return_value=has_history):
             return mcp_server.do_set_home_area(self.conn, CFG, user_id=2, name="港北区",
                                                coordinates=lambda m: (35.519, 139.633), collect=collect)
 

@@ -18,10 +18,9 @@ from __future__ import annotations
 import json
 import math
 import os
-from datetime import timedelta
 import sys
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -158,6 +157,9 @@ def _stderr(*args) -> None:
     print(*args, file=sys.stderr)
 
 
+# 住まいの登録で、過去の天気がそろっているかを見る日数（取る範囲は92日前から。境目の2日は余裕にする）
+HISTORY_CHECK_DAYS = RECENT_DAYS - 2
+
 def do_set_home_area(conn, cfg: Config, *, user_id: int, name: str,
                      coordinates=areas.coordinates, collect=collect_daily_weather) -> dict[str, Any]:
     """user_id の人の住まいを、市区町村（政令市は区）で登録する。決まらなければ areas.AreaError（候補つき）。
@@ -172,8 +174,9 @@ def do_set_home_area(conn, cfg: Config, *, user_id: int, name: str,
     repository.set_user_area(conn, user_id, area.id)
     conn.commit()
     out: dict[str, Any] = {"home_area": area.name}
-    # 92日前の日付まで、日ごと・1時間ごとの両方があれば取り直さない（直近の分は毎日の取得が埋める）
-    if repository.has_weather_since(conn, area.id, today_jst() - timedelta(days=RECENT_DAYS - 2)):
+    # 取る範囲（92日前〜今日）のうち、境目の2日と今日を除いた毎日がそろっていれば取り直さない
+    today = today_jst()
+    if repository.has_weather_days(conn, area.id, today - timedelta(days=HISTORY_CHECK_DAYS), today - timedelta(days=1)):
         return out
     try:
         out["weather_days_saved"] = collect(conn, area.id, lat, lon, past_days=RECENT_DAYS, log=_stderr)
@@ -305,7 +308,8 @@ SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録�
 - 町名・番地・駅名は渡さない。ユーザーが細かい住所を話しても、市区町村まででよい（細かい住所は預からない）
 - 同じ名前が複数あるとき（府中市・港区など）や、政令市の名前だけ（「横浜市」）のときは、候補つきのエラーになる。候補からユーザーに選んでもらい、その名前で呼び直す
 - 過去の天気がまだない地域なら、直近92日の天気もその場で取る（weather_days_saved）
-- weather_error が返ったら、登録は済んでいるが過去の天気は取れていない。少し待って同じ名前でもう一度呼ぶと取り直す"""
+- weather_error が返ったら、登録は済んでいるが過去の天気は取れていない。少し待って同じ名前でもう一度呼ぶと取り直す
+- 過去の天気に欠け（1時間ごとの分だけ取れなかった など）があれば、同じ名前でもう一度呼ぶと埋まる"""
 
 RECORD_DESCRIPTION = """\
 ユーザーのアレルギー・花粉の症状を1件記録し、その時刻の天気（気温・湿度・風・PM2.5）も自動で保存する。
