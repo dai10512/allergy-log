@@ -15,6 +15,7 @@ from .config import TZ, get_config, parse_jst
 
 MEDICATION_STATUSES = ("before", "after", "none", "unknown")
 FUTURE_SLACK = timedelta(minutes=10)  # 時計のずれを見込んで、これくらい先までは「今」とみなす
+PAST_LIMIT = timedelta(days=365)      # これより古い時刻は、打ち間違い（年など）とみなして断る
 
 
 def parse_items(text: str) -> dict[str, int]:
@@ -48,13 +49,19 @@ def validate(items: dict[str, int] | None, medication_status: str) -> None:
 
 
 def check_recorded_at(recorded_at: datetime | None, now: datetime | None = None) -> None:
-    """記録の時刻が未来でないかを確かめる（未来の時刻だと、天気が予報の値になり、日付もずれるため）。"""
+    """記録の時刻が、未来でも1年より前でもないかを確かめる。
+
+    未来の時刻だと、天気が予報の値になり、日付もずれる。1年より前は、年の打ち間違いとみなす。
+    """
     if recorded_at is None:
         return
     if recorded_at.tzinfo is None:
         raise ValueError("時刻に時差（+09:00 など）がありません")
-    if recorded_at > (now or datetime.now(TZ)) + FUTURE_SLACK:
+    now = now or datetime.now(TZ)
+    if recorded_at > now + FUTURE_SLACK:
         raise ValueError(f"未来の時刻は記録できません: {recorded_at.astimezone(TZ):%Y-%m-%d %H:%M}")
+    if recorded_at < now - PAST_LIMIT:
+        raise ValueError(f"1年より前の時刻は記録できません（年を確かめる）: {recorded_at.astimezone(TZ):%Y-%m-%d %H:%M}")
 
 
 def record_symptom(conn, *, latitude: float, longitude: float,
@@ -90,7 +97,8 @@ def record_symptom(conn, *, latitude: float, longitude: float,
         conn.commit()
     except Exception as e:  # 通信エラーなど。症状は残し、天気だけあきらめる
         conn.rollback()
-        return {"symptom_log_id": log_id, "weather": None, "weather_error": str(e)}
+        # 例外の文には URL（座標入り）などが入ることがあるので、種類の名前だけを返す
+        return {"symptom_log_id": log_id, "weather": None, "weather_error": type(e).__name__}
     summary = {k: snap[k] for k in ("observed_at", "weather_text", "temperature", "humidity",
                                     "wind_speed", "wind_direction", "pm2_5")}
     return {"symptom_log_id": log_id, "weather": summary}

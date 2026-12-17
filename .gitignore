@@ -23,6 +23,11 @@ service-account*.json
 # DB の中身は Docker のボリュームにある。書き出したものも入れない
 *.dump
 *.sql.gz
+# 書き出した SQL・JSON（db/init/*.sql・db/tests/*.sql は入れる）
+/*.sql
+dump*.sql
+backup*.sql
+/*.json
 *.backup
 *.bak
 *.csv

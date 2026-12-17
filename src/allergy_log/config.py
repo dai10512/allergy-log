@@ -45,8 +45,14 @@ class Config:
     longitude: float
 
 
+DUMMY_PASSWORD = "change-me"  # env.example のダミー。このままでは動かさない
+
+
 def get_config() -> Config:
     load_dotenv()
+    if os.environ.get("POSTGRES_PASSWORD") == DUMMY_PASSWORD:
+        raise SystemExit(f"POSTGRES_PASSWORD が env.example のダミー（{DUMMY_PASSWORD}）のままです。"
+                         ".env で自分だけのパスワードに変えてから起動する")
     url = os.environ.get("DATABASE_URL")
     if not url:
         url = "postgresql://{u}:{p}@{h}:{port}/{db}".format(

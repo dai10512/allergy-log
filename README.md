@@ -7,7 +7,7 @@
 前提：Docker Desktop が起動していること。
 
 ```sh
-cp env.example .env           # 初回だけ。パスワードを変える（.env は git に入れない）
+cp env.example .env           # 初回だけ。パスワードを変える（ダミーの change-me のままだと Python 側が起動しない。.env は git に入れない）
 docker compose up -d          # 起動（初回だけ db/init/*.sql でテーブルを作る）
 docker compose ps             # 状態（healthy になれば使える）
 docker compose stop           # 停止（データは残る）
@@ -166,7 +166,9 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.dashboard   # http://127.0.0.1:87
 
 ### ローカル LLM（Ollama）の用意
 
-話しかけた文の読み取りは、Mac の上の Ollama だけで行う（API キーも外部への送信も要らない）。
+話しかけた文の読み取りは、Mac の上の Ollama だけで行う（API キー不要。文は外部に送らない）。
+
+🎤 の音声入力だけは、ブラウザの音声認識を使う。Chrome で端末の中の認識（日本語）が使えるときはそちらを使い、使えないときは音声が Google の音声認識サービスに送られる（ボタンにカーソルを合わせると、どちらかが出る）。初回に 🎤 を押すと、端末の中で使う日本語の認識を入れにいく。気になるときは 🎤 を使わず、文字で書く。
 
 ```sh
 brew install ollama            # または https://ollama.com のアプリを入れる
@@ -184,10 +186,20 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 - Lambda から DB に繋ぐ数が増えるなら RDS Proxy を挟む
 - 気象の取得（`weather.py`）だけを、別の Lambda で毎時動かす形にも切り出せる（症状がない日との比較用）
 
-## GitHub に上げる前の確認
+## セキュリティ
 
-- `.env`（パスワード・地点の座標）は `.gitignore` 済み。ひな形は `env.example`
-- データは Docker のボリュームにあり、リポジトリには入らない
+健康の記録と自宅の座標を扱うので、次のようにしている。
+
+- **外から繋がらない**：DB とダッシュボードは `127.0.0.1` だけで待ち受ける。ダッシュボードは Host を確かめ（DNS リバインディング対策）、POST は Origin と Content-Type も確かめる（CSRF 対策）
+- **画面**：すべての応答に `Content-Security-Policy`（HTML の中の `<script>`・`<style>` のハッシュだけを許す。毎回 HTML から計算する）・`X-Frame-Options: DENY`・`X-Content-Type-Options: nosniff`・`Referrer-Policy: no-referrer` を付ける。`Server` ヘッダーに Python の版を出さない。症状名・メモは `textContent` で入れる。HTML に `style=""` や `onclick=""` を書くと CSP で止まるので、class か JS の `el.style` を使う
+- **重い処理・大きな入力**：POST の本文は 10KB まで（超えたら 413）。ローカル LLM の読み取りは同時に1つ（2つ目は 429）。黙った接続は15秒で切る
+- **秘密情報**：`.env`（パスワード・座標）は git に入れない。パスワードがダミー（`change-me`）のままなら起動しない。DB のコンテナには `POSTGRES_USER`・`POSTGRES_PASSWORD`・`POSTGRES_DB` だけを渡す（座標は渡さない）
+- **データ**：DB は Docker のボリュームにあり、リポジトリには入らない。書き出した SQL・JSON・CSV なども `.gitignore` 済み
+- **エラー**：天気が取れなかったときは、例外の種類の名前だけを返す（URL に入った座標などを出さない）
+- **版の固定**：`psycopg` と Postgres のイメージ（digest）を固定している。上げるときは、まとめて書き換えて動作確認する
+- **音声**：🎤 はブラウザの音声認識を使う（上の「ローカル LLM（Ollama）の用意」を参照）
+
+まだ決めていないこと（Lambda・RDS に移す前の前提、GitHub を非公開のままにすること、座標の保存、Mac の中のデータの暗号化とバックアップ）は [`docs/TODO.md`](docs/TODO.md) の「要相談」にまとめている。
 
 ## 構成の選択肢（未決定）
 

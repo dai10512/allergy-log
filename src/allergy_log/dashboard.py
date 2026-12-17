@@ -6,8 +6,12 @@
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import re
+import threading
 import urllib.error
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -32,6 +36,43 @@ HTML = Path(__file__).with_name("dashboard.html")
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 # 書き込み（POST）は、この画面から来たものだけ受ける（ほかのサイトから勝手に記録されないように）
 ALLOWED_ORIGINS = {f"http://{h}" for h in ALLOWED_HOSTS}
+MAX_BODY = 10_000  # POST の本文の上限（バイト）。超えたら 413
+# ローカル LLM の読み取りは重いので、同時に1つだけ（連打や別タブで Mac が固まらないように）
+LLM_SLOT = threading.Semaphore(1)
+
+# すべての応答に付ける安全のためのヘッダー
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",              # ほかのサイトの枠（iframe）に入れさせない
+    "X-Content-Type-Options": "nosniff",    # Content-Type を勝手に読み替えさせない
+    "Referrer-Policy": "no-referrer",
+}
+# 画面以外（JSON・エラー）の応答の CSP：何も読み込ませない
+BASE_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+
+def _sha256(text: str) -> str:
+    return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
+
+
+def page() -> tuple[bytes, str]:
+    """dashboard.html と、その CSP を返す。
+
+    HTML の中の <script> と <style>（1つずつ）のハッシュだけを許すので、それ以外のスクリプトや style="" は動かない。
+    毎回 HTML から計算するので、HTML を直してもずれない。
+    """
+    body = HTML.read_bytes()
+    text = body.decode()
+    hashes = {}
+    for tag in ("script", "style"):
+        found = re.findall(rf"<{tag}>(.*?)</{tag}>", text, re.S)
+        if len(found) != 1 or re.search(rf"<{tag}[\s>]", text.replace(f"<{tag}>", "", 1)):
+            raise RuntimeError(f"dashboard.html の <{tag}> は1つだけにする（CSP のハッシュが合わなくなるため）")
+        hashes[tag] = _sha256(found[0])
+    csp = ("default-src 'none'; "
+           f"script-src {hashes['script']}; style-src {hashes['style']}; "
+           "connect-src 'self'; img-src 'self' data:; "
+           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    return body, csp
 
 # 画面（今日のカードと毎日の表）で使う列だけを返す
 DAILY_SQL = """
@@ -95,8 +136,23 @@ class Handler(BaseHTTPRequestHandler):
     database_url = ""
     latitude = 0.0
     longitude = 0.0
+    timeout = 15  # 送ってこない・遅い接続で、スレッドが居座り続けないように（秒）
+    # Server ヘッダーに Python の版を出さない
+    server_version = "allergy-log"
+    sys_version = ""
 
-    def _send(self, status: int, body: bytes, ctype: str) -> None:
+    def version_string(self) -> str:
+        return self.server_version
+
+    def end_headers(self) -> None:
+        # send_error（501 など）の応答にも付くように、ここで足す
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
+        self.send_header("Content-Security-Policy", self.__dict__.pop("_csp", BASE_CSP))
+        super().end_headers()
+
+    def _send(self, status: int, body: bytes, ctype: str, csp: str = BASE_CSP) -> None:
+        self._csp = csp
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
@@ -109,7 +165,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlparse(self.path)
         if url.path == "/":
-            self._send(200, HTML.read_bytes(), "text/html; charset=utf-8")
+            body, csp = page()
+            self._send(200, body, "text/html; charset=utf-8", csp)
         elif url.path == "/api/summary":
             period = parse_qs(url.query).get("period", ["month"])[0]
             if period != "month" and not period.isdigit():
@@ -138,9 +195,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, b"forbidden", "text/plain")
             return
         try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._json(400, {"error": "Content-Length が読めません"})
+        if length > MAX_BODY:  # 途中で切って読むと別の中身になるので、まるごと断る
+            self.close_connection = True  # 読まなかった本文が次のリクエストに混ざらないように
+            return self._json(413, {"error": f"送る内容が大きすぎます（{MAX_BODY // 1000}KB まで）"})
+        try:
             # 負の値だと rfile.read(-1) が終わりまで待ち続けるので、0 以上にそろえる
-            length = max(0, min(int(self.headers.get("Content-Length") or 0), 10_000))
-            body = json.loads(self.rfile.read(length) or b"{}")
+            body = json.loads(self.rfile.read(max(0, length)) or b"{}")
         except (ValueError, json.JSONDecodeError):
             return self._json(400, {"error": "JSON が読めません"})
         if not isinstance(body, dict):
@@ -154,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(400, {"error": "文が空です"})
                     known = [r[0] for r in conn.execute(
                         "SELECT symptom FROM symptom_items GROUP BY 1 ORDER BY count(*) DESC").fetchall()]
+                    if not LLM_SLOT.acquire(blocking=False):
+                        return self._json(429, {"error": "読み取り中です。終わってから、もう一度試してください"})
                     try:
                         parsed = parse_text(text, known)
                     except ModelNotFound as e:
@@ -164,6 +229,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(503, {"error": "ローカル LLM（Ollama）に繋がりません（または時間切れ）。ollama serve を確かめる"})
                     except (ValueError, KeyError, TypeError, json.JSONDecodeError):
                         return self._json(502, {"error": "読み取りに失敗しました。言い方を変えて、もう一度試してください"})
+                    finally:
+                        LLM_SLOT.release()
                     recorded = datetime.now(TZ) - timedelta(minutes=parsed.pop("minutes_ago"))
                     return self._json(200, {**parsed, "recorded_at": recorded.replace(second=0, microsecond=0)})
                 if path == "/api/record":
@@ -196,6 +263,7 @@ def main() -> None:
     cfg = get_config()
     Handler.database_url = cfg.database_url
     Handler.latitude, Handler.longitude = cfg.latitude, cfg.longitude
+    page()  # <script>・<style> の数がおかしければ、起動の時点で止める
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"dashboard: http://{HOST}:{PORT}")
     server.serve_forever()

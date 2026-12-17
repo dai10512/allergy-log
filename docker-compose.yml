@@ -1,10 +1,15 @@
 services:
   db:
-    image: postgres:18-alpine
+    # 版を固定する（2026-12-17 時点の postgres:18-alpine = 18.6）。上げるときは digest ごと書き換える
+    image: postgres:18-alpine@sha256:123b17998ccaf47e53b502e8c6a1e79afd8f579c6f3eec83c563da026f957395
     container_name: allergy-log-db
     restart: unless-stopped
-    env_file: .env
+    # env_file は使わない（.env の地点の座標まで、コンテナの環境変数に入ってしまうため）。
+    # 要るものだけを渡す。${...} は docker compose が .env から読んで埋める
     environment:
+      POSTGRES_USER: ${POSTGRES_USER:?.env に POSTGRES_USER を書く}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env に POSTGRES_PASSWORD を書く}
+      POSTGRES_DB: ${POSTGRES_DB:?.env に POSTGRES_DB を書く}
       TZ: Asia/Tokyo
       PGTZ: Asia/Tokyo
     ports:

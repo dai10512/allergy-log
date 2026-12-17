@@ -29,9 +29,26 @@
 | 6 | ✅ | POST の `Content-Length` が負のとき、`rfile.read(-1)` で待ち続ける不具合を直す（0 以上にそろえる） |
 | 7 | ✅ | テスト：`check_recorded_at`（過去・10分の余裕・未来・別の時差・時差なし）。README にキー操作と「予報」の見方を足す |
 
+## 3周目（安全対策）
+
+| # | 状態 | 内容 |
+|---|---|---|
+| 1 | ✅ | `dashboard.py`：すべての応答に `X-Frame-Options: DENY`・`X-Content-Type-Options: nosniff`・`Referrer-Policy: no-referrer`・`Content-Security-Policy` を付ける。CSP は `<script>`・`<style>` のハッシュだけを許し、毎回 HTML から計算する（`send_error` の応答にも付く）。HTML の `style=""` を class（`.legend`）に。favicon は空の `data:` にして 404 を出さない。`Server` ヘッダーを `allergy-log` だけに |
+| 2 | ✅ | 🎤：Chrome で端末の中の認識（`processLocally`）が使えるならそちらを使い、未導入なら押したときに入れる。使えないときはボタンの説明に「音声はブラウザの音声認識サービスに送られます」。`parse.py` の説明と README を直す |
+| 3 | ✅ | `.gitignore`：`/*.sql`・`dump*.sql`・`backup*.sql`・`/*.json` を足す（`db/init/*.sql`・`db/tests/*.sql` は入れたまま） |
+| 4 | ✅ | `docker-compose.yml`：`env_file: .env` をやめ、`POSTGRES_USER`・`POSTGRES_PASSWORD`・`POSTGRES_DB` だけを `environment:` で渡す（座標がコンテナに入らない） |
+| 5 | ✅ | `config.py`：`POSTGRES_PASSWORD` がダミー（`change-me`）のままなら起動しない |
+| 6 | ✅ | `dashboard.py`：接続のタイムアウト15秒。ローカル LLM の読み取りは同時に1つ（2つ目は 429「読み取り中です」）。10KB を超える本文は切らずに 413 で断る |
+| 7 | ✅ | `record.py`：1年より前の `recorded_at` を弾く（テスト付き）。`weather_error` は例外の種類の名前だけを返す |
+| 8 | ✅ | `requirements.txt` を `psycopg[binary]==3.3.10` に固定。Postgres のイメージを digest で固定（`postgres:18-alpine` = 18.6） |
+
 ## 要相談（まだ手を付けていない）
 
 - [ ] **自動起動（launchd）**：日ごとの天気の取得（`daily.py` を1日1回）・ダッシュボード・Ollama を、Mac の起動時やログイン時に自動で上げるか。プロジェクトの外（`~/Library/LaunchAgents`）に置くことになる
 - [ ] **予報の値を確定値に置き換える時刻**：画面に「予報」と書くところまでは2周目で対応した。確定値にするには、翌日以降に `daily.py` をもう一度流す必要がある（既定の過去3日分の上書きで足りる）。自動起動（launchd）と一緒に決める
 - [ ] **Lambda への移行の時期と形**：`lambda_handler.py` は Function URL の形（`body` の JSON を読む・`statusCode` と `body` で返す）になっておらず、`items` が空でも通ってしまう。移すときに直す
 - [ ] **GitHub に上げる時期**：上げる前に、`.env`・座標・データが入っていないかを確かめる
+- [ ] **(9) Lambda・RDS に移す前の前提**：Function URL に認証を付ける（今のままだと誰でも記録できる）。`DATABASE_URL` を平文の環境変数に置かず、Secrets Manager か IAM の DB 認証にする。RDS は `sslmode=verify-full`・非公開（VPC の中）・KMS で暗号化・自動バックアップ。Lambda で例外が起きたとき、例外の文（接続先・SQL など）が呼び出し元やログにそのまま出ないようにする（今の `lambda_handler.py` は `record_symptom` の例外をそのまま投げ直している）。Ollama は Lambda から呼べないので、読み取りをクラウドの LLM に替えると、健康の記録を外部に送ることになる
+- [ ] **(10) GitHub のリポジトリは非公開のままにする**：コミットの作成者（名前・メール）・健康の情報・最初のコミットの「個人情報の確認を省いた」旨のメモが入っている。公開するなら履歴を作り直す
+- [ ] **(11) 自宅の座標の保存**：`weather_snapshots.latitude`・`longitude` に1行ずつ入り、`raw`（jsonb）の中にも入っている。列を消すか、丸めるか、`raw` から抜くかを決める
+- [ ] **(12) Mac の中の健康の記録**：DB は Docker Desktop のディスク（`Docker.raw`）に平文で入る。FileVault が有効かを確かめる。`pg_dump` のバックアップを取るなら、暗号化して置く（`.gitignore` 済みの場所に）

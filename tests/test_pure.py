@@ -73,6 +73,13 @@ class CheckRecordedAtTest(unittest.TestCase):
             check_recorded_at(datetime.fromisoformat("2026-12-16T23:30:00+00:00"), self.NOW)
         check_recorded_at(datetime.fromisoformat("2026-12-16T22:55:00+00:00"), self.NOW)
 
+    def test_one_year_ago_is_ok(self):
+        check_recorded_at(self.NOW - timedelta(days=365), self.NOW)
+
+    def test_older_than_one_year_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "1年より前"):
+            check_recorded_at(self.NOW - timedelta(days=365, minutes=1), self.NOW)
+
     def test_naive_is_rejected(self):
         with self.assertRaises(ValueError):
             check_recorded_at(datetime(2026, 12, 17, 7, 0), self.NOW)
