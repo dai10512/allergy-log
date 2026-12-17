@@ -137,9 +137,10 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
 | `daily.py` | 日ごとと1時間ごとの天気を `daily_weather`・`hourly_weather` に貯める（1日1回） | `weather.py`・`repository.py` |
 | `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |
+| `mcp_server.py` | 記録・症状名の一覧・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `record.py`・`dashboard.py`・mcp |
 | `lambda_handler.py` | Lambda に載せるときの入り口の見本（今は使わない） | `record.py` |
 
-テスト（DB にも外部の API にも繋がない、純粋な関数だけ。標準ライブラリの unittest）：
+テスト（DB にも外部の API にも繋がない、純粋な関数だけ。標準ライブラリの unittest。DB を使う通しの試験は `ALLERGY_LOG_MCP_IT=1` のときだけ動く。下の「MCP」）：
 
 ```sh
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
@@ -178,6 +179,38 @@ ollama serve                   # 起動（アプリを入れた場合は、ア�
 
 URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる（既定は `http://127.0.0.1:11434`・`qwen2.5:7b`）。画面に「モデルがありません」と出たら `ollama pull`、「繋がりません」と出たら `ollama serve` を確かめる。
 
+## MCP（claude.ai から記録するための土台）
+
+`mcp_server.py` は、記録と一覧を MCP の道具（tool）として出すサーバー。**claude.ai のカスタムコネクタから使うための土台**で、今はローカルで stdio だけで動かして試験する（ローカルの Claude Code には登録しない。手元の読み書きは SQL と CLI で足りるため）。公開と認証は段階2〜5で行う（[`docs/TODO.md`](docs/TODO.md) の「ロードマップ」）。
+
+話しかけた文の読み取りは、呼び出す側の Claude が行う（ここではローカル LLM を使わない）。
+
+| 道具 | すること |
+|---|---|
+| `record_symptom` | 症状ごとの段階（`items`：0=なし 1=ちょっと 2=ひどい）・薬の前後（`medication_status`）・メモ・時刻（`recorded_at`、ISO 8601。時差なしは日本時間、省略は今）を1件記録し、その時刻の天気も保存する。保存した id・時刻・段階と天気の要約（取れなければ `weather_error`）を返す |
+| `list_symptoms` | これまでの症状名（よく使う順）。表記ゆれで別の症状にならないよう、記録の前に見る |
+| `get_records` | 直近 `days` 日（7〜365、既定14）の、日ごとの朝7時の天気（天気・気温・湿度・風速・16方位・風力・PM2.5）・1日の雨・症状ごとのいちばん重い段階・予報の印と、最近の記録 |
+
+入力の確かめ（段階 0〜2、未来・1年より前の時刻を弾く、症状名30文字・メモ200文字まで）は画面と同じ。DB のエラーは種類の名前だけを返す。
+
+試験の動かし方：
+
+```sh
+.venv/bin/pip install -r requirements.txt                  # mcp（公式の Python SDK）を入れる
+PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server  # stdio で起動（stdout は MCP のやり取りだけ。ログは stderr）
+```
+
+通しの試験（MCP のクライアントから stdio で3つの道具を呼ぶ）は、使い捨ての DB `allergy_log_test` で行う。本物の `allergy_log` には書かない。天気の取得で Open-Meteo に繋がる。
+
+```sh
+docker compose exec -T db createdb -U allergy allergy_log_test
+for f in db/init/00*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
+ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_stdio -v
+docker compose exec -T db dropdb -U allergy allergy_log_test
+```
+
+`ALLERGY_LOG_MCP_IT=1` がないときは、ふだんの unittest で飛ばす。
+
 ## Lambda への移行の考え方
 
 - `record_symptom()` は接続を引数で受け取るので、CLI・Lambda・MCP サーバーのどこからでも同じ処理を呼べる
@@ -207,3 +240,5 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 |---|---|---|---|
 | Claude Code 経由 | Duet に話す → Mac 上の Claude Code が Open-Meteo を取得して `psql` で INSERT | 追加のサーバーが要らない。すぐ試せる | 毎回 Claude Code のセッションが要る。手順がプロンプト頼み |
 | MCP サーバー | Mac 上に小さな MCP サーバー（ツール「症状を記録する」）を置き、Duet から呼ぶ | 記録の手順がコードで固定され、毎回同じ形で入る | サーバーの常駐と、Duet から Mac へ届く経路の用意が要る |
+
+方針：MCP サーバーの形で進める（`mcp_server.py`）。claude.ai のカスタムコネクタから呼ぶ形にする（まずは Mac の上で動かしてトンネルで届け、必要なら AWS に移す）。進め方は [`docs/TODO.md`](docs/TODO.md) の「ロードマップ」

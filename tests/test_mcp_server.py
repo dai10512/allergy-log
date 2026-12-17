@@ -1,0 +1,109 @@
+"""MCP サーバーの、DB にも外部の API にも繋がない関数のテスト（標準ライブラリの unittest だけ）。
+
+使い方:
+    PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
+"""
+from __future__ import annotations
+
+import unittest
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+
+from allergy_log.config import TZ
+from allergy_log.mcp_server import (
+    clamp_days, clean_items, clean_note, compact_day, compact_record, dir16, parse_recorded_at,
+)
+
+
+class Dir16Test(unittest.TestCase):
+    def test_main_directions(self):
+        self.assertEqual(dir16(0), "北")
+        self.assertEqual(dir16(90), "東")
+        self.assertEqual(dir16(Decimal("180")), "南")
+        self.assertEqual(dir16(359), "北")
+        self.assertIsNone(dir16(None))
+
+    def test_half_rounds_up_like_sql(self):
+        # 11.25 度はちょうど北と北北東の間。SQL の round と同じく切り上げて北北東
+        self.assertEqual(dir16(11.25), "北北東")
+        self.assertEqual(dir16(11.24), "北")
+        self.assertEqual(dir16(348.75), "北")
+
+
+class CleanItemsTest(unittest.TestCase):
+    def test_strips_names(self):
+        self.assertEqual(clean_items({" 目のかゆみ ": 2, "鼻水": 0}), {"目のかゆみ": 2, "鼻水": 0})
+
+    def test_rejects_bad_shapes(self):
+        for bad in ({}, [], "目のかゆみ=2", {"": 1}, {"目のかゆみ": 3}, {"目のかゆみ": True},
+                    {"目のかゆみ": "2"}, {"あ" * 31: 1}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                clean_items(bad)
+
+
+class CleanNoteTest(unittest.TestCase):
+    def test_note(self):
+        self.assertIsNone(clean_note(None))
+        self.assertIsNone(clean_note("  "))
+        self.assertEqual(clean_note(" 朝から "), "朝から")
+        with self.assertRaises(ValueError):
+            clean_note("あ" * 201)
+
+
+class ParseRecordedAtTest(unittest.TestCase):
+    NOW = datetime(2026, 12, 17, 8, 0, tzinfo=TZ)
+
+    def test_empty_is_now(self):
+        self.assertIsNone(parse_recorded_at(None, self.NOW))
+        self.assertIsNone(parse_recorded_at(" ", self.NOW))
+
+    def test_naive_is_jst(self):
+        self.assertEqual(parse_recorded_at("2026-12-17T07:30", self.NOW),
+                         datetime(2026, 12, 17, 7, 30, tzinfo=TZ))
+
+    def test_with_offset(self):
+        self.assertEqual(parse_recorded_at("2026-12-16T22:30:00+00:00", self.NOW),
+                         datetime(2026, 12, 16, 22, 30, tzinfo=timezone.utc))
+
+    def test_rejects_bad_text_future_and_old(self):
+        for bad in ("きのう", "2026-13-01", "2026-12-17T09:00", "2025-12-01T08:00"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_recorded_at(bad, self.NOW)
+
+
+class CompactTest(unittest.TestCase):
+    def test_day_with_weather_and_levels(self):
+        row = {"day": date(2026, 12, 16), "levels": {"目のかゆみ": 2},
+               "precipitation_sum": Decimal("3.5"), "at7_weather_text": "雨",
+               "at7_temperature": Decimal("6.1"), "at7_humidity": 88, "at7_wind_speed": Decimal("2.4"),
+               "at7_wind_direction": 315, "at7_beaufort": 2, "at7_pm2_5": None,
+               "day_is_forecast": False, "at7_is_forecast": True}
+        self.assertEqual(compact_day(row), {
+            "date": "2026-12-16",
+            "at7": {"weather": "雨", "temperature_c": 6.1, "humidity_pct": 88, "wind_speed_ms": 2.4,
+                    "wind_dir": "北西", "beaufort": 2},
+            "rain_day_mm": 3.5, "forecast": ["at7"], "levels": {"目のかゆみ": 2}})
+
+    def test_empty_day(self):
+        self.assertEqual(compact_day({"day": date(2026, 12, 1), "levels": None}), {"date": "2026-12-01"})
+
+    def test_record(self):
+        row = {"id": 5, "recorded_at": datetime(2026, 12, 16, 23, 0, tzinfo=timezone.utc),
+               "levels": {"鼻水": 1}, "medication_status": "before", "note": None,
+               "weather_text": "晴れ", "temperature": Decimal("5.0"), "humidity": 60,
+               "wind_speed": None, "wind_dir_16": "北", "pm2_5": Decimal("12.3")}
+        self.assertEqual(compact_record(row), {
+            "id": 5, "recorded_at": "2026-12-17T08:00+09:00", "levels": {"鼻水": 1},
+            "medication_status": "before", "weather": "晴れ", "temperature_c": 5.0,
+            "humidity_pct": 60, "wind_dir": "北", "pm2_5": 12.3})
+
+
+class ClampDaysTest(unittest.TestCase):
+    def test_clamp(self):
+        self.assertEqual(clamp_days(1), 7)
+        self.assertEqual(clamp_days(14), 14)
+        self.assertEqual(clamp_days(1000), 365)
+
+
+if __name__ == "__main__":
+    unittest.main()

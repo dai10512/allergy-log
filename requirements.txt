@@ -1,1 +1,2 @@
 psycopg[binary]==3.3.10
+mcp==2.3.0

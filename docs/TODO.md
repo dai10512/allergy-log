@@ -42,6 +42,21 @@
 | 7 | ✅ | `record.py`：1年より前の `recorded_at` を弾く（テスト付き）。`weather_error` は例外の種類の名前だけを返す |
 | 8 | ✅ | `requirements.txt` を `psycopg[binary]==3.3.10` に固定。Postgres のイメージを digest で固定（`postgres:18-alpine` = 18.6） |
 
+## ロードマップ（claude.ai から記録する）
+
+claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、天気との関係を聞けるようにする。MCP サーバーを作り、claude.ai のカスタムコネクタに登録する。ローカルの Claude Code には登録しない（手元の読み書きは SQL と CLI で足りる）。
+
+| 段階 | 状態 | 内容 | 決めること |
+|---|---|---|---|
+| 1 | ✅ | クラウドの MCP の土台を作り、手元で試験する（ローカルの Claude Code には登録しない）。`mcp_server.py`：`record_symptom`・`list_symptoms`・`get_records`。stdio で起動し、使い捨ての DB `allergy_log_test` で通しの試験（`tests/integration/test_mcp_stdio.py`）。`mcp==2.3.0` に固定 | ➖ なし |
+| 2 | ⏸️ | MCP を HTTP（Streamable HTTP）で動かす。まずは `127.0.0.1` だけで待ち受ける | ➖ なし |
+| 3 | ⏸️ | `users` 表を作り、記録に `user_id` を付ける（今の記録は自分の分として埋める） | ➖ なし |
+| 4 | ⏸️ | OAuth で、自分だけが使えるようにする | ⚠️ OAuth の方式（自前の認可サーバーか、外部の IdP か） |
+| 5 | ⏸️ | トンネルで公開し、claude.ai のカスタムコネクタに登録する | ⚠️ トンネルの方式（Cloudflare Tunnel など）／⚠️ 健康の記録を claude.ai に渡してよいか |
+| 6 | ⏸️ | 画面（ダッシュボード）にも同じログインを付ける | ➖ なし |
+| 7 | ⏸️ | 運用：launchd での自動起動・毎日の天気の取得・暗号化したバックアップ（下の「要相談」の自動起動・(12) と合わせる） | ➖ なし |
+| 8 | ⏸️ | 必要なら AWS に移す（下の「要相談」の (9)） | ➖ なし |
+
 ## 要相談（まだ手を付けていない）
 
 - [ ] **自動起動（launchd）**：日ごとの天気の取得（`daily.py` を1日1回）・ダッシュボード・Ollama を、Mac の起動時やログイン時に自動で上げるか。プロジェクトの外（`~/Library/LaunchAgents`）に置くことになる

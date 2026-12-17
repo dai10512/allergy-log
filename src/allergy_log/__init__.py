@@ -7,4 +7,5 @@
 - parse:      話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る
 - daily:      日ごとと1時間ごとの天気を daily_weather・hourly_weather に貯める（1日1回）
 - dashboard:  ローカル専用の画面（話しかけて記録・今日・毎日の天気と症状の表）
+- mcp_server: 記録と一覧を MCP の道具として出す（claude.ai から使うための土台。今は stdio で試験だけ）
 """
