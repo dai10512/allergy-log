@@ -1,0 +1,26 @@
+services:
+  db:
+    image: postgres:18-alpine
+    container_name: allergy-log-db
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Asia/Tokyo
+      PGTZ: Asia/Tokyo
+    ports:
+      # localhost からだけ接続できるようにする（LAN には公開しない）
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Postgres 18 からは /var/lib/postgresql に置く（中に 18/docker が作られ、将来の版上げがしやすい）
+      - pgdata:/var/lib/postgresql
+      # 初回起動（ボリュームが空のとき）だけ実行される
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
+    name: allergy-log-pgdata

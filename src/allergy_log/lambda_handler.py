@@ -1,0 +1,52 @@
+"""将来 AWS Lambda に載せるときの入り口（まだ使わない。形の見本）。
+
+event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": "朝から"}
+環境変数: DATABASE_URL（または POSTGRES_*）, LOCATION_LAT, LOCATION_LON
+タイムアウトは、天気の取得（最大30秒×2）を見込んで長めにする。症状は天気より先にコミットされる。
+"""
+from __future__ import annotations
+
+import psycopg
+
+from .config import get_config, parse_jst
+from .record import record_symptom, validate
+
+_conn = None  # 同じ実行環境が再利用される間は、接続を使い回す
+
+
+def _connection(url: str):
+    global _conn
+    if _conn is None or _conn.closed or _conn.broken:
+        _conn = psycopg.connect(url)
+    return _conn
+
+
+def handler(event, context):
+    cfg = get_config()
+    try:
+        items = event.get("items")  # 例: {"目のかゆみ": 2, "鼻づまり": 1}
+        medication_status = event.get("medication_status", "unknown")
+        validate(items, medication_status)
+        recorded_at = parse_jst(event["recorded_at"]) if event.get("recorded_at") else None
+        severity = int(event["severity"]) if event.get("severity") else None
+    except (ValueError, TypeError) as e:
+        return {"statusCode": 400, "error": str(e)}
+
+    conn = _connection(cfg.database_url)
+    try:
+        result = record_symptom(
+            conn,
+            items=items,
+            symptoms=event.get("symptoms"),
+            severity=severity,
+            note=event.get("note"),
+            recorded_at=recorded_at,
+            medication_status=medication_status,
+            medicine_name=event.get("medicine_name"),
+            latitude=cfg.latitude,
+            longitude=cfg.longitude,
+        )
+    except Exception:
+        conn.rollback()  # 失敗した取引を残すと、次の呼び出しがすべて失敗するため
+        raise
+    return {"statusCode": 200, **result}

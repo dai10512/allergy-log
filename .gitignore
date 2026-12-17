@@ -1,0 +1,11 @@
+.env
+.env.*
+.DS_Store
+.venv/
+__pycache__/
+*.pyc
+*.dump
+*.sql.gz
+test-results/
+playwright-report/
+.claude/

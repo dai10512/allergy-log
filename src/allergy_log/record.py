@@ -1,0 +1,128 @@
+"""「症状を記録する」処理。CLI・Lambda・将来の MCP サーバーから、同じ record_symptom を呼ぶ。
+
+使い方（ローカル）:
+    PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=ひどい,鼻づまり=ちょっと" --medication before
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import datetime
+from typing import Any
+
+import psycopg
+
+from . import repository, weather
+from .config import TZ, get_config, parse_jst
+
+MEDICATION_STATUSES = ("before", "after", "none", "unknown")
+
+
+def parse_items(text: str) -> dict[str, int]:
+    """「目のかゆみ=ひどい,鼻づまり=ちょっと」→ {"目のかゆみ": 2, "鼻づまり": 1}。数字 0〜2 でもよい。"""
+    items: dict[str, int] = {}
+    for part in text.split(","):
+        if not part.strip():
+            continue
+        name, sep, lv = part.partition("=")
+        name, lv = name.strip(), lv.strip()
+        if not sep or not name:
+            raise ValueError(f"「症状=段階」の形で書く（例: 目のかゆみ=ひどい）: {part.strip()}")
+        if lv in repository.LEVELS:
+            level = repository.LEVELS[lv]
+        elif lv in ("0", "1", "2"):
+            level = int(lv)
+        else:
+            raise ValueError(f"段階は なし/ちょっと/ひどい か 0〜2: {part.strip()}")
+        items[name] = level
+    return items
+
+
+def validate(items: dict[str, int] | None, medication_status: str) -> None:
+    """DB の CHECK に当たる前に、入力を確かめる（Lambda で 400 相当を返すため）。"""
+    if medication_status not in MEDICATION_STATUSES:
+        raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
+    for name, level in (items or {}).items():
+        if not str(name).strip() or level not in (0, 1, 2):
+            raise ValueError(f"症状の段階は 0〜2: {name}={level}")
+
+
+def record_symptom(conn, *, latitude: float, longitude: float,
+                   items: dict[str, int] | None = None,
+                   symptoms: list[str] | None = None, severity: int | None = None,
+                   note: str | None = None,
+                   recorded_at: datetime | None = None,
+                   medication_status: str = "unknown", medicine_name: str | None = None,
+                   medicine_taken_at: datetime | None = None) -> dict[str, Any]:
+    """症状を1件入れ、その時点の気象も保存する。
+
+    症状は先にコミットするので、気象の取得が失敗・時間切れになっても症状は残る。
+    items は症状ごとの3段階（0=なし 1=ちょっと 2=ひどい）。symptoms は省略すると、items のうち 1 以上の名前になる。
+    """
+    items = items or {}
+    validate(items, medication_status)
+    if symptoms is None:
+        symptoms = [k for k, v in items.items() if v > 0]
+    log_id = repository.insert_symptom(
+        conn, symptoms=symptoms, severity=severity, note=note, recorded_at=recorded_at,
+        medication_status=medication_status, medicine_name=medicine_name,
+        medicine_taken_at=medicine_taken_at)
+    repository.insert_symptom_items(conn, log_id, items)
+    conn.commit()  # 症状はここで確定させる
+
+    try:
+        # 30分以上前の記録なら、その時刻の1時間ごとの値を使う（今の天気ではなく）
+        past = recorded_at is not None and (datetime.now(TZ) - recorded_at).total_seconds() > 1800
+        snap = (weather.fetch_snapshot_at(latitude, longitude, recorded_at) if past
+                else weather.fetch_snapshot(latitude, longitude))
+        repository.insert_weather_snapshot(conn, log_id, snap)
+        conn.commit()
+    except Exception as e:  # 通信エラーなど。症状は残し、天気だけあきらめる
+        conn.rollback()
+        return {"symptom_log_id": log_id, "weather": None, "weather_error": str(e)}
+    summary = {k: snap[k] for k in ("observed_at", "weather_text", "temperature", "humidity",
+                                    "wind_speed", "wind_direction", "pm2_5")}
+    return {"symptom_log_id": log_id, "weather": summary}
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="症状を記録する")
+    p.add_argument("--items", help="症状ごとの3段階。例: 目のかゆみ=ひどい,鼻づまり=ちょっと（なし/ちょっと/ひどい か 0〜2）")
+    p.add_argument("--symptoms", help="カンマ区切り。省略時は --items の 1 以上のもの")
+    p.add_argument("--severity", type=int, choices=range(1, 6), help="全体の重さ（任意・旧方式）")
+    p.add_argument("--note")
+    p.add_argument("--recorded-at", help="ISO 8601。省略時は今。時差がなければ日本時間。例: 2026-12-17T08:30")
+    p.add_argument("--medication", default="unknown", choices=MEDICATION_STATUSES,
+                   help="薬を飲む前(before)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")
+    p.add_argument("--medicine-name")
+    p.add_argument("--medicine-taken-at", help="ISO 8601。時差がなければ日本時間")
+    a = p.parse_args()
+    if not a.items and not a.symptoms:
+        p.error("--items か --symptoms のどちらかが要る")
+    try:
+        items = parse_items(a.items) if a.items else None
+        recorded_at = parse_jst(a.recorded_at) if a.recorded_at else None
+        taken_at = parse_jst(a.medicine_taken_at) if a.medicine_taken_at else None
+    except ValueError as e:
+        p.error(str(e))
+
+    cfg = get_config()
+    with psycopg.connect(cfg.database_url) as conn:
+        result = record_symptom(
+            conn,
+            items=items,
+            symptoms=[s.strip() for s in a.symptoms.split(",") if s.strip()] if a.symptoms else None,
+            severity=a.severity,
+            note=a.note,
+            recorded_at=recorded_at,
+            medication_status=a.medication,
+            medicine_name=a.medicine_name,
+            medicine_taken_at=taken_at,
+            latitude=cfg.latitude,
+            longitude=cfg.longitude,
+        )
+    print(json.dumps(result, ensure_ascii=False, default=str))
+
+
+if __name__ == "__main__":
+    main()

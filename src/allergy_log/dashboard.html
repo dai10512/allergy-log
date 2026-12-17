@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>症状と天気</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb; --soft: #eef0f3;
+    --lv0: #3fa66b; --lv1: #f0a020; --lv2: #d63939;            /* 症状の段階だけに使う（なし／ちょっと／ひどい） */
+    --wind: #4b5b7c; --rain: #4a90d9; --hum: #2f9e8f; --pm: #b7791f; --temp: #8b5cf6;  /* 天気だけに使う */
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131518; --card: #1d2024; --text: #e8eaed; --muted: #9aa1aa; --line: #2d3238; --soft: #272b30;
+      --lv0: #4cc283; --lv1: #f5b445; --lv2: #f06464;
+      --wind: #8a9cc0; --rain: #6aa8ec; --hum: #4cc2b2; --pm: #d9a445; --temp: #a78bfa;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 0 16px calc(40px + env(safe-area-inset-bottom)); }
+  header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent);
+           backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+           display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+           padding: calc(12px + env(safe-area-inset-top)) 0 12px; }
+  h1 { font-size: 19px; margin: 0; }
+  h2 { font-size: 15px; margin: 0; }
+  .seg { display: inline-flex; background: var(--soft); border-radius: 10px; padding: 3px; }
+  .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px;
+                padding: 6px 12px; border-radius: 8px; cursor: pointer; min-height: 32px; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 14px; }
+  @media (max-width: 559px) { .card { padding: 12px; } }
+  .muted { color: var(--muted); font-size: 12px; }
+
+  /* 今日：左に天気（原因）、右に症状（結果）。スマホでは天気が上 */
+  .today { display: grid; gap: 12px; }
+  @media (min-width: 720px) { .today { grid-template-columns: 1fr 1fr; } .today .sym { border-left: 1px solid var(--line); padding-left: 16px; } }
+  @media (max-width: 719px) { .today .sym { border-top: 1px solid var(--line); padding-top: 12px; } }
+  .big { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .mid { font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 5px 12px; font-size: 14px; font-weight: 600; }
+  .today .note { font-size: 13px; margin-top: 2px; }
+  @media (max-width: 559px) { .chip { padding: 5px 10px; font-size: 13px; } }
+  .chip .dot { width: 9px; height: 9px; border-radius: 50%; }
+
+  /* 毎日の表：日付が横に進む。行は上に天気（朝7時）、区切りの下に症状。同じ日は縦の1列にそろう */
+  .table-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .more { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; padding: 4px 0; }
+  .more:hover { color: var(--text); }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 2px; text-align: center; white-space: nowrap; min-width: 42px; }
+  /* 左端の項目名：固定 */
+  th.item { position: sticky; left: 0; z-index: 2; background: var(--card); text-align: left; padding: 6px 10px 6px 0;
+            font-weight: 600; font-size: 12px; min-width: 96px; }
+  tr.group th.item { color: var(--muted); font-size: 11px; padding-top: 10px; }
+  thead th { font-weight: 600; color: var(--muted); font-size: 11px; line-height: 1.2; border-bottom: 1px solid var(--line); }
+  thead th .dw { display: block; font-weight: 400; font-size: 10px; }
+  tr.sep th, tr.sep td { border-top: 2px solid var(--line); }
+  td.is-today, th.is-today { background: color-mix(in srgb, var(--rain) 8%, var(--card)); }
+  thead th.is-today { color: var(--text); }
+  .wx { font-size: 18px; line-height: 1; }
+  .arrow { display: block; margin: 0 auto 2px; width: 14px; color: var(--wind); font-weight: 700; }
+  .strong { font-weight: 700; color: var(--wind); }
+  .dir { display: block; font-size: 9px; color: var(--muted); letter-spacing: -0.5px; }
+  .strong-rain { font-weight: 700; color: var(--rain); }
+  .face { font-size: 18px; line-height: 1; }
+  td.symcell { border-radius: 6px; }
+  .blank { color: var(--line); font-weight: 700; }
+  @media (max-width: 559px) { th, td { min-width: 36px; } th.item { min-width: 90px; font-size: 11px; padding-right: 6px; } .pc { display: none; } }
+  @media (min-width: 560px) { .sp { display: none; } }
+
+  /* 最近の記録 */
+  .list { display: grid; gap: 8px; margin-top: 8px; }
+  .item { padding: 10px 12px; border-radius: 10px; background: var(--soft); }
+  .item .when { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .item .lv { margin-top: 2px; }
+  .item .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .empty { color: var(--muted); padding: 12px 0; text-align: center; font-size: 13px; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 18px; text-align: center; }
+  :focus-visible { outline: 2px solid var(--rain); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>症状と天気</h1>
+    <div class="seg" role="group" aria-label="期間">
+      <button data-period="month">今月</button>
+      <button data-period="14">2週間</button>
+      <button data-period="30">30日</button>
+      <button data-period="90">90日</button>
+    </div>
+  </header>
+
+  <section class="card today" id="today" aria-live="polite"></section>
+
+  <section class="card">
+    <div class="table-head">
+      <h2>毎日の天気と症状</h2>
+      <button class="more" id="more" aria-pressed="false">＋ PM2.5・気温</button>
+    </div>
+    <div class="table-wrap"><table id="days"></table></div>
+    <p class="muted" style="font-size:11px;margin:8px 0 0">日付は右へ進み、同じ日は縦の1列。🧭 の矢印は風が流れていく向き（↓ は北から吹く風）。太字は強い風（6 m/s 以上）・多い雨（5 mm 以上）。顔は 🙂 なし・😣 ちょっと・😫 ひどい</p>
+  </section>
+
+  <section class="card" id="wind-card" hidden>
+    <h2>風向き別</h2>
+    <p class="muted">記録したときに風が吹いてきた方角。棒は回数、色は症状の段階の平均</p>
+    <div id="wind"></div>
+  </section>
+
+  <section class="card" id="recent-card" hidden>
+    <h2>最近の記録</h2>
+    <div class="list" id="recent"></div>
+  </section>
+
+  <footer>自分の記録を見返すためのものです。医療の助言ではありません。</footer>
+</main>
+
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const S = (tag, attrs = {}, text) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+// HTML 要素。文字は必ず textContent で入れる（症状名・メモは自由入力なので XSS を防ぐ）
+const h = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
+  return e;
+};
+const fmt = (v, d = 1) => (v === null || v === undefined) ? "—" : Number(v).toFixed(d);
+const LEVEL = ["なし", "ちょっと", "ひどい"];
+const FACE = ["🙂", "😣", "😫"];  // 症状の段階を顔で
+// 症状の名前 → スマホの見出しに使うアイコン
+const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /くしゃみ/.test(n) ? "🤧" : /喉|のど|咳|せき/.test(n) ? "😷" : /肌|皮膚/.test(n) ? "🖐️" : n.slice(0, 1);
+// WMO の天気コード → 天気のアイコン
+const wxIcon = (c) => c == null ? "" : c === 0 ? "☀️" : c === 1 ? "🌤️" : c === 2 ? "⛅" : c === 3 ? "☁️"
+  : c <= 48 ? "☁️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "❄️" : c <= 82 ? "🌦️" : c <= 86 ? "🌨️" : "⛈️";
+const levelColor = (lv) => css(`--lv${Math.max(0, Math.min(2, Math.round(lv ?? 0)))}`);
+const MED = { before: "薬を飲む前", after: "薬を飲んだ後", none: "薬なし", unknown: null };
+const DIRS16 = ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"];
+const dir16 = (deg) => deg == null ? "—" : DIRS16[Math.round(deg / 22.5) % 16];
+const BEAUFORT = ["静穏","至軽風","軽風","軟風","和風","疾風","雄風","強風","疾強風","大強風","全強風","暴風","颶風"];
+const md = (day) => `${+day.slice(5, 7)}/${+day.slice(8, 10)}`;
+const dow = (day) => "日月火水木金土"[new Date(day + "T00:00:00+09:00").getDay()];
+const windText = (d) => d.at7_wind_speed == null ? "風 —"
+  : `${dir16(d.at7_wind_direction)}の風 ${fmt(d.at7_wind_speed)} m/s（風力${d.at7_beaufort}・${BEAUFORT[d.at7_beaufort] ?? ""}）`;
+
+let current = null, showExtra = false;
+
+// ---------- 今日 ----------
+function renderToday(data) {
+  const t = data.daily[data.daily.length - 1];
+  const latest = data.recent.find((r) => r.recorded_at.slice(0, 10) === t.day) || null;
+  const wx = h("div", {},
+    h("div", { className: "muted", textContent: `今日 ${md(t.day)}（${dow(t.day)}）・朝7時の天気` }),
+    h("div", { className: "big", textContent: `${wxIcon(t.at7_weather_code)} ${t.at7_weather_text ?? "—"}　${fmt(t.at7_temperature)}℃` }),
+    h("div", { className: "mid", textContent: `💨 ${windText(t)}` }),
+    h("div", { className: "muted", textContent: `湿度 ${fmt(t.at7_humidity, 0)}%・PM2.5 ${fmt(t.at7_pm2_5)}・雨（1日）${fmt(t.precipitation_sum)}mm` }));
+  const sym = h("div", { className: "sym" }, h("div", { className: "muted", textContent: "今日の症状" }));
+  if (latest) {
+    const chips = h("div", { className: "chips" });
+    for (const [name, lv] of Object.entries(latest.levels || {})) {
+      const chip = h("span", { className: "chip" }, h("span", { className: "face", textContent: FACE[lv] }), `${name}：${LEVEL[lv]}`);
+      chip.style.background = `color-mix(in srgb, ${levelColor(lv)} 16%, transparent)`;
+      chips.append(chip);
+    }
+    const tm = new Date(latest.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+    sym.append(chips, h("div", { className: "muted", textContent: [`${tm} の記録`, MED[latest.medication_status]].filter(Boolean).join("・") }),
+               latest.note ? h("div", { className: "note", textContent: latest.note }) : null);
+  } else {
+    sym.append(h("div", { className: "mid", textContent: "まだ記録がありません" }),
+               h("div", { className: "muted", textContent: "Claude に話しかけると記録できます" }));
+  }
+  document.getElementById("today").replaceChildren(wx, sym);
+}
+
+// ---------- 毎日の表（日付が横に進む） ----------
+function renderTable(data) {
+  const names = data.symptoms;
+  const days = data.daily;  // 古い日が左、今日が右
+  const todayDay = days[days.length - 1].day;
+  const cls = (d) => d.day === todayDay ? "is-today" : "";
+  const item = (icon, pcText, spText) =>
+    h("th", { className: "item", scope: "row" }, `${icon} `, h("span", { className: "pc", textContent: pcText }), h("span", { className: "sp", textContent: spText }));
+
+  // 天気の行（朝7時）。セルの中身を返す関数
+  const wxRows = [
+    [item("", "天気", "天気"), (d) => h("span", { className: "wx", title: d.at7_weather_text ?? "", textContent: wxIcon(d.at7_weather_code) || "—" })],
+    [item("🧭", "風向き", "風向き"), (d) => {
+      if (d.at7_wind_direction == null) return "—";
+      const box = h("span", { title: `${dir16(d.at7_wind_direction)}の風` });
+      const ar = h("span", { className: "arrow", textContent: "↑" });
+      ar.style.transform = `rotate(${(d.at7_wind_direction + 180) % 360}deg)`;  // 風が流れていく向き
+      box.append(ar, h("span", { className: "dir", textContent: dir16(d.at7_wind_direction) }));
+      return box;
+    }],
+    [item("💨", "風速 m/s", "風速"), (d) => {
+      if (d.at7_wind_speed == null) return "—";
+      const v = h("span", { textContent: fmt(d.at7_wind_speed),
+                            title: `風力${d.at7_beaufort}（${BEAUFORT[d.at7_beaufort] ?? ""}）` });
+      if (d.at7_wind_speed >= 6) v.className = "strong";
+      return v;
+    }],
+    [item("💧", "湿度 %", "湿度"), (d) => fmt(d.at7_humidity, 0)],
+    [item("☔", "雨 mm（1日）", "雨"), (d) => !d.precipitation_sum ? "0"
+      : d.precipitation_sum >= 5 ? h("span", { className: "strong-rain", textContent: fmt(d.precipitation_sum) })
+      : fmt(d.precipitation_sum)],
+    ...(showExtra ? [
+      [item("🌡️", "気温 ℃", "気温"), (d) => fmt(d.at7_temperature)],
+      [item("😷", "PM2.5", "PM2.5"), (d) => fmt(d.at7_pm2_5)],
+    ] : []),
+  ];
+
+  const head = h("tr", {}, h("th", { className: "item" }),
+    ...days.map((d) => h("th", { className: cls(d) }, md(d.day), h("span", { className: "dw", textContent: dow(d.day) }))));
+  const groupRow = (label, sep) => h("tr", { className: "group" + (sep ? " sep" : "") },
+    h("th", { className: "item", textContent: label }), ...days.map((d) => h("td", { className: cls(d) })));
+
+  const rows = [groupRow("天気（朝7時）", false)];
+  for (const [th, f] of wxRows)
+    rows.push(h("tr", {}, th, ...days.map((d) => h("td", { className: cls(d) }, f(d)))));
+  rows.push(groupRow("症状", true));
+  for (const n of names) {
+    rows.push(h("tr", {}, item(symIcon(n), n, n),
+      ...days.map((d) => {
+        const lv = d.levels ? d.levels[n] : undefined;
+        const td = h("td", { className: `symcell ${cls(d)}` });
+        if (lv === undefined) { td.append(h("span", { className: "blank", textContent: "·" })); return td; }
+        td.title = `${md(d.day)} ${n}：${LEVEL[lv]}`;
+        td.style.background = `color-mix(in srgb, ${levelColor(lv)} 18%, transparent)`;
+        td.append(h("span", { className: "face", textContent: FACE[lv] }));
+        return td;
+      })));
+  }
+  if (!names.length) rows.push(h("tr", {}, h("th", { className: "item muted", textContent: "まだ記録がありません" })));
+
+  const t = document.getElementById("days");
+  t.replaceChildren(h("thead", {}, head), h("tbody", {}, ...rows));
+  const wrap = t.parentElement;
+  wrap.scrollLeft = wrap.scrollWidth;  // 開いたときは右端（今日）を見せる
+}
+
+function windRose(W) {
+  const wind = current.wind, narrow = W < 560;
+  const SHORT = ["北","","北東","","東","","南東","","南","","南西","","西","","北西",""];
+  const by = Object.fromEntries(wind.map((w) => [w.wind_dir_16, w]));
+  const max = Math.max(1, ...wind.map((w) => w.records));
+  const H = 150, padB = 22, top = 16, step = W / 16, bw = step * 0.6;
+  const svg = S("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "風向き別の症状" });
+  DIRS16.forEach((dir, i) => {
+    const w = by[dir], cx = step * i + step / 2;
+    if (w) {
+      const hh = ((H - padB - top) * w.records) / max;
+      const r = S("rect", { x: cx - bw / 2, y: H - padB - hh, width: bw, height: hh, rx: 3, fill: levelColor(w.avg_level) });
+      r.append(S("title", {}, `${dir}：${w.records}件、症状の段階の平均 ${fmt(w.avg_level)}`));
+      svg.append(r, S("text", { x: cx, y: H - padB - hh - 4, "text-anchor": "middle" }, w.records));
+    }
+    const lab = narrow ? SHORT[i] : dir;
+    if (lab) svg.append(S("text", { x: cx, y: H - 6, "text-anchor": "middle" }, lab));
+  });
+  return svg;
+}
+
+function renderRecent(data) {
+  const todayDay = data.daily[data.daily.length - 1].day;
+  const shownToday = data.recent.find((r) => r.recorded_at.slice(0, 10) === todayDay);
+  const rows = data.recent.filter((r) => r !== shownToday).slice(0, 3);  // 今日のカードと同じものは出さない
+  document.getElementById("recent-card").hidden = rows.length === 0;
+  document.getElementById("recent").replaceChildren(...rows.map((r) => {
+    const when = new Date(r.recorded_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const lv = Object.entries(r.levels || {}).map(([k, v]) => `${k}：${LEVEL[v]}`).join("　");
+    const wx = [r.weather_text, r.wind_dir_16 && `${r.wind_dir_16}の風 ${fmt(r.wind_speed)}m/s`, r.humidity != null && `湿度${fmt(r.humidity, 0)}%`].filter(Boolean).join("・");
+    return h("div", { className: "item" },
+      h("div", { className: "when", textContent: when }),
+      h("div", { className: "lv", textContent: lv || "—" }),
+      h("div", { className: "meta", textContent: [wx, MED[r.medication_status]].filter(Boolean).join("・") }),
+      r.note ? h("div", { className: "meta", textContent: r.note }) : null);
+  }));
+}
+
+function drawCharts() {
+  if (!current) return;
+  const count = current.wind.reduce((a, w) => a + w.records, 0);
+  document.getElementById("wind-card").hidden = count < 5;  // 記録が少ないうちは偏るので出さない
+  if (count >= 5) document.getElementById("wind").replaceChildren(windRose(Math.max(300, document.getElementById("wind").clientWidth)));
+}
+
+async function load(period) {
+  document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
+  try {
+    const res = await fetch(`/api/summary?period=${period}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    current = data;
+  } catch (e) {
+    document.getElementById("today").replaceChildren(h("p", { className: "empty", textContent: `読み込めませんでした：${e.message}` }));
+    return;
+  }
+  renderToday(current);
+  renderTable(current);
+  drawCharts();
+  renderRecent(current);
+}
+
+let timer;
+window.addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(drawCharts, 120); });
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { renderToday(current); renderTable(current); drawCharts(); });
+document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => load(b.dataset.period)));
+document.getElementById("more").addEventListener("click", (e) => {
+  showExtra = !showExtra;
+  e.currentTarget.setAttribute("aria-pressed", showExtra);
+  e.currentTarget.textContent = showExtra ? "− PM2.5・気温" : "＋ PM2.5・気温";
+  renderTable(current);
+});
+load("month");
+</script>
+</body>
+</html>
