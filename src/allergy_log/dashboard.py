@@ -24,7 +24,7 @@ from psycopg.rows import dict_row
 
 from .config import TZ, get_config, load_dotenv, parse_jst, today_jst
 from .parse import ModelNotFound, parse_text
-from .record import check_recorded_at, record_symptom, validate
+from .record import check_recorded_at, record_symptom, user_location, validate
 from .repository import connect, known_symptoms, resolve_user_id
 
 load_dotenv()  # DASHBOARD_PORT を .env でも変えられるように、読む前に読み込む
@@ -74,7 +74,7 @@ def page() -> tuple[bytes, str]:
            "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
     return body, csp
 
-# 画面（今日のカードと毎日の表）で使う列だけを返す。症状は %(user_id)s の人の分だけ（天気は地点のものなので共有）
+# 画面（今日のカードと毎日の表）で使う列だけを返す。症状は %(user_id)s の人の分だけ、天気はその人の住まい（users.area_id）の分
 DAILY_SQL = """
 WITH days AS (
     SELECT generate_series(%(start)s::date, %(today)s::date, interval '1 day')::date AS day
@@ -96,6 +96,7 @@ SELECT d.day, it.levels, w.precipitation_sum,
 FROM days d
 LEFT JOIN items it ON it.day = d.day
 LEFT JOIN daily_weather w ON w.date = d.day
+    AND w.area_id = (SELECT area_id FROM users WHERE id = %(user_id)s)
 ORDER BY d.day
 """
 
@@ -119,7 +120,7 @@ def _json_default(o):
 
 
 def summary(conn, user_id: int, period: str) -> dict:
-    """user_id の人の症状と、地点の天気を返す。period: "month"（今月1日から）か、日数（"14"・"30"・"90"）。"""
+    """user_id の人の症状と、その人の住まいの天気を返す。period: "month"（今月1日から）か、日数（"14"・"30"・"90"）。"""
     today = today_jst()
     if period == "month":
         start = today.replace(day=1)
@@ -135,8 +136,8 @@ def summary(conn, user_id: int, period: str) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     database_url = ""
-    latitude = 0.0
-    longitude = 0.0
+    latitude: float | None = None  # 既定の地点（.env）。人の地点は record.user_location で決める
+    longitude: float | None = None
     user_id: int | None = None  # .env の ALLERGY_LOG_USER_ID。None なら users の1人だけの人（resolve_user_id）
     timeout = 15  # 送ってこない・遅い接続で、スレッドが居座り続けないように（秒）
     # Server ヘッダーに Python の版を出さない
@@ -254,8 +255,10 @@ class Handler(BaseHTTPRequestHandler):
                     except (ValueError, TypeError) as e:
                         return self._json(400, {"error": str(e)})
                     note = (str(body.get("note")).strip()[:200] or None) if body.get("note") else None
+                    loc = user_location(conn, user_id, self)
                     result = record_symptom(conn, user_id=user_id, items=items, medication_status=med, note=note,
-                                            recorded_at=recorded_at, latitude=self.latitude, longitude=self.longitude)
+                                            recorded_at=recorded_at, latitude=loc[0] if loc else None,
+                                            longitude=loc[1] if loc else None)
                     return self._json(200, result)
         except LookupError as e:
             return self._json(500, {"error": str(e)})

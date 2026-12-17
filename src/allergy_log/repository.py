@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -48,6 +49,79 @@ def user_id_for_cognito_sub(conn, sub: str) -> int | None:
     return row[0] if row else None
 
 
+@dataclass(frozen=True)
+class Area:
+    """住まいの地域（areas の1行）。座標が None なのは既定の地点（.env の LOCATION_LAT・LOCATION_LON を使う）。"""
+    id: int
+    name: str
+    latitude: float | None
+    longitude: float | None
+
+    def location(self, default_lat: float | None, default_lon: float | None) -> tuple[float, float] | None:
+        """天気を取る座標。既定の地点で .env も空なら None（天気は取らない）。"""
+        if self.latitude is not None and self.longitude is not None:
+            return self.latitude, self.longitude
+        if default_lat is not None and default_lon is not None:
+            return default_lat, default_lon
+        return None
+
+
+def _area(row) -> Area:
+    lat, lon = row[2], row[3]
+    return Area(row[0], row[1], float(lat) if lat is not None else None, float(lon) if lon is not None else None)
+
+
+def user_area(conn, user_id: int) -> Area | None:
+    """その人の住まい。登録していなければ None。"""
+    row = conn.execute(
+        """
+        SELECT a.id, a.name, a.latitude, a.longitude
+        FROM users u JOIN areas a ON a.id = u.area_id WHERE u.id = %s
+        """, (user_id,)).fetchone()
+    return _area(row) if row else None
+
+
+def areas_in_use(conn) -> list[Area]:
+    """だれかの住まいになっている地域（毎日の天気を取る先）。"""
+    return [_area(r) for r in conn.execute(
+        """
+        SELECT a.id, a.name, a.latitude, a.longitude FROM areas a
+        WHERE EXISTS (SELECT 1 FROM users u WHERE u.area_id = a.id) ORDER BY a.id
+        """).fetchall()]
+
+
+def upsert_area(conn, *, code: str, name: str, latitude: float, longitude: float) -> Area:
+    """市区町村を areas に入れる（あれば名前・座標を新しくする）。"""
+    row = conn.execute(
+        """
+        INSERT INTO areas (code, name, latitude, longitude) VALUES (%s, %s, %s, %s)
+        ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name,
+            latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude
+        RETURNING id, name, latitude, longitude
+        """, (code, name, latitude, longitude)).fetchone()
+    return _area(row)
+
+
+def set_user_area(conn, user_id: int, area_id: int) -> None:
+    conn.execute("UPDATE users SET area_id = %s WHERE id = %s", (area_id, user_id))
+
+
+def has_weather_days(conn, area_id: int, since, until) -> bool:
+    """その地域の天気が since〜until（日付・両端を含む）の毎日、日ごと・1時間ごとの両方にそろっているか。
+
+    住まいの登録で過去の天気を取り直すかを決める。毎日の取得は直近3日だけなので、初回の取得が失敗した・
+    住む人がいない間に取得が止まって穴が空いた、といった欠けは、ここで見つけて取り直す。
+    """
+    return conn.execute(
+        """
+        SELECT (SELECT count(DISTINCT date) FROM daily_weather
+                 WHERE area_id = %(a)s AND date BETWEEN %(s)s AND %(u)s) = %(u)s::date - %(s)s::date + 1
+           AND (SELECT count(DISTINCT (time AT TIME ZONE 'Asia/Tokyo')::date) FROM hourly_weather
+                 WHERE area_id = %(a)s AND time >= %(s)s::date::timestamptz
+                   AND time < (%(u)s::date + 1)::timestamptz) = %(u)s::date - %(s)s::date + 1
+        """, {"a": area_id, "s": since, "u": until}).fetchone()[0]
+
+
 def known_symptoms(conn, user_id: int) -> list[str]:
     """その人がこれまでに記録した症状名（よく使う順）。ほかの人の症状名は混ぜない。"""
     return [r[0] for r in conn.execute(
@@ -86,44 +160,44 @@ def insert_symptom(conn, *, user_id: int, symptoms: list[str], severity: int | N
     return row[0]
 
 
-def upsert_hourly_weather(conn, rows: list[dict[str, Any]]) -> int:
-    """1時間ごとの天気を入れる。同じ時刻があれば上書きする。"""
+def upsert_hourly_weather(conn, area_id: int, rows: list[dict[str, Any]]) -> int:
+    """1時間ごとの天気を、その地域の分として入れる。同じ時刻があれば上書きする。"""
     for r in rows:
         conn.execute(
             """
             INSERT INTO hourly_weather
-                (time, weather_code, temperature, humidity, precipitation,
+                (area_id, time, weather_code, temperature, humidity, precipitation,
                  wind_speed, wind_direction, pressure, pm2_5, pm10)
-            VALUES (%(time)s, %(weather_code)s, %(temperature)s, %(humidity)s, %(precipitation)s,
+            VALUES (%(area_id)s, %(time)s, %(weather_code)s, %(temperature)s, %(humidity)s, %(precipitation)s,
                     %(wind_speed)s, %(wind_direction)s, %(pressure)s, %(pm2_5)s, %(pm10)s)
-            ON CONFLICT (time) DO UPDATE SET
+            ON CONFLICT (area_id, time) DO UPDATE SET
                 weather_code = EXCLUDED.weather_code, temperature = EXCLUDED.temperature,
                 humidity = EXCLUDED.humidity, precipitation = EXCLUDED.precipitation,
                 wind_speed = EXCLUDED.wind_speed, wind_direction = EXCLUDED.wind_direction,
                 pressure = EXCLUDED.pressure, pm2_5 = EXCLUDED.pm2_5, pm10 = EXCLUDED.pm10,
                 fetched_at = now()
             """,
-            r,
+            {**r, "area_id": area_id},
         )
     return len(rows)
 
 
-def upsert_daily_weather(conn, rows: list[dict[str, Any]]) -> int:
-    """日ごとの天気を入れる。同じ日があれば上書きする（今日の分は後で確定値に置き換わる）。"""
+def upsert_daily_weather(conn, area_id: int, rows: list[dict[str, Any]]) -> int:
+    """日ごとの天気を、その地域の分として入れる。同じ日があれば上書きする（今日の分は後で確定値に置き換わる）。"""
     for r in rows:
         conn.execute(
             """
             INSERT INTO daily_weather
-                (date, weather_code, weather_text, temp_max, temp_min, precipitation_sum,
+                (area_id, date, weather_code, weather_text, temp_max, temp_min, precipitation_sum,
                  humidity_mean, wind_speed_max, wind_direction_dominant, pm2_5_mean,
                  at7_weather_code, at7_weather_text, at7_temperature, at7_humidity,
                  at7_wind_speed, at7_wind_direction, at7_pm2_5)
-            VALUES (%(date)s, %(weather_code)s, %(weather_text)s, %(temp_max)s, %(temp_min)s,
+            VALUES (%(area_id)s, %(date)s, %(weather_code)s, %(weather_text)s, %(temp_max)s, %(temp_min)s,
                     %(precipitation_sum)s, %(humidity_mean)s, %(wind_speed_max)s,
                     %(wind_direction_dominant)s, %(pm2_5_mean)s,
                     %(at7_weather_code)s, %(at7_weather_text)s, %(at7_temperature)s, %(at7_humidity)s,
                     %(at7_wind_speed)s, %(at7_wind_direction)s, %(at7_pm2_5)s)
-            ON CONFLICT (date) DO UPDATE SET
+            ON CONFLICT (area_id, date) DO UPDATE SET
                 weather_code = EXCLUDED.weather_code, weather_text = EXCLUDED.weather_text,
                 temp_max = EXCLUDED.temp_max, temp_min = EXCLUDED.temp_min,
                 precipitation_sum = EXCLUDED.precipitation_sum,
@@ -135,7 +209,7 @@ def upsert_daily_weather(conn, rows: list[dict[str, Any]]) -> int:
                 at7_wind_speed = EXCLUDED.at7_wind_speed, at7_wind_direction = EXCLUDED.at7_wind_direction,
                 at7_pm2_5 = EXCLUDED.at7_pm2_5, fetched_at = now()
             """,
-            r,
+            {**r, "area_id": area_id},
         )
     return len(rows)
 

@@ -15,11 +15,12 @@ HTTP では、Amazon Cognito（Google でログイン）のアクセストーク
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -36,12 +37,14 @@ from mcp_types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
+from . import area as areas
 from . import repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
 from .repository import known_symptoms
-from .config import TZ, Config, get_config, parse_jst
+from .config import TZ, Config, get_config, parse_jst, today_jst
 from .dashboard import summary
-from .record import MEDICATION_STATUSES, check_recorded_at, record_symptom, validate
+from .daily import RECENT_DAYS, collect_daily_weather
+from .record import MEDICATION_STATUSES, NO_AREA, check_recorded_at, record_symptom, user_location, validate
 
 MAX_NAME = 30    # 症状名の長さの上限（画面と同じ）
 MAX_NOTE = 200   # メモの長さの上限（画面と同じ）
@@ -117,9 +120,10 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status:
     if medication_status not in MEDICATION_STATUSES:
         raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
     at = parse_recorded_at(recorded_at)
+    loc = user_location(conn, user_id, cfg)
     result = record_symptom(conn, user_id=user_id, items=cleaned, medication_status=medication_status,
                             note=clean_note(note), recorded_at=at,
-                            latitude=cfg.latitude, longitude=cfg.longitude)
+                            latitude=loc[0] if loc else None, longitude=loc[1] if loc else None)
     log_id = result["symptom_log_id"]
     saved_at = conn.execute("SELECT recorded_at FROM symptom_logs WHERE id = %s AND user_id = %s",
                             (log_id, user_id)).fetchone()[0]
@@ -141,6 +145,44 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status:
         }
     else:
         out["weather_error"] = result.get("weather_error")
+        if out["weather_error"] == NO_AREA:
+            out["hint"] = NO_AREA_HINT
+    return out
+
+
+NO_AREA_HINT = "住まいの市区町村が未登録なので、天気は保存していない。ユーザーに市区町村を聞いて set_home_area で登録する"
+
+
+def _stderr(*args) -> None:
+    print(*args, file=sys.stderr)
+
+
+# 住まいの登録で、過去の天気がそろっているかを見る日数（取る範囲は92日前から。境目の2日は余裕にする）
+HISTORY_CHECK_DAYS = RECENT_DAYS - 2
+
+def do_set_home_area(conn, cfg: Config, *, user_id: int, name: str,
+                     coordinates=areas.coordinates, collect=collect_daily_weather) -> dict[str, Any]:
+    """user_id の人の住まいを、市区町村（政令市は区）で登録する。決まらなければ areas.AreaError（候補つき）。
+
+    過去の天気（直近92日）がまだそろっていない地域なら、その場で取る。取れなくても登録は残す
+    （毎日の取得は直近3日だけなので、過去の分は set_home_area をもう一度呼ぶと取り直す）。
+    座標は返さない（市区町村の名前だけ）。
+    """
+    m = areas.resolve(name)
+    lat, lon = coordinates(m)
+    area = repository.upsert_area(conn, code=m.code, name=m.full_name, latitude=lat, longitude=lon)
+    repository.set_user_area(conn, user_id, area.id)
+    conn.commit()
+    out: dict[str, Any] = {"home_area": area.name}
+    # 取る範囲（92日前〜今日）のうち、境目の2日と今日を除いた毎日がそろっていれば取り直さない
+    today = today_jst()
+    if repository.has_weather_days(conn, area.id, today - timedelta(days=HISTORY_CHECK_DAYS), today - timedelta(days=1)):
+        return out
+    try:
+        out["weather_days_saved"] = collect(conn, area.id, lat, lon, past_days=RECENT_DAYS, log=_stderr)
+    except Exception as e:  # 通信エラーなど。登録は済んでいるので、天気だけあきらめる
+        conn.rollback()
+        out["weather_error"] = type(e).__name__
     return out
 
 
@@ -199,7 +241,9 @@ def records(conn, user_id: int, days: int = 14) -> dict[str, Any]:
     days = clamp_days(days)
     s = summary(conn, user_id, str(days))
     daily = [compact_day(r) for r in s["daily"]]
+    home = repository.user_area(conn, user_id)
     return {
+        "home_area": home.name if home else None,  # None なら未登録（天気が入らない。set_home_area で登録する）
         "from": daily[0]["date"] if daily else None,
         "to": daily[-1]["date"] if daily else None,
         "legend": ("levels は症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）。記録のない日は levels なし。"
@@ -254,7 +298,18 @@ def _db_error(e: psycopg.Error) -> ToolError:
 
 INSTRUCTIONS = ("アレルギー・花粉の症状を記録し、その時点の天気（気温・湿度・風・PM2.5）と並べて見るための道具。"
                 "ユーザーが症状を話したら record_symptom で記録する。症状名は list_symptoms の既存の名前にそろえる。"
-                "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。")
+                "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。"
+                "天気は住まいの市区町村で取る。ユーザーが住まいを話したら（引っ越しも）set_home_area で登録する。"
+                "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。")
+
+SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録する（引っ越したら登録し直す）。天気は、この市区町村の役所の位置で取る。
+
+- name は市区町村（政令市は区）の名前。例：「港北区」「横浜市港北区」「町田市」「東京都府中市」
+- 町名・番地・駅名は渡さない。ユーザーが細かい住所を話しても、市区町村まででよい（細かい住所は預からない）
+- 同じ名前が複数あるとき（府中市・港区など）や、政令市の名前だけ（「横浜市」）のときは、候補つきのエラーになる。候補からユーザーに選んでもらい、その名前で呼び直す
+- 過去の天気がまだない地域なら、直近92日の天気もその場で取る（weather_days_saved）
+- weather_error が返ったら、登録は済んでいるが過去の天気は取れていない。少し待って同じ名前でもう一度呼ぶと取り直す
+- 過去の天気に欠け（1時間ごとの分だけ取れなかった など）があれば、同じ名前でもう一度呼ぶと埋まる"""
 
 RECORD_DESCRIPTION = """\
 ユーザーのアレルギー・花粉の症状を1件記録し、その時刻の天気（気温・湿度・風・PM2.5）も自動で保存する。
@@ -296,10 +351,26 @@ def list_symptoms() -> dict[str, Any]:
         raise _db_error(e) from None
 
 
+def set_home_area(
+    name: Annotated[str, Field(description="市区町村（政令市は区）の名前。例: 横浜市港北区・町田市・東京都府中市", max_length=areas.MAX_QUERY)],
+) -> dict[str, Any]:
+    try:
+        with _connect() as conn:
+            return do_set_home_area(conn, _cfg(), user_id=_user_id(conn), name=name)
+    except areas.AreaError as e:
+        detail = f"。候補：{'、'.join(e.candidates)}" if e.candidates else ""
+        raise ToolError(f"{e}{detail}") from None
+    except (OSError, LookupError, json.JSONDecodeError):  # 住所検索に繋がらない・応答が壊れている・座標が見つからない
+        raise ToolError("市区町村の位置を取れませんでした。少し待ってから、もう一度試す") from None
+    except psycopg.Error as e:
+        raise _db_error(e) from None
+
+
 GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ごとの天気（朝7時の天気・気温・湿度・風速・16方位の風向・風力・PM2.5、"
                            "1日の雨量）と、症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）、最近の記録数件を返す。"
                            "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5 など）を分析したり、最近の様子をまとめたりするときに使う。"
-                           "forecast に入っている値は予報で、あとで確定値に置き換わる。")
+                           "forecast に入っている値は予報で、あとで確定値に置き換わる。"
+                           "home_area は天気を取っている住まいの市区町村（null なら未登録）。")
 
 
 def get_records(
@@ -313,7 +384,7 @@ def get_records(
 
 
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None) -> MCPServer:
-    """道具3つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。"""
+    """道具4つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。"""
     server = MCPServer(name="allergy-log", instructions=INSTRUCTIONS, auth=auth, token_verifier=token_verifier)
     server.add_tool(record_symptom_tool, name="record_symptom", title="症状を記録する",
                     description=RECORD_DESCRIPTION,
@@ -323,6 +394,9 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
                     description=("これまでに記録した症状名を、よく使う順に返す。record_symptom の前に呼び、"
                                  "同じ症状を同じ名前で記録する（表記ゆれで別の症状にしない）ために使う。"),
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    server.add_tool(set_home_area, title="住まいの市区町村を登録する", description=SET_HOME_AREA_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True,
+                                                openWorldHint=True))
     server.add_tool(get_records, title="天気と症状の記録を見る", description=GET_RECORDS_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 
