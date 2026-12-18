@@ -78,10 +78,16 @@ resource "aws_security_group" "alb" {
   vpc_id      = aws_vpc.this.id
 }
 
-# 内部の ALB は外から届かない。CloudFront の VPC オリジンは、ALB と同じサブネットに置いた口から入ってくるので、VPC の中からだけ許す
+# 内部の ALB は外から届かない。CloudFront の VPC オリジンからの通信は、送り元が CloudFront の IP になるので、
+# VPC の範囲ではなく、CloudFront の管理プレフィックスリストで許す（VPC の範囲だけだと 504 になった）
+# https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
 resource "aws_vpc_security_group_ingress_rule" "alb_http" {
   security_group_id = aws_security_group.alb.id
-  cidr_ipv4         = var.vpc_cidr
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
   ip_protocol       = "tcp"
   from_port         = 80
   to_port           = 80
