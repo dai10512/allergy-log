@@ -50,9 +50,14 @@ variable "cognito_login_domain" {
 }
 
 variable "redirect_uris" {
-  description = "DCR で受け付ける戻り先。infra/cognito の callback_urls と同じにする"
+  description = "DCR で受け付ける戻り先。必ず infra/cognito の callback_urls と同じにする（違うと、登録は通っても Cognito で redirect_mismatch になる）"
   type        = list(string)
   default     = ["https://claude.ai/api/mcp/auth_callback"]
+
+  validation {
+    condition     = length(var.redirect_uris) > 0 && alltrue([for u in var.redirect_uris : startswith(u, "https://")])
+    error_message = "redirect_uris は1つ以上の https の URL"
+  }
 }
 
 variable "cognito_scope" {

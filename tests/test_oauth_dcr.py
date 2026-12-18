@@ -65,7 +65,7 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(m["authorization_endpoint"], f"{DOMAIN}/oauth2/authorize")
         self.assertEqual(m["token_endpoint"], f"{DOMAIN}/oauth2/token")
         self.assertEqual(m["code_challenge_methods_supported"], ["S256"])
-        self.assertEqual(m["token_endpoint_auth_methods_supported"], ["none"])
+        self.assertEqual(m["token_endpoint_auth_methods_supported"][0], "none")
         self.assertIn(SCOPE, m["scopes_supported"])
 
 
@@ -136,6 +136,8 @@ class HttpTest(unittest.TestCase):
             chunks = iter([b"x" * 10000, b"x" * 10000])  # Content-Length なし（chunked）
             self.assertEqual(c.post("/register", content=chunks).status_code, 413)
             self.assertEqual(c.get("/register").status_code, 405)
+            self.assertEqual(c.post("/register", content=b"\xff\xfe", headers={"content-type": "application/json"}).status_code, 400)
+            self.assertEqual(c.post("/register", content=b"{}", headers={"content-length": "abc"}).status_code, 413)
             self.assertEqual(r.headers["cache-control"], "no-store")
             self.assertEqual(c.post("/mcp", json={}).status_code, 401)  # /mcp はこれまでどおりトークンが要る
 

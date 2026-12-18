@@ -54,7 +54,8 @@ class DcrSettings:
             "response_types_supported": ["code"],
             "grant_types_supported": list(GRANT_TYPES),
             "code_challenge_methods_supported": ["S256"],
-            "token_endpoint_auth_methods_supported": ["none"],
+            # none は DCR で返す共通のクライアント。シークレットつきのクライアントを手で入れる道も残すので、その方式も並べる
+            "token_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
             "scopes_supported": ["openid", self.scope],
         }
 
@@ -127,7 +128,7 @@ def register_response(body: object, s: DcrSettings, now: int) -> tuple[int, dict
 def routes(s: DcrSettings):
     """Starlette のルートを足す関数（server.custom_route を受け取って、2つを登録する）。"""
     async def metadata(request: Request) -> JSONResponse:  # noqa: ARG001
-        return JSONResponse(s.metadata(), headers={"Cache-Control": "public, max-age=3600"})
+        return JSONResponse(s.metadata(), headers={"Cache-Control": "public, max-age=300"})
 
     async def register(request: Request) -> JSONResponse:
         length = request.headers.get("content-length")

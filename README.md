@@ -306,7 +306,6 @@ MCP クライアント（claude.ai）──①──▶ MCP サーバー：401 �
 | `COGNITO_SCOPE` | `allergy-log/mcp` | このサーバー用のスコープ（Cognito のリソースサーバーで作る） |
 | `MCP_PUBLIC_URL` | `https://<公開の名前>/mcp` | 任意。外から見た、この MCP サーバーの URL（既定 `http://127.0.0.1:<ポート>/mcp`。段階5で公開の URL にする。https なら、そのホスト名も Host・Origin の許可に足す。パスは `/mcp`） |
 
-
 ### URL を貼るだけで繋ぐ（動的クライアント登録）
 
 Cognito は動的クライアント登録（DCR）に対応していないので、そのままでは claude.ai に Client ID とシークレットを手で入れる必要がある。
