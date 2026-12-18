@@ -80,6 +80,8 @@ def main() -> None:
     p.add_argument("--cognito-sub", type=check_sub, help="owner に結び付ける Cognito の sub")
     p.add_argument("--apply", metavar="FILE", help="表がある DB に、db/init の FILE（例：009_signup_consent.sql）だけを流す")
     a = p.parse_args()
+    if a.apply and a.cognito_sub:
+        p.error("--apply と --cognito-sub は一緒に使えません")
     cfg = get_config()
     with repository.connect(cfg.database_url, connect_timeout=10) as conn:
         if a.apply:

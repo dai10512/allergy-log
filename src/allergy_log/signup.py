@@ -9,7 +9,8 @@ DCR の窓口があるとき（oauth_dcr.py）、claude.ai のログインは次
    code_verifier から出し直した code_challenge で、2 の同意と結び付ける（Cognito が code_verifier を確かめたあとなので、
    同意した手続きと同じものだと分かる）。初めての人なら users を作り、consents に同意を書く。
    結び付かなければトークンを返さない（リフレッシュトークンを取り消してから invalid_grant）
-リフレッシュのときは、そのまま Cognito に渡して返すだけ。
+更新（refresh_token）のときは、今の版に同意済みかを確かめ、未同意なら更新トークンを取り消して invalid_grant。
+DB などが一時的に落ちたときは、更新トークンを取り消さずに temporarily_unavailable（503）。
 
 メールとパスワードでの登録・ログインは、どこにもない（Cognito のユーザープールは Google だけ。infra/cognito）。
 トークン・認可コード・code_verifier はログに出さない。
@@ -43,6 +44,8 @@ TOKEN_PATH = "/token"
 TERMS_PATH = "/terms"
 PRIVACY_PATH = "/privacy"
 IDENTITY_PROVIDER = "Google"
+AUTHORIZE_PARAMS = frozenset({"response_type", "client_id", "redirect_uri", "state", "code_challenge",
+                              "code_challenge_method", "scope", "resource"})
 PENDING_MINUTES = 15           # 同意してから、トークンを取るまでの猶予
 MAX_FORM = 16 * 1024           # /authorize・/token の本文の上限（バイト）
 MAX_PARAM = 2048               # 値1つの長さの上限
@@ -88,9 +91,10 @@ def check_authorize(params: Mapping[str, str], s: DcrSettings) -> dict[str, str]
     """ログインの入口に来た値を確かめ、Cognito に渡す値を返す。だめなら ValueError（画面に出す文）。
 
     戻り先（redirect_uri）がおかしいときも、そこへは送らない（どこへでも飛ばせる入口にしない）。
-    identity_provider はこちらで Google に決めるので、来た値は捨てる。ほかの値（state・resource など）はそのまま渡す。
+    決まった名前（AUTHORIZE_PARAMS）だけを残し、ほかは捨てる（identity_provider はこちらで Google に決める。
+    agree などを混ぜたリンクで同意画面を壊させない・想定外の値を Cognito に渡さない）。
     """
-    out = {k: v for k, v in params.items() if k != "identity_provider"}
+    out = {k: v for k, v in params.items() if k in AUTHORIZE_PARAMS}
     if out.get("response_type") != "code":
         raise ValueError("response_type は code だけ受け付けます")
     if out.get("client_id") != s.public_client_id:
@@ -299,6 +303,8 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
             linked = await anyio.to_thread.run_sync(link)
         except Exception as e:  # noqa: BLE001  トークンや DB の文は出さない
             log.warning("ログインした人を確かめられませんでした（%s）", type(e).__name__)
+            if grant == "refresh_token":  # 一時的な失敗で、同意済みの人の更新トークンを失わせない
+                return _oauth_error("temporarily_unavailable", "いまログインを確かめられません", 503)
             linked = False
         if linked:
             return passthrough

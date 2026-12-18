@@ -47,9 +47,9 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 
 `db_init` は空の DB にしか流さないので、足した1つだけを `--apply` で流す。新しいイメージを出す**前に**流す（新しいコードは新しい表を使う）。
 
-1. ✅ RDS の手動スナップショットを取る（`aws rds create-db-snapshot`）
-2. ✅ 7 の命令を `["python","-m","allergy_log.db_init","--apply","009_signup_consent.sql"]` にして動かす（今のイメージに 009 が入っていなければ、先に新しいイメージを push し、`job` のタスク定義だけ新しいタグにする）
-3. ✅ 新しいイメージで `terraform apply`（ALB のルールも足される）
+1. RDS の手動スナップショットを取る（`aws rds create-db-snapshot`）
+2. 7 の命令を `["python","-m","allergy_log.db_init","--apply","009_signup_consent.sql"]` にして動かす（今のイメージに 009 が入っていなければ、先に新しいイメージを push し、`job` のタスク定義だけ新しいタグにする）
+3. 新しいイメージで `terraform apply`（ALB のルールも足される）
 4. claude.ai でつなぎ直し、同意画面で同意する（009 のあと、同意していない人は 401 になる。owner も1回だけ同意が要る）
 
 ## 気をつけること

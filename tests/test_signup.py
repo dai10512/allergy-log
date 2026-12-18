@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from starlette.testclient import TestClient
 
-from allergy_log import signup
+from allergy_log import mcp_server, signup
 from allergy_log.auth import CognitoTokenVerifier
 from allergy_log.mcp_server import auth_settings, create_server, transport_security
 from tests.test_oauth_dcr import CALLBACK, DOMAIN, PUBLIC, SCOPE, settings
@@ -52,8 +52,9 @@ class PureTest(unittest.TestCase):
                          "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
 
     def test_check_authorize(self):
-        out = signup.check_authorize({**PARAMS, "identity_provider": "COGNITO"}, self.d)
+        out = signup.check_authorize({**PARAMS, "identity_provider": "COGNITO", "agree": "yes", "login_hint": "x"}, self.d)
         self.assertNotIn("identity_provider", out)  # こちらで Google に決める
+        self.assertEqual(out, PARAMS)  # 決まった名前のほかは捨てる
         self.assertEqual(out["state"], PARAMS["state"])
         url = signup.cognito_authorize_url(out, self.d)
         self.assertTrue(url.startswith(f"{DOMAIN}/oauth2/authorize?"))
@@ -218,6 +219,19 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(url, f"{DOMAIN}/oauth2/revoke")
         self.assertEqual(parse_qs(body.decode())["token"], ["OLD"])
 
+    def test_refresh_temporary_failure_keeps_token(self):
+        with mock.patch("allergy_log.repository.consented_user_id", side_effect=RuntimeError("db down")):
+            r = self.token(grant_type="refresh_token", refresh_token="RT")
+        self.assertEqual((r.status_code, r.json()["error"]), (503, "temporarily_unavailable"))
+        self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/token")  # 取り消していない
+
+    def test_authorize_post_same_origin_headers(self):
+        form = {**PARAMS, "agree": "yes", "terms_version": signup.TERMS_VERSION}
+        with mock.patch("allergy_log.repository.add_pending_consent"):
+            for headers in ({"origin": ORIGIN, "sec-fetch-site": "same-origin"}, {"sec-fetch-site": "none"}, {}):
+                with self.subTest(headers=headers):
+                    self.assertEqual(self.c.post("/authorize", data=form, headers=headers).status_code, 303)
+
     def test_token_passthrough(self):
         with mock.patch.object(signup, "complete_login") as done:
             self.assertEqual(self.token(grant_type="client_credentials").status_code, 200)
@@ -234,6 +248,23 @@ class HttpTest(unittest.TestCase):
             r = self.c.get(path)
             self.assertEqual(r.status_code, 200)
             self.assertIn(signup.TERMS_VERSION, r.text)
+
+
+class ConsentGateTest(unittest.TestCase):
+    """MCP のトークンの確認（find_user_by_sub）：同意画面があるときは、今の版に同意した人だけ。"""
+
+    def test_gate(self):
+        conn = FakeConn()
+        with mock.patch("allergy_log.mcp_server._connect", return_value=conn), \
+             mock.patch("allergy_log.repository.consented_user_id", return_value=None) as consented, \
+             mock.patch("allergy_log.repository.user_id_for_cognito_sub", return_value=5) as plain:
+            with mock.patch("allergy_log.mcp_server._require_consent", True):
+                self.assertIsNone(mcp_server.find_user_by_sub(SUB))
+            consented.assert_called_once_with(conn, SUB, signup.TERMS_VERSION)
+            plain.assert_not_called()
+            with mock.patch("allergy_log.mcp_server._require_consent", False):
+                self.assertEqual(mcp_server.find_user_by_sub(SUB), 5)
+            plain.assert_called_once_with(conn, SUB)
 
 
 if __name__ == "__main__":
