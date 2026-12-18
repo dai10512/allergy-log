@@ -217,7 +217,8 @@ class McpHttpTest(unittest.TestCase):
             async with create_mcp_http_client(headers=self.auth) as http, \
                     Client(streamable_http_client(f"http://127.0.0.1:{self.port}/mcp", http_client=http)) as c:
                 names = {t.name for t in (await c.list_tools()).tools}
-                self.assertEqual(names, {"record_symptom", "list_symptoms", "set_home_area", "get_records"})
+                self.assertEqual(names, {"record_symptom", "list_symptoms", "set_home_area", "get_records",
+                                         "export_my_records", "delete_my_records"})
 
                 r = await c.call_tool("list_symptoms", {})
                 self.assertFalse(r.is_error, r.content)

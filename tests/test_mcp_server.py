@@ -186,6 +186,58 @@ class HealthzTest(unittest.TestCase):
         self.assertEqual((r.status_code, r.text), (200, "ok"))
 
 
+class ExportDeleteTest(unittest.TestCase):
+    def test_export_record_adds_extras(self):
+        from allergy_log.mcp_server import export_record
+        row = {"id": 1, "recorded_at": datetime(2026, 12, 18, 8, 0, tzinfo=TZ), "levels": {"目のかゆみ": 1},
+               "medication_status": "after", "medicine_name": "抗ヒスタミン", "pressure": Decimal("1012.3"),
+               "pm10": None, "temperature": Decimal("8.5")}
+        rec = export_record(row)
+        self.assertEqual(rec["medicine_name"], "抗ヒスタミン")
+        self.assertEqual(rec["pressure_hpa"], 1012.3)
+        self.assertEqual(rec["temperature_c"], 8.5)
+        self.assertNotIn("pm10", rec)
+
+    def test_delete_needs_exact_phrase(self):
+        from unittest import mock
+
+        from allergy_log.mcp_server import DELETE_PHRASE, do_delete_records
+        conn = mock.MagicMock()
+        with mock.patch("allergy_log.repository.delete_user_records", return_value=3) as d, \
+             mock.patch("allergy_log.repository.count_user_records", return_value=3):
+            for bad in ("", "消す", "はい", None):
+                with self.assertRaises(ValueError):
+                    do_delete_records(conn, user_id=1, confirm=bad, expected_count=3)
+            with self.assertRaisesRegex(ValueError, "3 件"):  # 件数が違えば消さず、今の件数を伝える
+                do_delete_records(conn, user_id=1, confirm=DELETE_PHRASE, expected_count=2)
+            d.assert_not_called()
+            self.assertEqual(do_delete_records(conn, user_id=1, confirm=f" {DELETE_PHRASE} ",
+                                               expected_count=3)["deleted"], 3)
+        d.assert_called_once_with(conn, 1)
+        conn.commit.assert_called_once()
+
+    def test_delete_rolls_back_when_count_changed_meanwhile(self):
+        from unittest import mock
+
+        from allergy_log.mcp_server import DELETE_PHRASE, do_delete_records
+        conn = mock.MagicMock()
+        with mock.patch("allergy_log.repository.count_user_records", return_value=3), \
+             mock.patch("allergy_log.repository.delete_user_records", return_value=4):
+            with self.assertRaisesRegex(ValueError, "4 件"):
+                do_delete_records(conn, user_id=1, confirm=DELETE_PHRASE, expected_count=3)
+        conn.rollback.assert_called_once()
+        conn.commit.assert_not_called()
+
+    def test_delete_tool_is_marked_destructive(self):
+        import asyncio
+
+        from allergy_log.mcp_server import mcp
+        tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+        self.assertTrue(tools["delete_my_records"].annotations.destructive_hint)
+        self.assertTrue(tools["export_my_records"].annotations.read_only_hint)
+        self.assertIn("expected_count", tools["delete_my_records"].input_schema["required"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

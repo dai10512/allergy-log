@@ -128,6 +128,26 @@ def has_weather_days(conn, area_id: int, since, until) -> bool:
         """, {"a": area_id, "s": since, "u": until}).fetchone()[0]
 
 
+def user_records(conn, user_id: int) -> list[dict[str, Any]]:
+    """その人の記録のすべて（天気・場所つき。古い順）。書き出し用。ほかの人の分は混ぜない。"""
+    from psycopg.rows import dict_row
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT * FROM symptom_with_weather WHERE user_id = %s ORDER BY recorded_at, id", (user_id,)).fetchall()
+
+
+def count_user_records(conn, user_id: int) -> int:
+    return conn.execute("SELECT count(*) FROM symptom_logs WHERE user_id = %s", (user_id,)).fetchone()[0]
+
+
+def delete_user_records(conn, user_id: int) -> int:
+    """その人の記録をすべて消す（症状の段階・記録の天気も ON DELETE CASCADE で消える）。消した件数を返す。
+
+    人（users の行）と住まいの登録は残す。コミットは呼び出し側。
+    """
+    return conn.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,)).rowcount
+
+
 def known_symptoms(conn, user_id: int) -> list[str]:
     """その人がこれまでに記録した症状名（よく使う順）。ほかの人の症状名は混ぜない。"""
     return [r[0] for r in conn.execute(
