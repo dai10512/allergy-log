@@ -108,6 +108,46 @@ class UserIsolationTest(unittest.TestCase):
             with self.assertRaises(ToolError):
                 mcp_server.list_symptoms()
 
+    def test_update_and_delete_one_record(self):
+        from allergy_log import mcp_server
+
+        mine = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 2, "鼻水": 1},
+                                    note="直す前")
+        keep = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻水": 2})
+        theirs = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": 2})
+
+        # 直す：段階は丸ごと入れ替え、薬とメモも。渡さない項目は変わらない
+        out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"],
+                                          items={"くしゃみ": 1}, medication_status="after")
+        self.assertEqual(out["levels"], {"くしゃみ": 1})
+        self.assertEqual(out["medication_status"], "after")
+        self.assertEqual(out["note"], "直す前")
+        self.assertEqual(self.conn.execute("SELECT symptoms FROM symptom_logs WHERE id = %s",
+                                           (mine["id"],)).fetchone()[0], ["くしゃみ"])
+        out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], note="")
+        self.assertNotIn("note", out)
+        self.assertEqual(out["levels"], {"くしゃみ": 1})
+
+        # ほかの人の記録は直せない・消せない（見つからない扱い）
+        with self.assertRaisesRegex(ValueError, "見つかりません"):
+            mcp_server.do_update_record(self.conn, user_id=self.other, record_id=theirs["id"], note="x")
+        with self.assertRaisesRegex(ValueError, "見つかりません"):
+            mcp_server.do_delete_record(self.conn, user_id=self.other, record_id=theirs["id"],
+                                        expected_recorded_at=theirs["recorded_at"])
+        self.assertEqual(mcp_server.export_data(self.conn, self.owner)["records"][0]["levels"], {"目のかゆみ": 2})
+
+        # 消す：時刻が違えば消さない。合えば1件だけ消える
+        with self.assertRaisesRegex(ValueError, "消していません"):
+            mcp_server.do_delete_record(self.conn, user_id=self.other, record_id=mine["id"],
+                                        expected_recorded_at="2000-01-01T00:00")
+        done = mcp_server.do_delete_record(self.conn, user_id=self.other, record_id=mine["id"],
+                                           expected_recorded_at=mine["recorded_at"])
+        self.assertEqual(done["deleted_id"], mine["id"])
+        ids = [r["id"] for r in mcp_server.export_data(self.conn, self.other)["records"]]
+        self.assertEqual(ids, [keep["id"]])
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM symptom_items WHERE symptom_log_id = %s",
+                                           (mine["id"],)).fetchone()[0], 0)
+
     def test_export_and_delete_own_records(self):
         from datetime import datetime
 

@@ -148,6 +148,50 @@ def delete_user_records(conn, user_id: int) -> int:
     return conn.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,)).rowcount
 
 
+def user_record(conn, user_id: int, record_id: int) -> dict[str, Any] | None:
+    """その人の記録1件（天気・場所つき）。ほかの人の記録・ない id は None。"""
+    from psycopg.rows import dict_row
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute("SELECT * FROM symptom_with_weather WHERE id = %s AND user_id = %s",
+                           (record_id, user_id)).fetchone()
+
+
+def update_symptom_log(conn, user_id: int, record_id: int, *, items: dict[str, int] | None = None,
+                       medication_status: str | None = None, note: str | None = None,
+                       set_note: bool = False) -> bool:
+    """その人の記録1件の、段階（items を丸ごと入れ替え）・薬の前後・メモを直す。None の項目は変えない。
+
+    メモは set_note=True のときだけ note（None なら消す）に置き換える。
+    その人の記録でなければ何もせず False。コミットは呼び出し側。
+    """
+    owned = conn.execute("SELECT 1 FROM symptom_logs WHERE id = %s AND user_id = %s FOR UPDATE",
+                         (record_id, user_id)).fetchone()
+    if owned is None:
+        return False
+    sets, args = [], []
+    if items is not None:
+        sets.append("symptoms = %s")
+        args.append([k for k, v in items.items() if v > 0])
+        conn.execute("DELETE FROM symptom_items WHERE symptom_log_id = %s", (record_id,))
+        insert_symptom_items(conn, record_id, items)
+    if medication_status is not None:
+        sets.append("medication_status = %s")
+        args.append(medication_status)
+    if set_note:
+        sets.append("note = %s")
+        args.append(note)
+    if sets:
+        conn.execute(f"UPDATE symptom_logs SET {', '.join(sets)} WHERE id = %s AND user_id = %s",
+                     (*args, record_id, user_id))
+    return True
+
+
+def delete_user_record(conn, user_id: int, record_id: int) -> int:
+    """その人の記録1件を消す（段階・記録の天気も消える）。消した件数（0 か 1）を返す。コミットは呼び出し側。"""
+    return conn.execute("DELETE FROM symptom_logs WHERE id = %s AND user_id = %s",
+                        (record_id, user_id)).rowcount
+
+
 def known_symptoms(conn, user_id: int) -> list[str]:
     """その人がこれまでに記録した症状名（よく使う順）。ほかの人の症状名は混ぜない。"""
     return [r[0] for r in conn.execute(
