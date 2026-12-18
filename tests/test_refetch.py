@@ -73,5 +73,21 @@ class RefetchTest(unittest.TestCase):
         self.assertEqual((NOW - lw.call_args.args[1]).days, refetch.MAX_DAYS)
 
 
+
+class SummaryTextTest(unittest.TestCase):
+    def test_counts_add_up(self):
+        c = {"found": 3, "saved": 1, "failed": 1, "skipped": 0, "already": 1}
+        self.assertEqual(refetch.summary_text(c),
+                         "天気のない記録: 3 件 → 保存 1・失敗 1・座標なし 0・先に入っていた 1")
+
+    def test_no_already(self):
+        c = {"found": 1, "saved": 1, "failed": 0, "skipped": 0, "already": 0}
+        self.assertNotIn("先に入っていた", refetch.summary_text(c))
+
+    def test_dry_run(self):
+        c = {"found": 2, "saved": 0, "failed": 0, "skipped": 1, "already": 0}
+        self.assertIn("--dry-run", refetch.summary_text(c, dry_run=True))
+
+
 if __name__ == "__main__":
     unittest.main()

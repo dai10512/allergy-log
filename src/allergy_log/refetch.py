@@ -4,6 +4,7 @@
 その記録を、あとから同じ時刻・場所で埋める。全員の記録が対象（天気は人ではなく地点と時刻の値なので）。
 過去の時刻の値は、Open-Meteo の1時間ごとの値で取れる範囲（92日前まで）より少し手前の、90日前までに限る。
 入れたばかり（5分以内）の記録は、記録のときの天気の取得の途中かもしれないので触らない。
+気温か天気があれば保存する（記録のときと同じく、PM2.5・花粉が取れなくても保存する。空のまま残る）。
 
 使い方（ローカル）:
     PYTHONPATH=src .venv/bin/python -m allergy_log.refetch              # 直近7日
@@ -58,7 +59,7 @@ def refetch_missing(conn, cfg, *, days: int = 7, dry_run: bool = False,
             conn.rollback()
             counts["failed"] += 1
             # 例外の文には URL（座標入り）が入ることがあるので、種類の名前だけを出す
-            log(f"  ⚠️ 記録 {log_id}（{recorded_at:%Y-%m-%d %H:%M}・{area.name}）: {type(e).__name__}")
+            log(f"  ⚠️ 記録 {log_id}（{recorded_at.astimezone(TZ):%Y-%m-%d %H:%M}・{area.name}）: {type(e).__name__}")
     return counts
 
 
@@ -66,7 +67,7 @@ def summary_text(c: dict[str, int], dry_run: bool = False) -> str:
     if dry_run:
         return f"天気のない記録: {c['found']} 件（うち座標がなく取れないもの {c['skipped']} 件。--dry-run なので取っていない）"
     return (f"天気のない記録: {c['found']} 件 → 保存 {c['saved']}・失敗 {c['failed']}"
-            f"・座標なし {c['skipped']}")
+            f"・座標なし {c['skipped']}" + (f"・先に入っていた {c['already']}" if c.get("already") else ""))
 
 
 def main() -> None:
