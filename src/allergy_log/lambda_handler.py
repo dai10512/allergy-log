@@ -7,12 +7,16 @@ event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_s
 """
 from __future__ import annotations
 
+import logging
+
 from . import repository
 from .config import get_config, parse_jst
 from .area import AreaError
 from .record import check_recorded_at, record_place, record_symptom, validate
 
 _conn = None  # 同じ実行環境が再利用される間は、接続を使い回す
+log = logging.getLogger(__name__)
+INTERNAL_ERROR = "記録できませんでした（中の不具合）。時間をおいてもう一度試してください"
 
 
 def _connection(url: str):
@@ -27,6 +31,8 @@ def handler(event, context):
     try:
         items = event.get("items")  # 例: {"目のかゆみ": 2, "鼻づまり": 1}
         medication_status = event.get("medication_status", "before")
+        if not items and not event.get("symptoms"):
+            raise ValueError("items（症状と段階）が空です")
         validate(items, medication_status)
         recorded_at = parse_jst(event["recorded_at"]) if event.get("recorded_at") else None
         check_recorded_at(recorded_at)
@@ -34,8 +40,9 @@ def handler(event, context):
     except (ValueError, TypeError) as e:
         return {"statusCode": 400, "error": str(e)}
 
-    conn = _connection(cfg.database_url)
+    conn = None
     try:
+        conn = _connection(cfg.database_url)
         user_id = repository.resolve_user_id(conn, cfg.user_id)
         try:
             area, loc = record_place(conn, user_id, cfg, str(event.get("place") or ""))  # 答えた場所。省略時は住まい
@@ -59,7 +66,13 @@ def handler(event, context):
             latitude=loc[0] if loc else None,
             longitude=loc[1] if loc else None,
         )
-    except Exception:
-        conn.rollback()  # 失敗した取引を残すと、次の呼び出しがすべて失敗するため
-        raise
+    except Exception as e:
+        # 例外の文には接続先・SQL・入力の値が入りうるので、呼び出し元にもログにも出さない（種類の名前だけ）
+        log.error("記録に失敗: %s", type(e).__name__)
+        if conn is not None:
+            try:
+                conn.rollback()  # 失敗した取引を残すと、次の呼び出しがすべて失敗するため
+            except Exception:
+                pass  # 接続が切れているときは、次の呼び出しで繋ぎ直す
+        return {"statusCode": 500, "error": INTERNAL_ERROR}
     return {"statusCode": 200, **result, "place": area.name if area else None}
