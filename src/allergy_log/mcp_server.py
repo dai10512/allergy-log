@@ -239,6 +239,40 @@ def compact_record(row: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in rec.items() if v is not None}
 
 
+def export_record(row: dict[str, Any]) -> dict[str, Any]:
+    """書き出し用の1件。最近の記録の形に、薬の名前・気圧・PM10 を足す。"""
+    rec = compact_record(row)
+    extra = {"medicine_name": row.get("medicine_name"), "pressure_hpa": num(row.get("pressure")),
+             "pm10": num(row.get("pm10"))}
+    return {**rec, **{k: v for k, v in extra.items() if v is not None}}
+
+
+def export_data(conn, user_id: int, now: datetime | None = None) -> dict[str, Any]:  # pii:allow（user_id は DB の中の番号）
+    """その人の記録のすべてを書き出す（古い順）。"""
+    rows = repository.user_records(conn, user_id)
+    home = repository.user_area(conn, user_id)
+    return {
+        "exported_at": (now or datetime.now(TZ)).isoformat(timespec="seconds"),
+        "home_area": home.name if home else None,
+        "count": len(rows),
+        "legend": ("levels は症状ごとの段階（0=なし 1=ちょっと 2=ひどい）。place は答えた場所、"
+                   "天気（weather・temperature_c など）はその場所と時刻で取ったもの。値のない項目は入れていない"),
+        "records": [export_record(r) for r in rows],
+    }
+
+
+DELETE_PHRASE = "すべての記録を消す"
+
+
+def do_delete_records(conn, *, user_id: int, confirm: str) -> dict[str, Any]:  # pii:allow（user_id は DB の中の番号）
+    """その人の記録をすべて消す。confirm が DELETE_PHRASE と同じでなければ何も消さない（ValueError）。"""
+    if (confirm or "").strip() != DELETE_PHRASE:
+        raise ValueError(f"消していません。confirm に「{DELETE_PHRASE}」を渡すと消します")
+    n = repository.delete_user_records(conn, user_id)
+    conn.commit()
+    return {"deleted": n, "kept": "住まいの登録とログインは残しています"}
+
+
 def clamp_days(days: int) -> int:
     return max(MIN_DAYS, min(MAX_DAYS, int(days)))
 
@@ -308,7 +342,9 @@ INSTRUCTIONS = ("アレルギー・花粉の症状を記録し、その時点の
                 "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。"
                 "天気は、答えた場所（record_symptom の place。出先なら那覇市など）と時刻で取り、場所の話がなければ住まいの市区町村で取る。"
                 "ユーザーが住まいを話したら（引っ越しも）set_home_area で登録する。"
-                "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。")
+                "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。"
+                "自分の記録をすべて見たい・取っておきたいと言われたら export_my_records、"
+                "すべて消したいとはっきり言われたときだけ delete_my_records を使う。")
 
 SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録する（引っ越したら登録し直す）。天気は、この市区町村の役所の位置で取る。
 
@@ -406,8 +442,42 @@ def get_records(
         raise _db_error(e) from None
 
 
+EXPORT_DESCRIPTION = ("ユーザー自身の記録を、すべて書き出す（古い順。時刻・場所・症状ごとの段階・薬・メモと、その時の天気）。"
+                      "ユーザーが自分のデータを見たい・取っておきたい・ほかに移したいと言ったときや、"
+                      "delete_my_records の前に件数を伝えるときに使う。ほかの人の記録は入らない。")
+
+DELETE_DESCRIPTION = f"""ユーザー自身の症状の記録を、すべて消す（記録ごとの段階・天気も消える）。消すと戻せない。
+
+- ユーザーが「自分の記録を全部消して」のように、すべて消したいとはっきり言ったときだけ使う。1件だけ消す・直すためには使わない（その道具はまだない）
+- 呼ぶ前に、export_my_records で件数を伝え、「消すと戻せない」ことと、先に書き出して取っておけることを伝えて、ユーザーの了承を得る
+- confirm には「{DELETE_PHRASE}」をそのまま渡す。違う文だと何も消さずにエラーになる
+- 住まいの登録とログインは残る（記録だけ消える）。ほかの人の記録には触らない
+- 戻り値：消した件数（deleted）"""
+
+
+def export_my_records() -> dict[str, Any]:
+    try:
+        with _connect() as conn:
+            return export_data(conn, _user_id(conn))
+    except psycopg.Error as e:
+        raise _db_error(e) from None
+
+
+def delete_my_records(
+    confirm: Annotated[str, Field(description=f"「{DELETE_PHRASE}」をそのまま渡す（ユーザーの了承を得てから）",
+                                  max_length=40)],
+) -> dict[str, Any]:
+    try:
+        with _connect() as conn:
+            return do_delete_records(conn, user_id=_user_id(conn), confirm=confirm)
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    except psycopg.Error as e:
+        raise _db_error(e) from None
+
+
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None) -> MCPServer:
-    """道具4つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。"""
+    """道具6つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。"""
     server = MCPServer(name="allergy-log", instructions=INSTRUCTIONS, auth=auth, token_verifier=token_verifier)
     server.add_tool(record_symptom_tool, name="record_symptom", title="症状を記録する",
                     description=RECORD_DESCRIPTION,
@@ -422,6 +492,11 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
                                                 openWorldHint=True))
     server.add_tool(get_records, title="天気と症状の記録を見る", description=GET_RECORDS_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    server.add_tool(export_my_records, title="自分の記録を書き出す", description=EXPORT_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    server.add_tool(delete_my_records, title="自分の記録をすべて消す", description=DELETE_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                                                openWorldHint=False))
 
     @server.custom_route(HEALTH_PATH, methods=["GET"], include_in_schema=False)
     async def healthz(request: Request) -> PlainTextResponse:  # noqa: ARG001
