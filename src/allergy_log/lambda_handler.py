@@ -1,6 +1,6 @@
 """将来 AWS Lambda に載せるときの入り口（まだ使わない。形の見本）。
 
-event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": "朝から"}
+event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": "朝から", "place": "那覇市"}（place は省くと住まい）
 環境変数: DATABASE_URL（または POSTGRES_*）, LOCATION_LAT・LOCATION_LON（既定の地点。任意）, ALLERGY_LOG_USER_ID（users が2人以上なら必須）
 人は今は環境変数から決める。Function URL に認証を付けるとき（docs/TODO.md の (9)）に、ログインした人に替える
 タイムアウトは、天気の取得（最大30秒×2）を見込んで長めにする。症状は天気より先にコミットされる。
@@ -62,4 +62,4 @@ def handler(event, context):
     except Exception:
         conn.rollback()  # 失敗した取引を残すと、次の呼び出しがすべて失敗するため
         raise
-    return {"statusCode": 200, **result}
+    return {"statusCode": 200, **result, "place": area.name if area else None}

@@ -168,6 +168,8 @@ def main() -> None:
         except areas.AreaError as e:
             detail = f"。候補：{'、'.join(e.candidates)}" if e.candidates else ""
             raise SystemExit(f"{e}{detail}") from None
+        except (OSError, LookupError, ValueError):  # 住所検索に繋がらない・応答が壊れている
+            raise SystemExit("場所の位置を取れませんでした。--place を省けば住まいで記録できます") from None
         result = record_symptom(
             conn,
             user_id=user_id,
@@ -183,6 +185,7 @@ def main() -> None:
             latitude=loc[0] if loc else None,
             longitude=loc[1] if loc else None,
         )
+    result["place"] = area.name if area else None
     print(json.dumps(result, ensure_ascii=False, default=str))
 
 

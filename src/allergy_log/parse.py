@@ -84,6 +84,17 @@ def _prompt(known: list[str]) -> str:
 → {{"items": [{{"symptom": "くしゃみ", "level": 2}}], "medication_status": "after", "note": null, "minutes_ago": 0, "place": "那覇市"}}"""
 
 
+NOT_PLACES = {"家", "自宅", "住まい", "会社", "職場", "null", "none", "なし"}
+
+
+def _place(value: Any) -> str | None:
+    """LLM が返した場所。空や「家」「会社」など市区町村でないものは None（住まいで記録する）。"""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()[:MAX_QUERY]
+    return value if value and value.lower() not in NOT_PLACES else None
+
+
 def normalize_parsed(raw: Any) -> dict[str, Any]:
     """LLM の出力（JSON を読んだもの）を記録の形に整え、ありえない値は落とす（LLM の出力はそのまま信じない）。
 
@@ -112,7 +123,7 @@ def normalize_parsed(raw: Any) -> dict[str, Any]:
         "medication_status": med if med in MEDICATION_STATUSES else "before",
         "note": (str(note).strip()[:200] or None) if note else None,
         "minutes_ago": max(0, min(24 * 60, minutes)) if type(minutes) is int else 0,
-        "place": (place.strip()[:MAX_QUERY] or None) if isinstance(place, str) else None,
+        "place": _place(place),
     }
 
 

@@ -3,7 +3,7 @@
 -- 既存の行は users の地域の列で埋める（NULL の人の行は NULL のまま）
 
 ALTER TABLE symptom_logs ADD COLUMN IF NOT EXISTS area_id bigint REFERENCES areas (id);
-UPDATE symptom_logs s SET area_id = u.area_id FROM users u WHERE u.id = s.user_id;
+UPDATE symptom_logs s SET area_id = u.area_id FROM users u WHERE u.id = s.user_id AND s.area_id IS NULL;  -- 流し直しても、出先の記録を書き換えない
 
 -- 分析用ビューに場所の名前を足す（CREATE OR REPLACE VIEW は列を最後に足すことしかできないので、いちばん後ろに置く）
 CREATE OR REPLACE VIEW symptom_with_weather AS

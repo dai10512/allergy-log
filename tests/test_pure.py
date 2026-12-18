@@ -148,6 +148,11 @@ class NormalizeParsedTest(unittest.TestCase):
         self.assertIsNone(normalize_parsed({"place": "  "})["place"])
         self.assertEqual(len(normalize_parsed({"place": "あ" * 100})["place"]), 40)
 
+    def test_not_a_place_is_home(self):
+        for v in ("家", " 自宅 ", "会社", "null"):
+            self.assertIsNone(normalize_parsed({"place": v})["place"], v)
+        self.assertEqual(normalize_parsed({"place": "那覇市"})["place"], "那覇市")
+
     def test_broken_shape_raises(self):
         with self.assertRaises(ValueError):
             normalize_parsed(["目のかゆみ"])

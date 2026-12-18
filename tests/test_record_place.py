@@ -105,5 +105,36 @@ class RecordToolPlaceErrorTest(unittest.TestCase):
         self.assertIn("place を省いて", msg)
 
 
+class LambdaPlaceTest(unittest.TestCase):
+    def call(self, **rp):
+        from allergy_log import lambda_handler
+        conn = mock.MagicMock()
+        with mock.patch.object(lambda_handler, "get_config", return_value=CFG), \
+             mock.patch.object(lambda_handler, "_connection", return_value=conn), \
+             mock.patch.object(lambda_handler.repository, "resolve_user_id", return_value=2), \
+             mock.patch.object(lambda_handler, "record_place", **rp), \
+             mock.patch.object(lambda_handler, "record_symptom", return_value={"symptom_log_id": 3}) as rs:
+            out = lambda_handler.handler({"items": {"鼻づまり": 2}, "place": "町田市"}, None)
+        return out, conn, rs
+
+    def test_place_in_result(self):
+        out, _, rs = self.call(return_value=(MACHIDA, (35.546, 139.438)))
+        self.assertEqual((out["statusCode"], out["place"]), (200, "東京都町田市"))
+        self.assertEqual(rs.call_args.kwargs["area_id"], 9)
+
+    def test_ambiguous_is_400_with_candidates(self):
+        out, conn, rs = self.call(side_effect=record.areas.AreaError("1つに決まりません", ["東京都府中市"]))
+        self.assertEqual((out["statusCode"], out["candidates"]), (400, ["東京都府中市"]))
+        conn.rollback.assert_called_once()
+        rs.assert_not_called()
+
+    def test_lookup_failure_is_502(self):
+        out, conn, rs = self.call(side_effect=OSError("http://x?q=secret"))
+        self.assertEqual(out["statusCode"], 502)
+        self.assertNotIn("secret", out["error"])
+        conn.rollback.assert_called_once()
+        rs.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
