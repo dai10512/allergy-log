@@ -209,7 +209,7 @@ function renderToday(data) {
       chips.append(chip);
     }
     const tm = new Date(latest.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
-    sym.append(chips, h("div", { className: "muted", textContent: [`${tm} の記録`, MED[latest.medication_status]].filter(Boolean).join("・") }),
+    sym.append(chips, h("div", { className: "muted", textContent: [`${tm} の記録`, latest.place, MED[latest.medication_status]].filter(Boolean).join("・") }),
                latest.note ? h("div", { className: "note", textContent: latest.note }) : null);
   } else {
     sym.append(h("div", { className: "mid", textContent: "まだ記録がありません" }),
@@ -300,7 +300,7 @@ function renderRecent(data) {
     return h("div", { className: "rec" },
       h("div", { className: "when", textContent: when }),
       h("div", { className: "lv", textContent: lv || "—" }),
-      h("div", { className: "meta", textContent: [wx, MED[r.medication_status]].filter(Boolean).join("・") }),
+      h("div", { className: "meta", textContent: [r.place, wx, MED[r.medication_status]].filter(Boolean).join("・") }),
       r.note ? h("div", { className: "meta", textContent: r.note }) : null);
   }));
 }
@@ -362,6 +362,7 @@ function showPreview(p) {
     ...[["before", "薬を飲む前"], ["after", "薬を飲んだ後"], ["none", "薬は飲んでいない"], ["unknown", "薬：不明"]]
       .map(([v, t]) => h("option", { value: v, textContent: t, selected: v === p.medication_status })));
   const when = h("input", { type: "datetime-local", value: toLocalInput(p.recorded_at) });
+  const place = h("input", { type: "text", placeholder: "住まい（出先なら市区町村。例：那覇市）", value: p.place || "", maxLength: 40 });
   const note = h("input", { type: "text", placeholder: "メモ（任意）", value: p.note || "", maxLength: 200 });
   const save = h("button", { className: "primary", type: "button", textContent: "記録する" });
   const cancel = h("button", { className: "ghost", type: "button", textContent: "やめる" });
@@ -373,10 +374,11 @@ function showPreview(p) {
     setBusy(true); setStatus("記録しています…（天気も取得します）");
     try {
       const r = await post("/api/record", { items: state, medication_status: med.value, note: note.value,
-                                            recorded_at: `${when.value}:00+09:00` });
+                                            place: place.value, recorded_at: `${when.value}:00+09:00` });
       const tm = when.value.slice(11, 16);
       closePreview(); sayEl.value = ""; grow();
-      setStatus(r.weather ? `${tm} の記録を保存しました ✅` : `${tm} の記録を保存しました ✅（天気は取れませんでした：${r.weather_error}）`, !!r.weather);
+      const at = r.place ? `${tm}・${r.place}` : tm;
+      setStatus(r.weather ? `${at} の記録を保存しました ✅` : `${at} の記録を保存しました ✅（天気は取れませんでした：${r.weather_error}）`, !!r.weather);
       await load(currentPeriod);
       sayEl.focus();
     } catch (e) { setStatus(`記録できませんでした：${e.message}`); }
@@ -388,6 +390,7 @@ function showPreview(p) {
     ...rows,
     h("div", { className: "pv-row" }, h("span", { className: "name", textContent: "💊 薬" }), med),
     h("div", { className: "pv-row" }, h("span", { className: "name", textContent: "🕘 時刻" }), when),
+    h("div", { className: "pv-row" }, h("span", { className: "name", textContent: "📍 場所" }), place),
     h("div", { className: "pv-row" }, note),
     h("div", { className: "pv-actions" }, cancel, save)));
   pvEl.hidden = false;

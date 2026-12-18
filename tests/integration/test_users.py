@@ -45,10 +45,12 @@ class UserIsolationTest(unittest.TestCase):
     def _cleanup(self):
         self.conn.rollback()
         self.conn.execute("UPDATE users SET area_id = NULL WHERE id = %s", (self.other,))
-        self.conn.execute("DELETE FROM daily_weather WHERE area_id IN (SELECT id FROM areas WHERE code = '14109')")
-        self.conn.execute("DELETE FROM hourly_weather WHERE area_id IN (SELECT id FROM areas WHERE code = '14109')")
-        self.conn.execute("DELETE FROM areas WHERE code = '14109'")
+        # 記録が地域を指すので、記録を先に消す
         self.conn.execute("DELETE FROM symptom_logs WHERE user_id IN (%s, %s)", (self.owner, self.other))
+        test_areas = "(SELECT id FROM areas WHERE code IN ('14109', '13209'))"
+        self.conn.execute(f"DELETE FROM daily_weather WHERE area_id IN {test_areas}")
+        self.conn.execute(f"DELETE FROM hourly_weather WHERE area_id IN {test_areas}")
+        self.conn.execute("DELETE FROM areas WHERE code IN ('14109', '13209')")
         self.conn.execute("DELETE FROM users WHERE id = %s", (self.other,))
         self.conn.commit()
 
@@ -155,6 +157,18 @@ class UserIsolationTest(unittest.TestCase):
         with mock.patch("allergy_log.weather.fetch_snapshot", side_effect=OSError) as fetch:
             mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 1})
         fetch.assert_called_once_with(35.519, 139.633)
+
+        # 出先の場所を言えば、その場所の座標で天気を取り、記録に場所が付く（住まいは変わらない）
+        with mock.patch("allergy_log.weather.fetch_snapshot", side_effect=OSError) as fetch:
+            out = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻づまり": 2},  # pii:allow（試験の作り物）
+                                       place="町田市", coordinates=lambda m: (35.546, 139.438))  # pii:allow（試験の作り物）
+        fetch.assert_called_once_with(35.546, 139.438)
+        self.assertEqual(out["place"], "東京都町田市")  # pii:allow（試験の作り物）
+        with self.assertRaises(area.AreaError):  # 決まらない場所では記録しない
+            mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻づまり": 1}, place="府中市")  # pii:allow（試験の作り物）
+        r = mcp_server.records(self.conn, self.other, 7)
+        self.assertEqual(r["home_area"], "神奈川県横浜市港北区")  # pii:allow（試験の作り物）
+        self.assertEqual([x.get("place") for x in r["recent"][:2]], ["東京都町田市", "神奈川県横浜市港北区"])  # pii:allow（試験の作り物）
 
 
 if __name__ == "__main__":

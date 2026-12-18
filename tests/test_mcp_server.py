@@ -91,11 +91,11 @@ class CompactTest(unittest.TestCase):
     def test_record(self):
         row = {"id": 5, "recorded_at": datetime(2026, 12, 16, 23, 0, tzinfo=timezone.utc),
                "levels": {"鼻水": 1}, "medication_status": "before", "note": None,
-               "weather_text": "晴れ", "temperature": Decimal("5.0"), "humidity": 60,
+               "place": "東京都町田市", "weather_text": "晴れ", "temperature": Decimal("5.0"), "humidity": 60,
                "wind_speed": None, "wind_dir_16": "北", "pm2_5": Decimal("12.3")}
         self.assertEqual(compact_record(row), {
             "id": 5, "recorded_at": "2026-12-17T08:00+09:00", "levels": {"鼻水": 1},
-            "medication_status": "before", "weather": "晴れ", "temperature_c": 5.0,
+            "medication_status": "before", "place": "東京都町田市", "weather": "晴れ", "temperature_c": 5.0,
             "humidity_pct": 60, "wind_dir": "北", "pm2_5": 12.3})
 
 

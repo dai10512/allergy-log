@@ -10,6 +10,7 @@ import json
 from datetime import datetime, timedelta
 from typing import Any
 
+from . import area as areas
 from . import repository, weather
 from .config import TZ, get_config, parse_jst
 
@@ -67,10 +68,26 @@ def check_recorded_at(recorded_at: datetime | None, now: datetime | None = None)
 NO_AREA = "NoHomeArea"  # 住まいが未登録（天気を取る地点がない）ときの weather_error
 
 
-def user_location(conn, user_id: int, cfg) -> tuple[float, float] | None:
-    """その人の天気の地点（住まいの役所の座標。既定の地点なら .env の座標）。未登録なら None。"""
-    area = repository.user_area(conn, user_id)
-    return area.location(cfg.latitude, cfg.longitude) if area else None
+def record_place(conn, user_id: int, cfg, place: str | None = None,
+                 coordinates=areas.coordinates) -> tuple[repository.Area | None, tuple[float, float] | None]:
+    """記録の場所（areas の行）と、天気を取る座標を返す。
+
+    place（答えた場所の市区町村の名前）があればそこ、なければその人の住まい。住まいも未登録なら (None, None)。
+    place が決まらなければ areas.AreaError（候補つき）、位置が取れなければ OSError など（どちらも書き込む前に止まる）。
+    areas にある市区町村はそのまま使う（住所検索をせず、住まいの座標も書き換えない）。
+    新しい市区町村は areas に足すが、コミットは record_symptom がまとめて行う。
+    そのため、記録の中身の検査は、これを呼ぶ前に済ませておく。
+    """
+    place = (place or "").strip()
+    if place:
+        m = areas.resolve(place)
+        area = repository.area_by_code(conn, m.code)
+        if area is None:
+            lat, lon = coordinates(m)
+            area = repository.upsert_area(conn, code=m.code, name=m.full_name, latitude=lat, longitude=lon)
+    else:
+        area = repository.user_area(conn, user_id)
+    return area, (area.location(cfg.latitude, cfg.longitude) if area else None)
 
 
 def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: float | None,
@@ -79,8 +96,10 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
                    note: str | None = None,
                    recorded_at: datetime | None = None,
                    medication_status: str = "before", medicine_name: str | None = None,
-                   medicine_taken_at: datetime | None = None) -> dict[str, Any]:
+                   medicine_taken_at: datetime | None = None, area_id: int | None = None) -> dict[str, Any]:
     """症状を1件、user_id の人の分として入れ、その時点の気象も保存する。
+
+    area_id は答えた場所（areas.id）。latitude・longitude はその場所の座標で、天気はここと記録の時刻で取る。
 
     症状は先にコミットするので、気象の取得が失敗・時間切れになっても症状は残る。
     latitude・longitude が None（住まいが未登録）なら、天気は取らずに weather_error=NoHomeArea を返す。
@@ -94,7 +113,7 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
     log_id = repository.insert_symptom(
         conn, user_id=user_id, symptoms=symptoms, severity=severity, note=note, recorded_at=recorded_at,
         medication_status=medication_status, medicine_name=medicine_name,
-        medicine_taken_at=medicine_taken_at)
+        medicine_taken_at=medicine_taken_at, area_id=area_id)
     repository.insert_symptom_items(conn, log_id, items)
     conn.commit()  # 症状はここで確定させる
 
@@ -122,6 +141,7 @@ def main() -> None:
     p.add_argument("--symptoms", help="カンマ区切り。省略時は --items の 1 以上のもの")
     p.add_argument("--severity", type=int, choices=range(1, 6), help="全体の重さ（任意・旧方式）")
     p.add_argument("--note")
+    p.add_argument("--place", help="答えた場所の市区町村（政令市は区）。省略時は住まい。例: 那覇市")
     p.add_argument("--recorded-at", help="ISO 8601。省略時は今。時差がなければ日本時間。例: 2026-12-17T08:30")
     p.add_argument("--medication", default="before", choices=MEDICATION_STATUSES,
                    help="薬を飲む前(before。既定)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")
@@ -143,7 +163,13 @@ def main() -> None:
             user_id = repository.resolve_user_id(conn, cfg.user_id)
         except LookupError as e:
             raise SystemExit(str(e)) from None
-        loc = user_location(conn, user_id, cfg)
+        try:
+            area, loc = record_place(conn, user_id, cfg, a.place)
+        except areas.AreaError as e:
+            detail = f"。候補：{'、'.join(e.candidates)}" if e.candidates else ""
+            raise SystemExit(f"{e}{detail}") from None
+        except (OSError, LookupError, ValueError):  # 住所検索に繋がらない・応答が壊れている
+            raise SystemExit("場所の位置を取れませんでした。--place を省けば住まいで記録できます") from None
         result = record_symptom(
             conn,
             user_id=user_id,
@@ -155,9 +181,11 @@ def main() -> None:
             medication_status=a.medication,
             medicine_name=a.medicine_name,
             medicine_taken_at=taken_at,
+            area_id=area.id if area else None,
             latitude=loc[0] if loc else None,
             longitude=loc[1] if loc else None,
         )
+    result["place"] = area.name if area else None
     print(json.dumps(result, ensure_ascii=False, default=str))
 
 

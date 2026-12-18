@@ -24,7 +24,8 @@ from psycopg.rows import dict_row
 
 from .config import TZ, get_config, load_dotenv, parse_jst, today_jst
 from .parse import ModelNotFound, parse_text
-from .record import check_recorded_at, record_symptom, user_location, validate
+from .area import AreaError
+from .record import check_recorded_at, record_place, record_symptom, validate
 from .repository import connect, known_symptoms, resolve_user_id
 
 load_dotenv()  # DASHBOARD_PORT を .env でも変えられるように、読む前に読み込む
@@ -103,7 +104,7 @@ ORDER BY d.day
 # day は日本時間の日付（画面で「今日の記録か」を見分けるのに使う）
 RECENT_SQL = """
 SELECT id, recorded_at, (recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, levels, max_level, medication_status, note,
-       weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5
+       place, weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5
 FROM symptom_with_weather
 WHERE user_id = %(user_id)s
 ORDER BY recorded_at DESC
@@ -136,7 +137,7 @@ def summary(conn, user_id: int, period: str) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     database_url = ""
-    latitude: float | None = None  # 既定の地点（.env）。人の地点は record.user_location で決める
+    latitude: float | None = None  # 既定の地点（.env）。記録の地点は record.record_place で決める
     longitude: float | None = None
     user_id: int | None = None  # .env の ALLERGY_LOG_USER_ID。None なら users の1人だけの人（resolve_user_id）
     timeout = 15  # 送ってこない・遅い接続で、スレッドが居座り続けないように（秒）
@@ -255,10 +256,22 @@ class Handler(BaseHTTPRequestHandler):
                     except (ValueError, TypeError) as e:
                         return self._json(400, {"error": str(e)})
                     note = (str(body.get("note")).strip()[:200] or None) if body.get("note") else None
-                    loc = user_location(conn, user_id, self)
+                    place = str(body.get("place") or "").strip()  # 答えた場所。空なら住まい
+                    try:
+                        area, loc = record_place(conn, user_id, self, place)
+                    except AreaError as e:
+                        if e.candidates:
+                            msg = f"場所が1つに決まりません。候補から選んで入れ直す：{'、'.join(e.candidates)}"
+                        else:
+                            msg = "場所が見つかりません。市区町村の名前で入れる（例：那覇市）。空なら住まいで記録"
+                        return self._json(400, {"error": msg})
+                    except (OSError, LookupError, ValueError):  # 住所検索に繋がらない・応答が壊れている
+                        conn.rollback()
+                        return self._json(502, {"error": "場所の位置を取れませんでした。少し待つか、場所を空にして記録する"})
                     result = record_symptom(conn, user_id=user_id, items=items, medication_status=med, note=note,
-                                            recorded_at=recorded_at, latitude=loc[0] if loc else None,
-                                            longitude=loc[1] if loc else None)
+                                            recorded_at=recorded_at, area_id=area.id if area else None,
+                                            latitude=loc[0] if loc else None, longitude=loc[1] if loc else None)
+                    result["place"] = area.name if area else None
                     return self._json(200, result)
         except LookupError as e:
             return self._json(500, {"error": str(e)})

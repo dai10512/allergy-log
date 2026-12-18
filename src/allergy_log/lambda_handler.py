@@ -1,6 +1,6 @@
 """将来 AWS Lambda に載せるときの入り口（まだ使わない。形の見本）。
 
-event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": "朝から"}
+event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": "朝から", "place": "那覇市"}（place は省くと住まい）
 環境変数: DATABASE_URL（または POSTGRES_*）, LOCATION_LAT・LOCATION_LON（既定の地点。任意）, ALLERGY_LOG_USER_ID（users が2人以上なら必須）
 人は今は環境変数から決める。Function URL に認証を付けるとき（docs/TODO.md の (9)）に、ログインした人に替える
 タイムアウトは、天気の取得（最大30秒×2）を見込んで長めにする。症状は天気より先にコミットされる。
@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from . import repository
 from .config import get_config, parse_jst
-from .record import check_recorded_at, record_symptom, user_location, validate
+from .area import AreaError
+from .record import check_recorded_at, record_place, record_symptom, validate
 
 _conn = None  # 同じ実行環境が再利用される間は、接続を使い回す
 
@@ -36,7 +37,14 @@ def handler(event, context):
     conn = _connection(cfg.database_url)
     try:
         user_id = repository.resolve_user_id(conn, cfg.user_id)
-        loc = user_location(conn, user_id, cfg)
+        try:
+            area, loc = record_place(conn, user_id, cfg, str(event.get("place") or ""))  # 答えた場所。省略時は住まい
+        except AreaError as e:
+            conn.rollback()
+            return {"statusCode": 400, "error": str(e), "candidates": e.candidates}
+        except (OSError, LookupError, ValueError):  # 住所検索に繋がらない・応答が壊れている（JSONDecodeError を含む）
+            conn.rollback()
+            return {"statusCode": 502, "error": "場所の市区町村の位置を取れませんでした。place を省けば住まいで記録できます"}
         result = record_symptom(
             conn,
             user_id=user_id,
@@ -47,10 +55,11 @@ def handler(event, context):
             recorded_at=recorded_at,
             medication_status=medication_status,
             medicine_name=event.get("medicine_name"),
+            area_id=area.id if area else None,
             latitude=loc[0] if loc else None,
             longitude=loc[1] if loc else None,
         )
     except Exception:
         conn.rollback()  # 失敗した取引を残すと、次の呼び出しがすべて失敗するため
         raise
-    return {"statusCode": 200, **result}
+    return {"statusCode": 200, **result, "place": area.name if area else None}

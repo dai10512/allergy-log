@@ -63,6 +63,13 @@ docker compose exec -T db pg_dump -U allergy -d allergy_log -Fc > "$TMPDIR/aller
 docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/007_areas.sql
 ```
 
+`008_symptom_area.sql`（記録の場所）は、`symptom_logs` に答えた場所（`area_id`）を足し、今までの記録はその人の住まいで埋める。これも先にバックアップを取ってから流し、流したあとはダッシュボード・MCP サーバーを再起動する（新しいコードは、流す前の DB には記録を書けない）。
+
+```sh
+docker compose exec -T db pg_dump -U allergy -d allergy_log -Fc > "$TMPDIR/allergy_log_before_symptom_area.dump"
+docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/008_symptom_area.sql
+```
+
 ## テーブル
 
 - `users`：使う人（`id`・`name`・`created_at`）。最初の1人 `owner` を `005_users.sql` が作る。本名・メールは入れない。`cognito_sub`（`006`）：ログインした人（Cognito の sub）。MCP の HTTP は、ここにある人だけを通す
@@ -76,11 +83,12 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 - `symptom_items`：症状ごとの3段階（`level` 0=なし 1=ちょっと 2=ひどい）。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
   - 既存の DB には `db/init/002_symptom_items.sql` を1回流す（上の「既存の DB にあとから足すとき」）
   - 記録の例：`PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=ひどい,鼻づまり=ちょっと" --medication before --recorded-at 2026-12-17T08:00+09:00`（過去の時刻なら、その時刻の天気を取る）
+  - `area_id`（`008`）：答えた場所（`areas`）。出先なら `--place 町田市` のように市区町村で渡し、省略すると住まい。天気（`weather_snapshots`）は、この場所の役所の位置と記録の時刻で取る
 - `hourly_weather`：1時間ごとの天気（0〜24時をそのまま。雨・湿度・風・気圧・PM2.5 など）。日ごとの集計や「何時から何時まで」の区切りは、ここから後で決め直せる。`daily.py` が日ごとの天気と一緒に貯める。既存の DB には `db/init/004_hourly_weather.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather` の朝7時の値（`at7_*`）：症状は7時半ごろに出ることが多いので、画面の天気は朝7時を基準にする（雨だけ1日の合計）。風力は `beaufort(m/s)` で求める。既存の DB には `db/init/003_daily_at7.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather`：症状と関係なく、日ごとの天気（雨量・湿度の平均・PM2.5 の平均など）。前日・2日前との比較用
 - `weather_snapshots`：記録時点の気象（症状1件に1件）。天気コード（WMO）・気温・湿度・風速（m/s）・風向（度）・気圧・PM2.5・PM10・花粉（jsonb）・API の応答そのもの（`raw`）
-- `symptom_with_weather`：上の2つを結合したビュー。風向を16方位に丸めた `wind_dir_16` 付き
+- `symptom_with_weather`：上の2つを結合したビュー。風向を16方位に丸めた `wind_dir_16`・記録の場所の名前 `place` 付き
 
 データの取り先：天気・PM2.5 は Open-Meteo（キー不要。Forecast API と Air Quality API）。花粉は Google Pollen API（キーと課金が必要）なので、今は列だけ用意している。
 
@@ -169,7 +177,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `weather.py` | Open-Meteo から気象と PM2.5 を取る（記録した時刻・日ごと・1時間ごと） | 標準ライブラリと `config.py` |
 | `repository.py` | Postgres への接続（タイムゾーンを日本時間に固定）と INSERT / UPSERT。今の人を決める `resolve_user_id`・人ごとの症状名 `known_symptoms` | psycopg |
 | `area.py` / `municipalities.txt` | 住まいの市区町村を名前から決め、役所の座標を国土地理院の住所検索で引く | 標準ライブラリ |
-| `record.py` | 上をつなぐ `record_symptom()`、人の天気の地点 `user_location()` と CLI | 上の3つ |
+| `record.py` | 上をつなぐ `record_symptom()`、記録の場所と天気の地点 `record_place()` と CLI | 上の3つ |
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
 | `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回） | `weather.py`・`repository.py` |
 | `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |
