@@ -31,6 +31,18 @@ variable "cognito_client_ids" {
   type        = string
 }
 
+variable "cognito_public_client_id" {
+  description = "infra/cognito の cognito_public_client_id。空なら DCR の窓口を出さない（Client ID とシークレットを手で入れる）"
+  type        = string
+  default     = ""
+}
+
+variable "cognito_login_domain" {
+  description = "infra/cognito の login_domain（cognito_public_client_id を入れるときは必須）"
+  type        = string
+  default     = ""
+}
+
 variable "cognito_scope" {
   description = "infra/cognito の cognito_scope"
   type        = string

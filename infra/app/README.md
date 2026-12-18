@@ -37,7 +37,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
      --network-configuration "<run_task_network>" \
      --overrides '{"containerOverrides":[{"name":"job","command":["python","-m","allergy_log.db_init"]}]}'
    ```
-8. claude.ai のカスタムコネクタに `mcp_url` と、Cognito のクライアント ID・シークレットを入れ、Google でログインする
+8. claude.ai のカスタムコネクタに `mcp_url` を入れ、Google でログインする。`terraform.tfvars` に `cognito_public_client_id`・`cognito_login_domain`（`infra/cognito` の output）を入れていれば URL だけで繋がる。入れていなければ、「詳細設定」に Cognito のクライアント ID とシークレット（`terraform output -raw client_secret`）も入れる
 9. ✅ 自分の Cognito の `sub` を owner に結び付ける（7 の命令を `["python","-m","allergy_log.db_init","--cognito-sub","<sub>"]` にする）
 10. claude.ai で住まいの市区町村を登録する（例：「住まいは〇〇区」）。過去92日の天気もこのとき取る
 

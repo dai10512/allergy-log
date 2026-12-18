@@ -60,7 +60,8 @@ resource "aws_lb_listener_rule" "mcp" {
 
   condition {
     path_pattern {
-      values = ["/mcp", "/.well-known/oauth-protected-resource/mcp"]
+      # /register と認可サーバーのメタデータは、DCR（src/allergy_log/oauth_dcr.py）の窓口。条件の値は5つまで
+      values = ["/mcp", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/register"]
     }
   }
 }
