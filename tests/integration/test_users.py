@@ -124,6 +124,12 @@ class UserIsolationTest(unittest.TestCase):
         self.assertEqual(out["note"], "直す前")
         self.assertEqual(self.conn.execute("SELECT symptoms FROM symptom_logs WHERE id = %s",
                                            (mine["id"],)).fetchone()[0], ["くしゃみ"])
+        self.assertEqual(self.conn.execute("SELECT symptom FROM symptom_items WHERE symptom_log_id = %s",
+                                           (mine["id"],)).fetchall(), [("くしゃみ",)])  # 鼻水は消えた
+        out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], items={"くしゃみ": 0})
+        self.assertEqual(self.conn.execute("SELECT symptoms FROM symptom_logs WHERE id = %s",
+                                           (mine["id"],)).fetchone()[0], [])
+        out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], items={"くしゃみ": 1})
         out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], note="")
         self.assertNotIn("note", out)
         self.assertEqual(out["levels"], {"くしゃみ": 1})

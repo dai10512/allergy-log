@@ -162,6 +162,7 @@ def update_symptom_log(conn, user_id: int, record_id: int, *, items: dict[str, i
     """その人の記録1件の、段階（items を丸ごと入れ替え）・薬の前後・メモを直す。None の項目は変えない。
 
     メモは set_note=True のときだけ note（None なら消す）に置き換える。
+    古い severity 列（CLI・Lambda の昔の記録だけが持つ）は触らない。画面と MCP の段階は symptom_items から計算する。
     その人の記録でなければ何もせず False。コミットは呼び出し側。
     """
     owned = conn.execute("SELECT 1 FROM symptom_logs WHERE id = %s AND user_id = %s FOR UPDATE",

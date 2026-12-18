@@ -289,6 +289,9 @@ def do_delete_records(conn, *, user_id: int, confirm: str,  # pii:allow（user_i
     return {"deleted": n, "kept": "住まいの登録とログインは残しています"}
 
 
+MAX_ID = 2**63 - 1  # bigint の上限。超える id は DB に渡す前に弾く
+
+
 def _not_found(record_id: int) -> ValueError:
     return ValueError(f"記録 id={record_id} は見つかりません（自分の記録だけ扱える。id は get_records か export_my_records で調べる）")
 
@@ -312,7 +315,10 @@ def do_update_record(conn, *, user_id: int, record_id: int, items: Any = None,  
         conn.rollback()
         raise _not_found(record_id)
     conn.commit()
-    return export_record(repository.user_record(conn, user_id, record_id))
+    row = repository.user_record(conn, user_id, record_id)
+    if row is None:  # 直した直後に、ほかの呼び出しで消された
+        raise _not_found(record_id)
+    return export_record(row)
 
 
 def _same_minute(a: datetime, b: datetime) -> bool:
@@ -333,7 +339,9 @@ def do_delete_record(conn, *, user_id: int, record_id: int,  # pii:allow（user_
     if not _same_minute(expected, row["recorded_at"]):
         raise ValueError(f"消していません。記録 id={record_id} の時刻は {at} です。"
                          "ユーザーに消す記録を確かめてから呼び直す")
-    repository.delete_user_record(conn, user_id, record_id)
+    if repository.delete_user_record(conn, user_id, record_id) != 1:  # 確かめてから消すまでに、ほかの呼び出しで消された
+        conn.rollback()
+        raise _not_found(record_id)
     conn.commit()
     return {"deleted_id": record_id, "recorded_at": at, "levels": row.get("levels")}
 
@@ -525,22 +533,22 @@ DELETE_DESCRIPTION = f"""ユーザー自身の症状の記録を、すべて消�
 UPDATE_DESCRIPTION = """ユーザー自身の記録1件の、症状の段階・薬の前後・メモを直す。
 
 - ユーザーが「さっきの記録、目は『ちょっと』だった」「薬は飲んだ後だった」のように、記録の直しを頼んだときに使う
-- record_id は get_records の recent か export_my_records の id。どの記録か分からなければ、時刻と段階を見せてユーザーに確かめる
+- record_id は get_records の recent（最近の数件）か、古い記録なら export_my_records の id。どの記録か分からなければ、時刻と段階を見せてユーザーに確かめる
 - items を渡すと、その記録の段階を丸ごと入れ替える（渡さなかった症状は消える）。1つだけ直すときも、残す症状を全部入れる。段階の読み取りは record_symptom と同じ（0=なし 1=ちょっと 2=ひどい。言葉から決める）
 - 渡さなかった項目は変わらない。note に空文字を渡すとメモを消す
 - 時刻・場所は直せない（天気がその時刻と場所のものなので）。直したいときは delete_record で消して、record_symptom で記録し直す
-- 戻り値：直したあとの記録"""
+- 戻り値：直したあとの記録（levels は数字の段階 0〜2）"""
 
 DELETE_ONE_DESCRIPTION = """ユーザー自身の記録を1件だけ消す（その記録の段階・天気も消える）。消すと戻せない。
 
 - ユーザーが「さっきの記録を消して」「間違えて記録した」のように、1件消したいと言ったときに使う。すべて消すときは delete_my_records
-- record_id は get_records の recent か export_my_records の id。呼ぶ前に、消す記録の時刻と段階をユーザーに見せて了承を得る
+- record_id は get_records の recent（最近の数件）か、古い記録なら export_my_records の id。呼ぶ前に、消す記録の時刻と段階をユーザーに見せて了承を得る
 - expected_recorded_at には、ユーザーに見せた記録の時刻（ISO 8601、分まで）を渡す。記録の時刻と違うと何も消さずにエラーになる（id の取り違えを防ぐため）
 - 戻り値：消した記録の id・時刻・段階"""
 
 
 def update_record(
-    record_id: Annotated[StrictInt, Field(description="直す記録の id", ge=1)],
+    record_id: Annotated[StrictInt, Field(description="直す記録の id", ge=1, le=MAX_ID)],
     items: Annotated[dict[str, StrictInt] | None, Field(
         description="新しい段階（丸ごと入れ替える）。例: {\"目のかゆみ\": 1, \"鼻づまり\": 0}。省略すると変えない")] = None,
     medication_status: Annotated[Literal["before", "after", "none", "unknown"] | None, Field(
@@ -558,7 +566,7 @@ def update_record(
 
 
 def delete_record(
-    record_id: Annotated[StrictInt, Field(description="消す記録の id", ge=1)],
+    record_id: Annotated[StrictInt, Field(description="消す記録の id", ge=1, le=MAX_ID)],
     expected_recorded_at: Annotated[str, Field(
         description="ユーザーに見せて了承を得た、その記録の時刻（ISO 8601、分まで）。例: 2026-12-17T08:30+09:00",
         max_length=40)],

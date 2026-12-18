@@ -261,7 +261,7 @@ class ExportDeleteTest(unittest.TestCase):
         row = {"id": 5, "recorded_at": datetime(2026, 12, 17, 8, 30, 42, tzinfo=TZ), "levels": {"目": 1}}
         with mock.patch("allergy_log.repository.user_record", return_value=row), \
              mock.patch("allergy_log.repository.delete_user_record", return_value=1) as d:
-            for bad in ("2026-12-17T08:31", "あした", "2026-12-17T08:30Z"):
+            for bad in ("2026-12-17T08:31", "2026-12-17T08:29:59", "あした", "2026-12-17T08:30Z", "2026-12-17"):
                 with self.assertRaises(ValueError):
                     do_delete_record(conn, user_id=1, record_id=5, expected_recorded_at=bad)
             d.assert_not_called()
@@ -281,6 +281,16 @@ class ExportDeleteTest(unittest.TestCase):
         self.assertTrue(tools["delete_my_records"].annotations.destructive_hint)
         self.assertTrue(tools["export_my_records"].annotations.read_only_hint)
         self.assertIn("expected_count", tools["delete_my_records"].input_schema["required"])
+        for name in ("update_record", "delete_record"):
+            self.assertTrue(tools[name].annotations.destructive_hint)
+            self.assertFalse(tools[name].annotations.read_only_hint)
+        props = tools["update_record"].input_schema["properties"]
+        self.assertEqual(tools["update_record"].input_schema["required"], ["record_id"])
+        self.assertEqual(props["record_id"]["minimum"], 1)
+        self.assertIn("null", str(props["items"]))
+        self.assertIn("after", str(props["medication_status"]))
+        self.assertEqual(sorted(tools["delete_record"].input_schema["required"]),
+                         ["expected_recorded_at", "record_id"])
 
 
 if __name__ == "__main__":
