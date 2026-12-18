@@ -172,6 +172,8 @@ class UserIsolationTest(unittest.TestCase):
 
     def test_refetch_fills_missing_weather(self):
         from allergy_log import mcp_server, refetch
+        # 住まいのない人の記録は、天気を取る地点がないので対象外
+        mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 1})
         # owner の住まいは既定の地点（座標なし）なので、天気は .env の座標（試験では 0, 0）で取る
         out = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"くしゃみ": 1})
         self.assertIn("weather_error", out)  # 記録のときは天気が取れない
@@ -180,14 +182,21 @@ class UserIsolationTest(unittest.TestCase):
                 "wind_speed": 2.0, "wind_direction": 90, "pressure": 1015.0, "pm2_5": 10.0, "pm10": 20.0,
                 "pollen": None, "source": "open-meteo-hourly", "raw": {}}
         fetch = mock.Mock(return_value=snap)
-        c = refetch.refetch_missing(self.conn, self.cfg, fetch=fetch, log=lambda *_: None)
+        quiet = {"fetch": fetch, "log": lambda *_: None}
+        # 入れたばかりの記録は、記録のときの取得の途中かもしれないので触らない
+        self.assertEqual(refetch.refetch_missing(self.conn, self.cfg, **quiet)["found"], 0)
+        c = refetch.refetch_missing(self.conn, self.cfg, settled_minutes=0, **quiet)
         self.assertEqual((c["found"], c["saved"]), (1, 1))
         self.assertEqual(fetch.call_args.args[:2], (0.0, 0.0))  # 記録の場所（住まい）の座標
         row = self.conn.execute("SELECT temperature FROM symptom_with_weather WHERE id = %s",
                                 (out["id"],)).fetchone()
         self.assertEqual(float(row[0]), 8.0)
         # 埋まった記録は、もう対象にならない
-        self.assertEqual(refetch.refetch_missing(self.conn, self.cfg, fetch=fetch, log=lambda *_: None)["found"], 0)
+        self.assertEqual(refetch.refetch_missing(self.conn, self.cfg, settled_minutes=0, **quiet)["found"], 0)
+        # 同じ記録に2回入れても、2回目は何もしない（記録のときと取り直しが重なったとき）
+        from allergy_log import repository
+        self.assertIsNone(repository.insert_weather_snapshot(self.conn, out["id"], snap))
+        self.conn.rollback()
 
 
 if __name__ == "__main__":

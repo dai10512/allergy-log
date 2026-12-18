@@ -221,10 +221,11 @@ def upsert_daily_weather(conn, area_id: int, rows: list[dict[str, Any]]) -> int:
     return len(rows)
 
 
-def logs_without_weather(conn, since) -> list[tuple[int, Any, Area]]:
+def logs_without_weather(conn, since, settled_minutes: int = 5) -> list[tuple[int, Any, Area]]:
     """since より後の記録のうち、天気がまだないもの（記録の id・時刻・場所）。古い順。
 
     場所のない記録（住まいが未登録だった）は、天気を取る地点がないので含めない。
+    入れてから settled_minutes 分たっていない記録は、記録のときの天気の取得の途中かもしれないので含めない。
     """
     rows = conn.execute(
         """
@@ -233,12 +234,14 @@ def logs_without_weather(conn, since) -> list[tuple[int, Any, Area]]:
         JOIN areas a ON a.id = s.area_id
         LEFT JOIN weather_snapshots w ON w.symptom_log_id = s.id
         WHERE w.id IS NULL AND s.recorded_at >= %s
+          AND s.created_at < now() - make_interval(mins => %s)
         ORDER BY s.recorded_at
-        """, (since,)).fetchall()
+        """, (since, settled_minutes)).fetchall()
     return [(r[0], r[1], _area(r[2:])) for r in rows]
 
 
-def insert_weather_snapshot(conn, symptom_log_id: int, snap: dict[str, Any]) -> int:
+def insert_weather_snapshot(conn, symptom_log_id: int, snap: dict[str, Any]) -> int | None:
+    """記録の天気を入れる。すでにあれば何もせず None（記録のときと取り直しが同時に入れたとき）。"""
     row = conn.execute(
         """
         INSERT INTO weather_snapshots
@@ -246,6 +249,7 @@ def insert_weather_snapshot(conn, symptom_log_id: int, snap: dict[str, Any]) -> 
              temperature, humidity, wind_speed, wind_direction, pressure,
              pm2_5, pm10, pollen, source, raw)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (symptom_log_id) DO NOTHING
         RETURNING id
         """,
         (
@@ -257,4 +261,4 @@ def insert_weather_snapshot(conn, symptom_log_id: int, snap: dict[str, Any]) -> 
             snap["source"], Jsonb(snap["raw"]),
         ),
     ).fetchone()
-    return row[0]
+    return row[0] if row else None

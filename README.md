@@ -180,7 +180,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `record.py` | 上をつなぐ `record_symptom()`、記録の場所と天気の地点 `record_place()` と CLI | 上の3つ |
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
 | `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回）。最後に `refetch.py` で天気のない記録も埋める | `weather.py`・`repository.py`・`refetch.py` |
-| `refetch.py` | 記録のときに天気が取れなかった記録を拾い、記録の時刻と場所で取り直す（92日前まで） | `record.py`・`repository.py` |
+| `refetch.py` | 記録のときに天気が取れなかった記録を拾い、記録の時刻と場所で取り直す（90日前まで） | `record.py`・`repository.py` |
 | `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |
 | `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `record.py`・`dashboard.py`・mcp |
 | `lambda_handler.py` | Lambda に載せるときの入り口の見本（今は使わない） | `record.py` |
@@ -208,7 +208,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.dashboard   # http://127.0.0.1:87
 - 期間は 今月（既定）・2週間・30日・90日 を切り替えられる。ライト・ダークの両方に対応
 - 127.0.0.1 だけで待ち受ける（Host・Origin を確かめる）。外部のライブラリや CDN は使わない
 - 過去の天気をまとめて入れるときは `PYTHONPATH=src .venv/bin/python -m allergy_log.daily --past-days 30`（最大92日。それより前は `--since 2025-12-01`）
-- 記録のときに天気が取れなかった記録は、`PYTHONPATH=src .venv/bin/python -m allergy_log.refetch`（直近7日。`--days 92` まで、`--dry-run` で件数だけ）で、記録の時刻と場所の天気を取り直す。`daily.py` も最後に直近の分を埋める
+- 記録のときに天気が取れなかった記録は、`PYTHONPATH=src .venv/bin/python -m allergy_log.refetch`（直近7日。`--days 90` まで、`--dry-run` で件数だけ）で、記録の時刻と場所の天気を取り直す。`daily.py` も最後に直近の分を埋める
 - ポートは `.env` の `DASHBOARD_PORT` で変えられる（既定 8765）
 
 ### ローカル LLM（Ollama）の用意

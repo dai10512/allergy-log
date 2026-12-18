@@ -30,7 +30,7 @@ class RefetchTest(unittest.TestCase):
         fetch.assert_called_once_with(35.546, 139.438, AT)
         ins.assert_called_once_with(conn, 3, SNAP)
         conn.commit.assert_called_once()
-        self.assertEqual(c, {"found": 1, "saved": 1, "failed": 0, "skipped": 0})
+        self.assertEqual(c, {"found": 1, "saved": 1, "failed": 0, "skipped": 0, "already": 0})
 
     def test_default_area_uses_env(self):
         _, _, fetch, _, _, _ = self.run_refetch([(4, AT, DEFAULT)])
@@ -54,6 +54,13 @@ class RefetchTest(unittest.TestCase):
                                              fetch=mock.Mock(return_value={"temperature": None, "weather_code": None}))
         ins.assert_not_called()
         self.assertEqual(c["failed"], 1)
+
+    def test_already_inserted_by_other(self):
+        conn = mock.MagicMock()
+        with mock.patch("allergy_log.repository.logs_without_weather", return_value=[(3, AT, MACHIDA)]), \
+             mock.patch("allergy_log.repository.insert_weather_snapshot", return_value=None):
+            c = refetch.refetch_missing(conn, CFG, fetch=mock.Mock(return_value=SNAP), now=NOW)
+        self.assertEqual((c["saved"], c["already"], c["failed"]), (0, 1, 0))
 
     def test_dry_run_fetches_nothing(self):
         c, _, fetch, ins, _, _ = self.run_refetch([(3, AT, MACHIDA)], dry_run=True)
