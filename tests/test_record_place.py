@@ -31,12 +31,22 @@ class RecordPlaceTest(unittest.TestCase):
 
     def test_place_is_resolved_and_saved(self):
         coords = mock.Mock(return_value=(35.546, 139.438))
-        with mock.patch("allergy_log.repository.upsert_area", return_value=MACHIDA) as up, \
+        with mock.patch("allergy_log.repository.area_by_code", return_value=None), \
+             mock.patch("allergy_log.repository.upsert_area", return_value=MACHIDA) as up, \
              mock.patch("allergy_log.repository.user_area") as ua:
             self.assertEqual(record.record_place("conn", 2, CFG, " 町田市 ", coordinates=coords),
                              (MACHIDA, (35.546, 139.438)))
         up.assert_called_once_with("conn", code="13209", name="東京都町田市", latitude=35.546, longitude=139.438)
         ua.assert_not_called()
+
+    def test_known_place_skips_lookup(self):
+        coords = mock.Mock()
+        with mock.patch("allergy_log.repository.area_by_code", return_value=MACHIDA), \
+             mock.patch("allergy_log.repository.upsert_area") as up:
+            self.assertEqual(record.record_place("conn", 2, CFG, "町田市", coordinates=coords),
+                             (MACHIDA, (35.546, 139.438)))
+        coords.assert_not_called()
+        up.assert_not_called()
 
     def test_ambiguous_place_writes_nothing(self):
         with mock.patch("allergy_log.repository.upsert_area") as up:
@@ -87,6 +97,11 @@ class RecordToolPlaceErrorTest(unittest.TestCase):
     def test_lookup_failure_does_not_leak(self):
         msg = self.call(OSError("http://x?q=secret"))
         self.assertNotIn("secret", msg)
+        self.assertIn("place を省いて", msg)
+
+    def test_broken_response_does_not_leak(self):
+        msg = self.call(mcp_server.json.JSONDecodeError("Expecting value", "secret", 0))
+        self.assertNotIn("Expecting", msg)
         self.assertIn("place を省いて", msg)
 
 

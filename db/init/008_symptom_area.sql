@@ -2,7 +2,7 @@
 -- 新しい DB では初回起動時に自動で流れる。既存の DB には、バックアップを取ってから手で1回流す（README 参照）
 -- 既存の行は users の地域の列で埋める（NULL の人の行は NULL のまま）
 
-ALTER TABLE symptom_logs ADD COLUMN area_id bigint REFERENCES areas (id);
+ALTER TABLE symptom_logs ADD COLUMN IF NOT EXISTS area_id bigint REFERENCES areas (id);
 UPDATE symptom_logs s SET area_id = u.area_id FROM users u WHERE u.id = s.user_id;
 
 -- 分析用ビューに場所の名前を足す（CREATE OR REPLACE VIEW は列を最後に足すことしかできないので、いちばん後ろに置く）

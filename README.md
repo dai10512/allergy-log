@@ -177,7 +177,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `weather.py` | Open-Meteo から気象と PM2.5 を取る（記録した時刻・日ごと・1時間ごと） | 標準ライブラリと `config.py` |
 | `repository.py` | Postgres への接続（タイムゾーンを日本時間に固定）と INSERT / UPSERT。今の人を決める `resolve_user_id`・人ごとの症状名 `known_symptoms` | psycopg |
 | `area.py` / `municipalities.txt` | 住まいの市区町村を名前から決め、役所の座標を国土地理院の住所検索で引く | 標準ライブラリ |
-| `record.py` | 上をつなぐ `record_symptom()`、人の天気の地点 `user_location()` と CLI | 上の3つ |
+| `record.py` | 上をつなぐ `record_symptom()`、記録の場所と天気の地点 `record_place()` と CLI | 上の3つ |
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
 | `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回） | `weather.py`・`repository.py` |
 | `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |

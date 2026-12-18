@@ -351,10 +351,11 @@ def record_symptom_tool(
                              note=note, recorded_at=recorded_at, place=place)
     except areas.AreaError as e:
         raise ToolError(_area_message(e)) from None
+    except (OSError, LookupError, json.JSONDecodeError):  # 住所検索に繋がらない・応答が壊れている・座標が見つからない
+        # JSONDecodeError は ValueError の仲間なので、ValueError より先に捕まえる
+        raise ToolError("場所の市区町村の位置を取れませんでした。少し待ってからもう一度試すか、place を省いて記録する") from None
     except ValueError as e:
         raise ToolError(str(e)) from None
-    except (OSError, LookupError, json.JSONDecodeError):  # 住所検索に繋がらない・応答が壊れている・座標が見つからない
-        raise ToolError("場所の市区町村の位置を取れませんでした。少し待ってからもう一度試すか、place を省いて記録する") from None
     except psycopg.Error as e:
         raise _db_error(e) from None
 

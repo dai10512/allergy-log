@@ -71,12 +71,17 @@ def _prompt(known: list[str]) -> str:
   - 「薬はまだ」「これから飲む」は before
 - note: 症状の段階や薬で表せない補足があれば短く。なければ null
 - minutes_ago: 症状がいつのことか。「今」「さっきから」なら 0、「30分前」なら 30、「朝起きたとき」など時刻がはっきりしなければ 0
+- place: 住まい以外の場所にいると話したときだけ、その市区町村の名前（例：「那覇にいる」なら 那覇市）。家・住まいにいる、場所の話がないなら null
+  - 駅名・施設名・「家」「会社」などはそのまま入れず、市区町村が分からなければ null
 
 推測で症状を足さないこと。
 
 例：「目は大丈夫だけど鼻水がちょっと出てる。薬はまだ」
 → {{"items": [{{"symptom": "目のかゆみ", "level": 0}}, {{"symptom": "鼻水", "level": 1}}], "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}}
-（「目は大丈夫」は、目の症状が「なし」なので level 0 で入れる）"""
+（「目は大丈夫」は、目の症状が「なし」なので level 0 で入れる）
+
+例：「那覇に来てるけど、くしゃみがひどい。薬は飲んだ」
+→ {{"items": [{{"symptom": "くしゃみ", "level": 2}}], "medication_status": "after", "note": null, "minutes_ago": 0, "place": "那覇市"}}"""
 
 
 def normalize_parsed(raw: Any) -> dict[str, Any]:

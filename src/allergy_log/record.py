@@ -74,13 +74,17 @@ def record_place(conn, user_id: int, cfg, place: str | None = None,
 
     place（答えた場所の市区町村の名前）があればそこ、なければその人の住まい。住まいも未登録なら (None, None)。
     place が決まらなければ areas.AreaError（候補つき）、位置が取れなければ OSError など（どちらも書き込む前に止まる）。
+    areas にある市区町村はそのまま使う（住所検索をせず、住まいの座標も書き換えない）。
     新しい市区町村は areas に足すが、コミットは record_symptom がまとめて行う。
+    そのため、記録の中身の検査は、これを呼ぶ前に済ませておく。
     """
     place = (place or "").strip()
     if place:
         m = areas.resolve(place)
-        lat, lon = coordinates(m)
-        area = repository.upsert_area(conn, code=m.code, name=m.full_name, latitude=lat, longitude=lon)
+        area = repository.area_by_code(conn, m.code)
+        if area is None:
+            lat, lon = coordinates(m)
+            area = repository.upsert_area(conn, code=m.code, name=m.full_name, latitude=lat, longitude=lon)
     else:
         area = repository.user_area(conn, user_id)
     return area, (area.location(cfg.latitude, cfg.longitude) if area else None)

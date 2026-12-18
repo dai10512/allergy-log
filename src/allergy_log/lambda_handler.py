@@ -38,9 +38,13 @@ def handler(event, context):
     try:
         user_id = repository.resolve_user_id(conn, cfg.user_id)
         try:
-            area, loc = record_place(conn, user_id, cfg, event.get("place"))  # 答えた場所。省略時は住まい
+            area, loc = record_place(conn, user_id, cfg, str(event.get("place") or ""))  # 答えた場所。省略時は住まい
         except AreaError as e:
+            conn.rollback()
             return {"statusCode": 400, "error": str(e), "candidates": e.candidates}
+        except (OSError, LookupError, ValueError):  # 住所検索に繋がらない・応答が壊れている（JSONDecodeError を含む）
+            conn.rollback()
+            return {"statusCode": 502, "error": "場所の市区町村の位置を取れませんでした。place を省けば住まいで記録できます"}
         result = record_symptom(
             conn,
             user_id=user_id,
