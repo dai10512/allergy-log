@@ -5,7 +5,7 @@
 （Chrome なら Google）に送られる。
 
 例: 「目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ」
-  → {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": null, "minutes_ago": 0}
+  → {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}
 
 LLM は読み間違えることがあるので、結果はそのまま保存せず、画面で確かめてから記録する。
 """
@@ -18,6 +18,7 @@ import urllib.request
 from typing import Any
 
 from .config import load_dotenv
+from .area import MAX_QUERY
 from .record import MEDICATION_STATUSES
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
@@ -52,8 +53,9 @@ SCHEMA = {
         "medication_status": {"type": "string", "enum": list(MEDICATION_STATUSES)},
         "note": {"type": ["string", "null"]},
         "minutes_ago": {"type": "integer"},
+        "place": {"type": ["string", "null"]},
     },
-    "required": ["items", "medication_status", "note", "minutes_ago"],
+    "required": ["items", "medication_status", "note", "minutes_ago", "place"],
 }
 
 
@@ -73,7 +75,7 @@ def _prompt(known: list[str]) -> str:
 推測で症状を足さないこと。
 
 例：「目は大丈夫だけど鼻水がちょっと出てる。薬はまだ」
-→ {{"items": [{{"symptom": "目のかゆみ", "level": 0}}, {{"symptom": "鼻水", "level": 1}}], "medication_status": "before", "note": null, "minutes_ago": 0}}
+→ {{"items": [{{"symptom": "目のかゆみ", "level": 0}}, {{"symptom": "鼻水", "level": 1}}], "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}}
 （「目は大丈夫」は、目の症状が「なし」なので level 0 で入れる）"""
 
 
@@ -99,11 +101,13 @@ def normalize_parsed(raw: Any) -> dict[str, Any]:
     med = raw.get("medication_status")
     note = raw.get("note")
     minutes = raw.get("minutes_ago")
+    place = raw.get("place")
     return {
         "items": items,
         "medication_status": med if med in MEDICATION_STATUSES else "before",
         "note": (str(note).strip()[:200] or None) if note else None,
         "minutes_ago": max(0, min(24 * 60, minutes)) if type(minutes) is int else 0,
+        "place": (place.strip()[:MAX_QUERY] or None) if isinstance(place, str) else None,
     }
 
 

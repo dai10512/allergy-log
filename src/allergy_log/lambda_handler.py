@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from . import repository
 from .config import get_config, parse_jst
-from .record import check_recorded_at, record_symptom, user_location, validate
+from .area import AreaError
+from .record import check_recorded_at, record_place, record_symptom, validate
 
 _conn = None  # 同じ実行環境が再利用される間は、接続を使い回す
 
@@ -36,7 +37,10 @@ def handler(event, context):
     conn = _connection(cfg.database_url)
     try:
         user_id = repository.resolve_user_id(conn, cfg.user_id)
-        loc = user_location(conn, user_id, cfg)
+        try:
+            area, loc = record_place(conn, user_id, cfg, event.get("place"))  # 答えた場所。省略時は住まい
+        except AreaError as e:
+            return {"statusCode": 400, "error": str(e), "candidates": e.candidates}
         result = record_symptom(
             conn,
             user_id=user_id,
@@ -47,6 +51,7 @@ def handler(event, context):
             recorded_at=recorded_at,
             medication_status=medication_status,
             medicine_name=event.get("medicine_name"),
+            area_id=area.id if area else None,
             latitude=loc[0] if loc else None,
             longitude=loc[1] if loc else None,
         )

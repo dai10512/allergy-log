@@ -44,7 +44,7 @@ from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
 from .dashboard import summary
 from .daily import RECENT_DAYS, collect_daily_weather
-from .record import MEDICATION_STATUSES, NO_AREA, check_recorded_at, record_symptom, user_location, validate
+from .record import MEDICATION_STATUSES, NO_AREA, check_recorded_at, record_place, record_symptom, validate
 
 MAX_NAME = 30    # 症状名の長さの上限（画面と同じ）
 MAX_NOTE = 200   # メモの長さの上限（画面と同じ）
@@ -114,15 +114,20 @@ def parse_recorded_at(text: str | None, now: datetime | None = None) -> datetime
 
 
 def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status: str = "before",
-              note: str | None = None, recorded_at: str | None = None) -> dict[str, Any]:
-    """入力を確かめて、user_id の人の分として1件記録し、保存した内容と天気の要約を返す。"""
+              note: str | None = None, recorded_at: str | None = None, place: str | None = None,
+              coordinates=areas.coordinates) -> dict[str, Any]:
+    """入力を確かめて、user_id の人の分として1件記録し、保存した内容と天気の要約を返す。
+
+    place は答えた場所の市区町村（省略すると住まい）。天気はその場所と記録の時刻で取る。
+    place が決まらなければ areas.AreaError（候補つき）で、何も書き込まない。
+    """
     cleaned = clean_items(items)
     if medication_status not in MEDICATION_STATUSES:
         raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
     at = parse_recorded_at(recorded_at)
-    loc = user_location(conn, user_id, cfg)
+    area, loc = record_place(conn, user_id, cfg, place, coordinates=coordinates)
     result = record_symptom(conn, user_id=user_id, items=cleaned, medication_status=medication_status,
-                            note=clean_note(note), recorded_at=at,
+                            note=clean_note(note), recorded_at=at, area_id=area.id if area else None,
                             latitude=loc[0] if loc else None, longitude=loc[1] if loc else None)
     log_id = result["symptom_log_id"]
     saved_at = conn.execute("SELECT recorded_at FROM symptom_logs WHERE id = %s AND user_id = %s",
@@ -132,6 +137,7 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status:
         "recorded_at": saved_at.astimezone(TZ).isoformat(timespec="minutes"),
         "levels": {k: f"{v}（{LEVEL_WORDS[v]}）" for k, v in cleaned.items()},
         "medication_status": medication_status,
+        "place": area.name if area else None,
         "note": clean_note(note),
     }
     w = result.get("weather")
@@ -221,6 +227,7 @@ def compact_record(row: dict[str, Any]) -> dict[str, Any]:
         if isinstance(row["recorded_at"], datetime) else row["recorded_at"],
         "levels": row.get("levels"),
         "medication_status": row.get("medication_status"),
+        "place": row.get("place"),
         "note": row.get("note"),
         "weather": row.get("weather_text"),
         "temperature_c": num(row.get("temperature")),
@@ -299,7 +306,8 @@ def _db_error(e: psycopg.Error) -> ToolError:
 INSTRUCTIONS = ("アレルギー・花粉の症状を記録し、その時点の天気（気温・湿度・風・PM2.5）と並べて見るための道具。"
                 "ユーザーが症状を話したら record_symptom で記録する。症状名は list_symptoms の既存の名前にそろえる。"
                 "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。"
-                "天気は住まいの市区町村で取る。ユーザーが住まいを話したら（引っ越しも）set_home_area で登録する。"
+                "天気は、答えた場所（record_symptom の place。出先なら那覇市など）と時刻で取り、場所の話がなければ住まいの市区町村で取る。"
+                "ユーザーが住まいを話したら（引っ越しも）set_home_area で登録する。"
                 "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。")
 
 SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録する（引っ越したら登録し直す）。天気は、この市区町村の役所の位置で取る。
@@ -318,9 +326,11 @@ RECORD_DESCRIPTION = """\
 - 段階：0=なし（その症状が出ていない）、1=ちょっと（軽い・少し）、2=ひどい（すごく・強い）
 - 症状名は、先に list_symptoms で既存の名前を見て、意味が同じならその名前を使う（例：「目がかゆい」→ 既存の「目のかゆみ」）。新しい症状だけ新しい名前にする
 - medication_status：薬を飲む前（「薬はまだ」「これから飲む」）= before、飲んだ後 = after、飲んでいない・飲まない = none。薬の話が出てこなければ before（飲んだと言われたときだけ after）
+- place：答えた場所の市区町村（政令市は区）。例：「那覇市」「横浜市港北区」。住まい以外にいると分かるときだけ渡し、住まいにいる・場所の話がないなら省略する（住まいになる）。町名・駅名・施設名は渡さず市区町村までにする。同じ名前が複数ある・政令市の名前だけのときは候補つきのエラーで何も記録されないので、ユーザーに選んでもらって呼び直す
 - recorded_at：「30分前」「今朝8時ごろ」など過去の話なら、その時刻を ISO 8601（例：2026-12-17T08:00、時差なしは日本時間）で渡す。今なら省略する。未来や1年より前は記録できない
 - 症状や段階があいまいなときだけ、記録する前にユーザーに確かめる。はっきりしていれば確かめずに記録してよい
-- 戻り値：保存した id・時刻・段階と、天気の要約（取れなかったときは weather_error。症状は保存済み）"""
+- 天気は、その場所（place。省略なら住まい）の役所の位置と、記録の時刻で取る
+- 戻り値：保存した id・時刻・段階・場所（place）と、天気の要約（取れなかったときは weather_error。症状は保存済み）"""
 
 
 # 関数名は record.record_symptom とぶつからないように変え、道具の名前は name で record_symptom にする
@@ -329,16 +339,22 @@ def record_symptom_tool(
         description="症状ごとの段階。例: {\"目のかゆみ\": 2, \"鼻づまり\": 1}。0=なし 1=ちょっと 2=ひどい")],
     medication_status: Annotated[Literal["before", "after", "none", "unknown"], Field(
         description="薬を飲む前(before。既定)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")] = "before",
-    note: Annotated[str | None, Field(description="メモ（任意・200文字まで）。症状の補足や、いた場所など")] = None,
+    note: Annotated[str | None, Field(description="メモ（任意・200文字まで）。症状の補足など")] = None,
     recorded_at: Annotated[str | None, Field(
         description="症状が出た時刻（ISO 8601。時差なしは日本時間）。省略すると今")] = None,
+    place: Annotated[str | None, Field(
+        description="答えた場所の市区町村（政令市は区）。例: 那覇市。省略すると住まい", max_length=areas.MAX_QUERY)] = None,
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
             return do_record(conn, _cfg(), user_id=_user_id(conn), items=items, medication_status=medication_status,
-                             note=note, recorded_at=recorded_at)
+                             note=note, recorded_at=recorded_at, place=place)
+    except areas.AreaError as e:
+        raise ToolError(_area_message(e)) from None
     except ValueError as e:
         raise ToolError(str(e)) from None
+    except (OSError, LookupError, json.JSONDecodeError):  # 住所検索に繋がらない・応答が壊れている・座標が見つからない
+        raise ToolError("場所の市区町村の位置を取れませんでした。少し待ってからもう一度試すか、place を省いて記録する") from None
     except psycopg.Error as e:
         raise _db_error(e) from None
 
@@ -351,6 +367,11 @@ def list_symptoms() -> dict[str, Any]:
         raise _db_error(e) from None
 
 
+def _area_message(e: areas.AreaError) -> str:
+    detail = f"。候補：{'、'.join(e.candidates)}" if e.candidates else ""
+    return f"{e}{detail}"
+
+
 def set_home_area(
     name: Annotated[str, Field(description="市区町村（政令市は区）の名前。例: 横浜市港北区・町田市・東京都府中市", max_length=areas.MAX_QUERY)],
 ) -> dict[str, Any]:
@@ -358,8 +379,7 @@ def set_home_area(
         with _connect() as conn:
             return do_set_home_area(conn, _cfg(), user_id=_user_id(conn), name=name)
     except areas.AreaError as e:
-        detail = f"。候補：{'、'.join(e.candidates)}" if e.candidates else ""
-        raise ToolError(f"{e}{detail}") from None
+        raise ToolError(_area_message(e)) from None
     except (OSError, LookupError, json.JSONDecodeError):  # 住所検索に繋がらない・応答が壊れている・座標が見つからない
         raise ToolError("市区町村の位置を取れませんでした。少し待ってから、もう一度試す") from None
     except psycopg.Error as e:
@@ -370,6 +390,7 @@ GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ご�
                            "1日の雨量）と、症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）、最近の記録数件を返す。"
                            "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5 など）を分析したり、最近の様子をまとめたりするときに使う。"
                            "forecast に入っている値は予報で、あとで確定値に置き換わる。"
+                           "日ごとの天気は住まいの分。最近の記録の place は答えた場所で、その天気はその場所で取ったもの。"
                            "home_area は天気を取っている住まいの市区町村（null なら未登録）。")
 
 
