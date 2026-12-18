@@ -243,6 +243,13 @@ class ExportDeleteTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "見つかりません"):
                 do_update_record(conn, user_id=1, record_id=5, note="x")
             conn.commit.assert_not_called()
+            conn.rollback.assert_called_once()
+            # 直した直後に消されていた
+            u.return_value = True
+            with mock.patch("allergy_log.repository.user_record", return_value=None):
+                with self.assertRaisesRegex(ValueError, "見つかりません"):
+                    do_update_record(conn, user_id=1, record_id=5, note="x")
+            conn.reset_mock()
             # note="" はメモを消す（set_note=True, note=None）
             u.return_value = True
             with mock.patch("allergy_log.repository.user_record", return_value={
@@ -261,9 +268,11 @@ class ExportDeleteTest(unittest.TestCase):
         row = {"id": 5, "recorded_at": datetime(2026, 12, 17, 8, 30, 42, tzinfo=TZ), "levels": {"目": 1}}
         with mock.patch("allergy_log.repository.user_record", return_value=row), \
              mock.patch("allergy_log.repository.delete_user_record", return_value=1) as d:
-            for bad in ("2026-12-17T08:31", "2026-12-17T08:29:59", "あした", "2026-12-17T08:30Z", "2026-12-17"):
-                with self.assertRaises(ValueError):
+            for bad in ("2026-12-17T08:31", "2026-12-17T08:29:59", "2026-12-17T08:30Z", "2026-12-17"):
+                with self.assertRaisesRegex(ValueError, "消していません"):
                     do_delete_record(conn, user_id=1, record_id=5, expected_recorded_at=bad)
+            with self.assertRaisesRegex(ValueError, "ISO 8601"):
+                do_delete_record(conn, user_id=1, record_id=5, expected_recorded_at="あした")
             d.assert_not_called()
             # 秒は見ない。別の時差で書いても同じ時刻なら消す
             out = do_delete_record(conn, user_id=1, record_id=5, expected_recorded_at="2026-12-16T23:30:00+00:00")
@@ -272,8 +281,16 @@ class ExportDeleteTest(unittest.TestCase):
         with mock.patch("allergy_log.repository.user_record", return_value=None):
             with self.assertRaisesRegex(ValueError, "見つかりません"):
                 do_delete_record(conn, user_id=1, record_id=5, expected_recorded_at="2026-12-17T08:30")
+        # 確かめてから消すまでに、ほかの呼び出しで消されていた
+        conn = mock.MagicMock()
+        with mock.patch("allergy_log.repository.user_record", return_value=row), \
+             mock.patch("allergy_log.repository.delete_user_record", return_value=0):
+            with self.assertRaisesRegex(ValueError, "見つかりません"):
+                do_delete_record(conn, user_id=1, record_id=5, expected_recorded_at="2026-12-17T08:30")
+        conn.rollback.assert_called_once()
+        conn.commit.assert_not_called()
 
-    def test_delete_tool_is_marked_destructive(self):
+    def test_tool_annotations_and_schemas(self):
         import asyncio
 
         from allergy_log.mcp_server import mcp
