@@ -155,5 +155,6 @@ class CognitoTokenVerifier:
         return AccessToken(
             token=token, client_id=claims["client_id"], scopes=claims.get("scope", "").split(),
             expires_at=int(claims["exp"]), subject=claims["sub"],
-            claims={"iss": claims["iss"], "user_id": user_id},
+            # username は Cognito のユーザー名（退会で AdminDeleteUser に渡す。account.py）
+            claims={"iss": claims["iss"], "user_id": user_id, "username": claims.get("username")},
         )

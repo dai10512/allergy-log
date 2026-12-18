@@ -76,6 +76,29 @@ resource "aws_iam_role_policy" "execution_secrets" {
   policy = data.aws_iam_policy_document.execution_secrets.json
 }
 
+# ---- MCP サーバーのタスクロール（コンテナの中のアプリが AWS を呼ぶ権限） ----
+# 退会（src/allergy_log/account.py）で、その人の Cognito のユーザーを消す。この1つだけ
+
+data "aws_caller_identity" "current" {}
+
+resource "aws_iam_role" "task" {
+  name               = "${var.name}-ecs-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+data "aws_iam_policy_document" "task_cognito" {
+  statement {
+    actions   = ["cognito-idp:AdminDeleteUser"]
+    resources = ["arn:aws:cognito-idp:${var.aws_region}:${data.aws_caller_identity.current.account_id}:userpool/${var.cognito_user_pool_id}"]
+  }
+}
+
+resource "aws_iam_role_policy" "task_cognito" {
+  name   = "cognito-delete-user"
+  role   = aws_iam_role.task.id
+  policy = data.aws_iam_policy_document.task_cognito.json
+}
+
 # ---- MCP サーバー ----
 
 resource "aws_ecs_task_definition" "mcp" {
@@ -85,6 +108,7 @@ resource "aws_ecs_task_definition" "mcp" {
   cpu                      = var.task_cpu
   memory                   = var.task_memory
   execution_role_arn       = aws_iam_role.execution.arn
+  task_role_arn            = aws_iam_role.task.arn
 
   runtime_platform {
     operating_system_family = "LINUX"

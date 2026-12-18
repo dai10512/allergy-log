@@ -193,6 +193,11 @@ def delete_user_records(conn, user_id: int) -> int:
     return conn.execute("DELETE FROM symptom_logs WHERE user_id = %s", (user_id,)).rowcount
 
 
+def delete_user(conn, user_id: int) -> None:
+    """人（users の行）を消す。同意の記録（consents）は ON DELETE CASCADE で消える。記録は先に消しておく。コミットは呼び出し側。"""
+    conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+
+
 def user_record(conn, user_id: int, record_id: int) -> dict[str, Any] | None:
     """その人の記録1件（天気・場所つき）。ほかの人の記録・ない id は None。"""
     from psycopg.rows import dict_row

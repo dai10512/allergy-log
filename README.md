@@ -241,6 +241,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 | `update_record` | 記録1件の段階（丸ごと入れ替え）・薬の前後・メモを直す。時刻・場所は直せない（消して記録し直す） |
 | `delete_record` | 記録1件を消す。`expected_recorded_at` に、その記録の時刻（分まで）を渡したときだけ消す |
 | `delete_my_records` | 自分の記録をすべて消す。`confirm` に「すべての記録を消す」、`expected_count` に今の件数（`export_my_records` の `count_only`）を渡したときだけ消す。住まいの登録とログインは残る |
+| `delete_my_account` | 退会する（HTTP だけ）。`confirm` に「退会する」、`expected_count` に今の件数を渡したときだけ、記録・`users` の行（同意の記録も）と Cognito のユーザーを消す。Cognito を消せなければ何も消さない |
 
 道具は、今の人（`ALLERGY_LOG_USER_ID`、なければ `users` の1人だけの人）の分だけを読み書きする。HTTP では、ログインした人（下の「認証（Cognito）」）。
 

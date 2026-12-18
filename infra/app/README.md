@@ -52,6 +52,13 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 3. 新しいイメージで `terraform apply`（ALB のルールも足される）
 4. claude.ai でつなぎ直し、同意画面で同意する（009 のあと、同意していない人は 401 になる。owner も1回だけ同意が要る）
 
+### 退会（`delete_my_account`）
+
+MCP サーバーのタスクには、タスクロール `<name>-ecs-task` を付ける。できるのは、このユーザープールの `cognito-idp:AdminDeleteUser` だけ（退会で、その人の Cognito のユーザーを消す。`src/allergy_log/account.py`）。新しいイメージ（`boto3` 入り）と一緒に `terraform apply` で足される。
+
+- Cognito を消せないと、DB も消さずにエラーを返す（何も消えない）
+- Cognito を消したあとに DB のコミットが失敗したときだけ、`users` の行が残る。ログ（「手で消す」）に `users.id` が出るので、その行と記録を SQL で消す
+
 ## 気をつけること
 
 - CloudFront から ALB までは HTTP（AWS の中の通信）。ALB は外に開いていない
