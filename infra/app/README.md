@@ -11,7 +11,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 | 部品 | 中身 |
 |---|---|
 | ネットワーク | VPC・2つの AZ。NAT は使わない（タスクに公開の IP を持たせて外へ出る。入ってくるのは ALB からだけ） |
-| ALB | 内部（外から直接届かない）。`/mcp` と `/.well-known/oauth-protected-resource/mcp` だけを通し、ほかは 404 |
+| ALB | 内部（外から直接届かない）。`/mcp`・`/.well-known/oauth-protected-resource/mcp`・DCR の窓口（`/.well-known/oauth-authorization-server`・`/register`）だけを通し、ほかは 404 |
 | ECS | ARM の Fargate（0.25 vCPU・512 MiB）で1台。ルートのファイルシステムは読み取りだけ |
 | RDS | Postgres 18・db.t4g.micro・暗号化・バックアップ7日・削除保護。パスワードは RDS が Secrets Manager に作る |
 | 秘密情報 | DB のユーザー名・パスワード（Secrets Manager）を、ECS がタスクの環境変数に埋める。住まいの地点は AWS には預けず、claude.ai で市区町村を登録する（`set_home_area`） |

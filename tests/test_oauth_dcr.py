@@ -36,6 +36,12 @@ class ParseTest(unittest.TestCase):
     def test_off_without_public_client(self):
         env = {k: v for k, v in ENV.items() if k != "COGNITO_PUBLIC_CLIENT_ID"}
         self.assertIsNone(settings(env)[1])
+        # ECS では、使わないときも空の値で渡る
+        self.assertIsNone(settings({**ENV, "COGNITO_PUBLIC_CLIENT_ID": "", "COGNITO_LOGIN_DOMAIN": ""})[1])
+
+    def test_redirect_uris_from_env(self):
+        d = settings({**ENV, "MCP_REDIRECT_URIS": f" {CALLBACK} , https://claude.com/api/mcp/auth_callback "})[1]
+        self.assertEqual(d.redirect_uris, (CALLBACK, "https://claude.com/api/mcp/auth_callback"))
 
     def test_ok(self):
         _, d = settings()
@@ -83,11 +89,20 @@ class RegisterTest(unittest.TestCase):
                      {"redirect_uris": ["https://evil.example/cb"]},
                      {"redirect_uris": [CALLBACK, "https://evil.example/cb"]},
                      {"redirect_uris": [CALLBACK], "grant_types": ["client_credentials"]},
-                     {"redirect_uris": [CALLBACK], "response_types": ["token"]}):
+                     {"redirect_uris": [CALLBACK + "/"]},
+                     {"redirect_uris": [CALLBACK], "grant_types": "authorization_code"},
+                     {"redirect_uris": [CALLBACK], "response_types": ["token"]},
+                     {"redirect_uris": [CALLBACK], "response_types": []}):
             with self.subTest(body=body):
                 status, out = register_response(body, self.d, 0)
                 self.assertEqual(status, 400)
                 self.assertNotIn("client_id", out)
+
+    def test_refresh_only_and_odd_name(self):
+        status, out = register_response({"redirect_uris": [CALLBACK], "grant_types": ["refresh_token"],
+                                         "client_name": 123}, self.d, 0)
+        self.assertEqual(status, 201)
+        self.assertNotIn("client_name", out)
 
     def test_long_name_is_cut(self):
         _, out = register_response({"redirect_uris": [CALLBACK], "client_name": "あ" * 500}, self.d, 0)
@@ -118,6 +133,10 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(r.json()["client_id"], PUBLIC)
             self.assertEqual(c.post("/register", content=b"{not json").status_code, 400)
             self.assertEqual(c.post("/register", content=b"x" * 20000).status_code, 413)
+            chunks = iter([b"x" * 10000, b"x" * 10000])  # Content-Length なし（chunked）
+            self.assertEqual(c.post("/register", content=chunks).status_code, 413)
+            self.assertEqual(c.get("/register").status_code, 405)
+            self.assertEqual(r.headers["cache-control"], "no-store")
             self.assertEqual(c.post("/mcp", json={}).status_code, 401)  # /mcp はこれまでどおりトークンが要る
 
     def test_without_dcr_points_to_cognito(self):

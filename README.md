@@ -310,12 +310,13 @@ MCP クライアント（claude.ai）──①──▶ MCP サーバー：401 �
 ### URL を貼るだけで繋ぐ（動的クライアント登録）
 
 Cognito は動的クライアント登録（DCR）に対応していないので、そのままでは claude.ai に Client ID とシークレットを手で入れる必要がある。
-`.env` に下の2つを入れると、このサーバーが DCR の窓口を出し、claude.ai には URL を貼って Google でログインするだけで繋がる（`src/allergy_log/oauth_dcr.py`）。
+`.env` に下の表の上の2つ（3つ目は任意）を入れると、このサーバーが DCR の窓口を出し、claude.ai には URL を貼って Google でログインするだけで繋がる（`src/allergy_log/oauth_dcr.py`）。
 
 - `/.well-known/oauth-protected-resource/mcp` の認可サーバーを、Cognito ではなくこのサーバー（の origin）にする
 - `/.well-known/oauth-authorization-server`：Cognito のログイン・トークンの場所と、`/register` を返す
-- `/register`：どの登録にも、シークレットのない共通のアプリクライアント（Cognito の public client）の ID を返す。戻り先は `MCP_REDIRECT_URIS` のものだけ。PKCE（S256）で守る
-- クライアントを全員で共有しても、読み書きできるのはトークンの `sub` の人の記録だけ（上と同じ）
+- `/register`：どの登録にも、シークレットのない共通のアプリクライアント（Cognito の public client）の ID を返す。戻り先は `MCP_REDIRECT_URIS` のものだけ（Cognito のコールバック URL も同じ）。claude.ai は PKCE（S256）を使う。Cognito 側が PKCE を必須にするかは未確認
+- クライアントを全員で共有しても、読み書きできるのはトークンの `sub` の人の記録だけ（上と同じ）。`users.cognito_sub` にいない人は、ログインできても 401
+- ⚠️ URL を知っていればだれでも Google でログインまで進め、Cognito のユーザーが増える。絞るなら Cognito の事前サインアップの Lambda などで（未対応）
 
 | 名前 | 例 | 中身 |
 |---|---|---|

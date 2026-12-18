@@ -7,6 +7,7 @@ Cognito は DCR に対応していないので、このサーバーが次の2つ
 共通のクライアントにしてよい理由：守りたいのは「ログインした本人の記録だけを読み書きできること」で、
 それはアクセストークンの sub（users.cognito_sub）で絞っている。クライアントには秘密を持たせず、PKCE（S256）で守る。
 戻り先（redirect_uri）は、決めたもの（既定は claude.ai）だけを受け付ける。Cognito 側のコールバック URL も同じにする。
+PKCE は claude.ai が使う。Cognito 側が public client に PKCE を必須にするかは未確認（メタデータで S256 を知らせるだけ）。
 
 COGNITO_PUBLIC_CLIENT_ID がなければ、この窓口は出さない（これまでどおり、Client ID とシークレットを手で入れる）。
 """
@@ -132,9 +133,11 @@ def routes(s: DcrSettings):
         length = request.headers.get("content-length")
         if length is not None and (not length.isdigit() or int(length) > MAX_BODY):
             return _error("invalid_client_metadata", "本文が大きすぎます", 413)
-        raw = await request.body()
-        if len(raw) > MAX_BODY:
-            return _error("invalid_client_metadata", "本文が大きすぎます", 413)
+        raw = b""
+        async for chunk in request.stream():  # Content-Length がない（chunked）ときも、上限を超えたら読むのをやめる
+            raw += chunk
+            if len(raw) > MAX_BODY:
+                return _error("invalid_client_metadata", "本文が大きすぎます", 413)
         try:
             body = json.loads(raw)
         except (ValueError, UnicodeDecodeError):

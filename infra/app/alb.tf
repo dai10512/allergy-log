@@ -1,5 +1,6 @@
 # 内部の ALB（外からは直接届かない）。CloudFront の VPC オリジンからだけ入ってくる。
-# MCP の道（/mcp）と、保護されたリソースのメタデータ（/.well-known/oauth-protected-resource/mcp）だけを通し、ほかは 404。
+# MCP の道（/mcp）と、保護されたリソースのメタデータ（/.well-known/oauth-protected-resource/mcp）、
+# DCR の窓口（/.well-known/oauth-authorization-server・/register）だけを通し、ほかは 404。
 # ダッシュボードはまだ出さない（段階6でログインを付けてから）
 
 locals {
