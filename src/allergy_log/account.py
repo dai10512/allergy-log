@@ -45,7 +45,7 @@ def cognito_deleter(issuer: str) -> Callable[[str], None] | None:
     from botocore.config import Config
 
     client = boto3.client("cognito-idp", region_name=region,
-                          config=Config(connect_timeout=5, read_timeout=10, retries={"max_attempts": 2}))
+                          config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 1}))  # DB の取引を持ったまま待つので短く
 
     def delete(username: str) -> None:
         try:
@@ -89,7 +89,7 @@ def delete_account(conn, *, user_id: int, sub: str, username: str | None, confir
     try:
         conn.commit()
     except Exception:
-        log.error("Cognito のユーザーは消したが、DB の退会をコミットできませんでした。users.id=%s を手で消す", user_id)
+        log.error("Cognito のユーザーは消したが、DB の退会をコミットできたか分かりません。users.id=%s が残っていたら手で消す", user_id)
         raise
     return {"deleted_records": n,
             "result": "退会しました。記録・住まいの登録・同意の記録・ログインのアカウントを消しました。"

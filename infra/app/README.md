@@ -57,7 +57,8 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 MCP サーバーのタスクには、タスクロール `<name>-ecs-task` を付ける。できるのは、このユーザープールの `cognito-idp:AdminDeleteUser` だけ（退会で、その人の Cognito のユーザーを消す。`src/allergy_log/account.py`）。新しいイメージ（`boto3` 入り）と一緒に `terraform apply` で足される。
 
 - Cognito を消せないと、DB も消さずにエラーを返す（何も消えない）
-- Cognito を消したあとに DB のコミットが失敗したときだけ、`users` の行が残る。ログ（「手で消す」）に `users.id` が出るので、その行と記録を SQL で消す
+- Cognito を消したあとに DB のコミットが失敗したときだけ、`users` の行が残ることがある。トークンが切れる前（最大1時間）なら、もう一度呼べば消える（Cognito にもういなくても成功として扱う）。切れたら、ログ（「手で消す」）に出る `users.id` の行と記録を SQL で消す
+- 権限の ARN は `var.aws_region` で作る。ユーザープールが別のリージョンにあると AccessDenied になる
 
 ## 気をつけること
 

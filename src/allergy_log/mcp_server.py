@@ -420,8 +420,9 @@ INSTRUCTIONS = ("アレルギー・花粉の症状を記録し、その時点の
                 "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。"
                 "自分の記録をすべて見たい・取っておきたいと言われたら export_my_records、"
                 "すべて消したいとはっきり言われたときだけ delete_my_records を使う。"
-                "退会したい（アカウントごと消したい）とはっきり言われたときだけ delete_my_account を使う。"
                 "記録1件の段階・薬・メモの直しは update_record、1件消すのは delete_record。")
+# 退会の道具を載せるとき（HTTP）だけ足す
+DELETE_ACCOUNT_INSTRUCTIONS = "退会したい（アカウントごと消したい）とはっきり言われたときだけ delete_my_account を使う。"
 
 SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録する（引っ越したら登録し直す）。天気は、この市区町村の役所の位置で取る。
 
@@ -646,13 +647,14 @@ def _no_decode(token: str):
 
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None,
                   dcr: DcrSettings | None = None, delete_login: Callable[[str], None] | None = None) -> MCPServer:
-    """道具8つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
+    """道具8つ（退会の道具を載せると9つ）を載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
 
     delete_login（Cognito のユーザーを消す関数。account.cognito_deleter）を渡すと、退会の道具 delete_my_account も載せる。
 
     dcr を渡すと、claude.ai が URL だけで繋がるための窓口（認可サーバーのメタデータと /register。oauth_dcr.py）も出す。
     """
-    server = MCPServer(name="allergy-log", instructions=INSTRUCTIONS, auth=auth, token_verifier=token_verifier)
+    instructions = INSTRUCTIONS + (DELETE_ACCOUNT_INSTRUCTIONS if delete_login else "")
+    server = MCPServer(name="allergy-log", instructions=instructions, auth=auth, token_verifier=token_verifier)
     server.add_tool(record_symptom_tool, name="record_symptom", title="症状を記録する",
                     description=RECORD_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,

@@ -41,6 +41,27 @@ class DeleteAccountTest(unittest.TestCase):
         conn.commit.assert_called_once()
         conn.rollback.assert_not_called()
 
+    def test_cognito_before_commit(self):
+        conn = mock.MagicMock()
+        login = mock.Mock(side_effect=lambda _: conn.commit.assert_not_called())
+        with mock.patch("allergy_log.repository.count_user_records", return_value=1), \
+             mock.patch("allergy_log.repository.delete_user_records", return_value=1), \
+             mock.patch("allergy_log.repository.delete_user", return_value=True):
+            account.delete_account(conn, user_id=7, sub=SUB, username=USERNAME, confirm=account.CONFIRM_PHRASE,
+                                   expected_count=1, delete_login=login)
+        login.assert_called_once()
+        conn.commit.assert_called_once()
+
+    def test_commit_failure_is_logged(self):
+        conn = mock.MagicMock()
+        conn.commit.side_effect = RuntimeError("lost")
+        with mock.patch("allergy_log.repository.count_user_records", return_value=0), \
+             mock.patch("allergy_log.repository.delete_user_records", return_value=0), \
+             mock.patch("allergy_log.repository.delete_user", return_value=True), \
+             self.assertLogs("allergy_log.account", "ERROR"), self.assertRaises(RuntimeError):
+            account.delete_account(conn, user_id=7, sub=SUB, username=USERNAME, confirm=account.CONFIRM_PHRASE,
+                                   expected_count=0, delete_login=mock.Mock())
+
     def test_refuses_without_phrase_count_or_username(self):
         for kw in ({"confirm": "すべての記録を消す"}, {"expected": 2}, {"username": None}, {"username": ""}):
             with self.subTest(kw=kw):
@@ -52,12 +73,13 @@ class DeleteAccountTest(unittest.TestCase):
                 conn.commit.assert_not_called()
 
     def test_count_changed_rolls_back(self):
-        out, conn, _, user, login = self.run_delete(deleted=4)
-        self.assertIsInstance(out, account.AccountError)
-        conn.rollback.assert_called_once()
-        user.assert_not_called()
-        login.assert_not_called()
-        conn.commit.assert_not_called()
+        for deleted in (2, 4):
+            out, conn, _, user, login = self.run_delete(deleted=deleted)
+            self.assertIsInstance(out, account.AccountError)
+            conn.rollback.assert_called_once()
+            user.assert_not_called()
+            login.assert_not_called()
+            conn.commit.assert_not_called()
 
     def test_other_person_is_not_deleted(self):
         out, conn, _, _, login = self.run_delete(user_ok=False)  # id と sub が合わない
@@ -104,6 +126,8 @@ class ToolTest(unittest.TestCase):
 
     def test_only_with_deleter(self):
         self.assertNotIn("delete_my_account", self.tools())
+        self.assertNotIn("delete_my_account", create_server().instructions)
+        self.assertIn("delete_my_account", create_server(delete_login=mock.Mock()).instructions)
         tool = self.tools(delete_login=mock.Mock())["delete_my_account"]
         self.assertTrue(tool.annotations.destructive_hint)
         self.assertEqual(sorted(tool.input_schema["required"]), ["confirm", "expected_count"])
