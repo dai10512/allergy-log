@@ -90,6 +90,13 @@ def record_place(conn, user_id: int, cfg, place: str | None = None,
     return area, (area.location(cfg.latitude, cfg.longitude) if area else None)
 
 
+def snapshot_for(latitude: float, longitude: float, recorded_at: datetime | None) -> dict[str, Any]:
+    """記録の時刻の天気。30分より前の記録なら、その時刻の1時間ごとの値を使う（今の天気ではなく）。"""
+    past = recorded_at is not None and (datetime.now(TZ) - recorded_at).total_seconds() > 1800
+    return (weather.fetch_snapshot_at(latitude, longitude, recorded_at) if past
+            else weather.fetch_snapshot(latitude, longitude))
+
+
 def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: float | None,
                    items: dict[str, int] | None = None,
                    symptoms: list[str] | None = None, severity: int | None = None,
@@ -120,10 +127,7 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
     if latitude is None or longitude is None:
         return {"symptom_log_id": log_id, "weather": None, "weather_error": NO_AREA}
     try:
-        # 30分以上前の記録なら、その時刻の1時間ごとの値を使う（今の天気ではなく）
-        past = recorded_at is not None and (datetime.now(TZ) - recorded_at).total_seconds() > 1800
-        snap = (weather.fetch_snapshot_at(latitude, longitude, recorded_at) if past
-                else weather.fetch_snapshot(latitude, longitude))
+        snap = snapshot_for(latitude, longitude, recorded_at)
         repository.insert_weather_snapshot(conn, log_id, snap)
         conn.commit()
     except Exception as e:  # 通信エラーなど。症状は残し、天気だけあきらめる

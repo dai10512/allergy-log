@@ -221,6 +221,23 @@ def upsert_daily_weather(conn, area_id: int, rows: list[dict[str, Any]]) -> int:
     return len(rows)
 
 
+def logs_without_weather(conn, since) -> list[tuple[int, Any, Area]]:
+    """since より後の記録のうち、天気がまだないもの（記録の id・時刻・場所）。古い順。
+
+    場所のない記録（住まいが未登録だった）は、天気を取る地点がないので含めない。
+    """
+    rows = conn.execute(
+        """
+        SELECT s.id, s.recorded_at, a.id, a.name, a.latitude, a.longitude
+        FROM symptom_logs s
+        JOIN areas a ON a.id = s.area_id
+        LEFT JOIN weather_snapshots w ON w.symptom_log_id = s.id
+        WHERE w.id IS NULL AND s.recorded_at >= %s
+        ORDER BY s.recorded_at
+        """, (since,)).fetchall()
+    return [(r[0], r[1], _area(r[2:])) for r in rows]
+
+
 def insert_weather_snapshot(conn, symptom_log_id: int, snap: dict[str, Any]) -> int:
     row = conn.execute(
         """
