@@ -109,7 +109,10 @@ class UserIsolationTest(unittest.TestCase):
                 mcp_server.list_symptoms()
 
     def test_export_and_delete_own_records(self):
+        from datetime import datetime
+
         from allergy_log import mcp_server
+        from allergy_log.config import TZ
 
         mine = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 1}, note="書き出しの試験")
         mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻水": 2})
@@ -123,14 +126,34 @@ class UserIsolationTest(unittest.TestCase):
         self.assertEqual(out["records"][0]["note"], "書き出しの試験")
         self.assertNotIn(theirs["id"], [r["id"] for r in out["records"]])
 
-        # 消す：合言葉が違えば何も消さない
+        self.assertEqual(mcp_server.export_data(self.conn, self.other, count_only=True), {"count": 2})
+
+        # 消す：合言葉か件数が違えば何も消さない
         with self.assertRaises(ValueError):
-            mcp_server.do_delete_records(self.conn, user_id=self.other, confirm="消して")
+            mcp_server.do_delete_records(self.conn, user_id=self.other, confirm="消して", expected_count=2)
+        with self.assertRaises(ValueError):
+            mcp_server.do_delete_records(self.conn, user_id=self.other, confirm=mcp_server.DELETE_PHRASE,
+                                         expected_count=1)
         self.assertEqual(mcp_server.export_data(self.conn, self.other)["count"], 2)
 
-        # 自分の分だけ消え、段階も消え、ほかの人の分と人の行は残る
+        # 記録の天気も消えることを見るため、1件に天気を入れておく
+        from allergy_log import repository
+        snap = dict.fromkeys(("weather_text", "weather_code", "humidity", "wind_speed", "wind_direction",
+                              "pressure", "pm2_5", "pm10", "pollen"))
+        snap.update(observed_at=datetime.now(TZ), latitude=0.0, longitude=0.0, temperature=10.0,
+                    source="test", raw={})
+        repository.insert_weather_snapshot(self.conn, mine["id"], snap)
+        self.conn.commit()
+
+        # 自分の分だけ消え、段階・天気も消え、ほかの人の分と人の行は残る
         self.assertEqual(mcp_server.do_delete_records(self.conn, user_id=self.other,
-                                                      confirm=mcp_server.DELETE_PHRASE)["deleted"], 2)
+                                                      confirm=mcp_server.DELETE_PHRASE, expected_count=2)["deleted"], 2)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM weather_snapshots WHERE symptom_log_id = %s",
+                                           (mine["id"],)).fetchone()[0], 0)
+        # 0件の人：書き出しは空、消すのは 0 件
+        self.assertEqual(mcp_server.export_data(self.conn, self.other)["records"], [])
+        self.assertEqual(mcp_server.do_delete_records(self.conn, user_id=self.other,
+                                                      confirm=mcp_server.DELETE_PHRASE, expected_count=0)["deleted"], 0)
         self.assertEqual(mcp_server.export_data(self.conn, self.other)["count"], 0)
         left = self.conn.execute(
             "SELECT count(*) FROM symptom_items i WHERE i.symptom_log_id = %s", (mine["id"],)).fetchone()[0]

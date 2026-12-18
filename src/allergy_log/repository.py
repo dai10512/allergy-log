@@ -136,6 +136,10 @@ def user_records(conn, user_id: int) -> list[dict[str, Any]]:
             "SELECT * FROM symptom_with_weather WHERE user_id = %s ORDER BY recorded_at, id", (user_id,)).fetchall()
 
 
+def count_user_records(conn, user_id: int) -> int:
+    return conn.execute("SELECT count(*) FROM symptom_logs WHERE user_id = %s", (user_id,)).fetchone()[0]
+
+
 def delete_user_records(conn, user_id: int) -> int:
     """その人の記録をすべて消す（症状の段階・記録の天気も ON DELETE CASCADE で消える）。消した件数を返す。
 

@@ -203,14 +203,27 @@ class ExportDeleteTest(unittest.TestCase):
 
         from allergy_log.mcp_server import DELETE_PHRASE, do_delete_records
         conn = mock.MagicMock()
-        with mock.patch("allergy_log.repository.delete_user_records", return_value=3) as d:
+        with mock.patch("allergy_log.repository.delete_user_records", return_value=3) as d, \
+             mock.patch("allergy_log.repository.count_user_records", return_value=3):
             for bad in ("", "消す", "はい", None):
                 with self.assertRaises(ValueError):
-                    do_delete_records(conn, user_id=1, confirm=bad)
+                    do_delete_records(conn, user_id=1, confirm=bad, expected_count=3)
+            with self.assertRaisesRegex(ValueError, "3 件"):  # 件数が違えば消さず、今の件数を伝える
+                do_delete_records(conn, user_id=1, confirm=DELETE_PHRASE, expected_count=2)
             d.assert_not_called()
-            self.assertEqual(do_delete_records(conn, user_id=1, confirm=f" {DELETE_PHRASE} ")["deleted"], 3)
+            self.assertEqual(do_delete_records(conn, user_id=1, confirm=f" {DELETE_PHRASE} ",
+                                               expected_count=3)["deleted"], 3)
         d.assert_called_once_with(conn, 1)
         conn.commit.assert_called_once()
+
+    def test_delete_tool_is_marked_destructive(self):
+        import asyncio
+
+        from allergy_log.mcp_server import mcp
+        tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+        self.assertTrue(tools["delete_my_records"].annotations.destructive_hint)
+        self.assertTrue(tools["export_my_records"].annotations.read_only_hint)
+        self.assertIn("expected_count", tools["delete_my_records"].input_schema["required"])
 
 
 if __name__ == "__main__":

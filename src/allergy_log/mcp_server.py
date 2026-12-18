@@ -247,8 +247,11 @@ def export_record(row: dict[str, Any]) -> dict[str, Any]:
     return {**rec, **{k: v for k, v in extra.items() if v is not None}}
 
 
-def export_data(conn, user_id: int, now: datetime | None = None) -> dict[str, Any]:  # pii:allow（user_id は DB の中の番号）
-    """その人の記録のすべてを書き出す（古い順）。"""
+def export_data(conn, user_id: int, now: datetime | None = None,  # pii:allow（user_id は DB の中の番号）
+                count_only: bool = False) -> dict[str, Any]:
+    """その人の記録のすべてを書き出す（古い順）。count_only なら件数だけ（消す前の確かめ用）。"""
+    if count_only:
+        return {"count": repository.count_user_records(conn, user_id)}
     rows = repository.user_records(conn, user_id)
     home = repository.user_area(conn, user_id)
     return {
@@ -256,7 +259,8 @@ def export_data(conn, user_id: int, now: datetime | None = None) -> dict[str, An
         "home_area": home.name if home else None,
         "count": len(rows),
         "legend": ("levels は症状ごとの段階（0=なし 1=ちょっと 2=ひどい）。place は答えた場所、"
-                   "天気（weather・temperature_c など）はその場所と時刻で取ったもの。値のない項目は入れていない"),
+                   "天気（weather・temperature_c など）はその場所と時刻で取ったもの。値のない項目は入れていない。"
+                   "座標・花粉・天気の生データは入れていない"),
         "records": [export_record(r) for r in rows],
     }
 
@@ -264,10 +268,19 @@ def export_data(conn, user_id: int, now: datetime | None = None) -> dict[str, An
 DELETE_PHRASE = "すべての記録を消す"
 
 
-def do_delete_records(conn, *, user_id: int, confirm: str) -> dict[str, Any]:  # pii:allow（user_id は DB の中の番号）
-    """その人の記録をすべて消す。confirm が DELETE_PHRASE と同じでなければ何も消さない（ValueError）。"""
+def do_delete_records(conn, *, user_id: int, confirm: str,  # pii:allow（user_id は DB の中の番号）
+                      expected_count: int) -> dict[str, Any]:
+    """その人の記録をすべて消す。
+
+    confirm が DELETE_PHRASE と同じで、expected_count が今の件数と同じときだけ消す（違えば ValueError で何も消さない）。
+    件数を合わせさせるのは、消す前に件数をユーザーに伝える手順を飛ばせないようにするため。
+    """
     if (confirm or "").strip() != DELETE_PHRASE:
         raise ValueError(f"消していません。confirm に「{DELETE_PHRASE}」を渡すと消します")
+    current = repository.count_user_records(conn, user_id)
+    if expected_count != current:
+        raise ValueError(f"消していません。今の記録は {current} 件です。件数をユーザーに伝えて了承を得てから、"
+                         f"expected_count に {current} を渡して呼び直す")
     n = repository.delete_user_records(conn, user_id)
     conn.commit()
     return {"deleted": n, "kept": "住まいの登録とログインは残しています"}
@@ -443,22 +456,25 @@ def get_records(
 
 
 EXPORT_DESCRIPTION = ("ユーザー自身の記録を、すべて書き出す（古い順。時刻・場所・症状ごとの段階・薬・メモと、その時の天気）。"
-                      "ユーザーが自分のデータを見たい・取っておきたい・ほかに移したいと言ったときや、"
-                      "delete_my_records の前に件数を伝えるときに使う。ほかの人の記録は入らない。")
+                      "ユーザーが自分のデータを見たい・取っておきたい・ほかに移したいと言ったときに使う。"
+                      "count_only=true なら件数だけを返す（delete_my_records の前に件数を伝えるときは、こちらで足りる）。"
+                      "ほかの人の記録は入らない。座標・花粉・天気の生データは入らない。")
 
 DELETE_DESCRIPTION = f"""ユーザー自身の症状の記録を、すべて消す（記録ごとの段階・天気も消える）。消すと戻せない。
 
 - ユーザーが「自分の記録を全部消して」のように、すべて消したいとはっきり言ったときだけ使う。1件だけ消す・直すためには使わない（その道具はまだない）
-- 呼ぶ前に、export_my_records で件数を伝え、「消すと戻せない」ことと、先に書き出して取っておけることを伝えて、ユーザーの了承を得る
-- confirm には「{DELETE_PHRASE}」をそのまま渡す。違う文だと何も消さずにエラーになる
+- 呼ぶ前に、export_my_records（count_only=true）で件数を調べてユーザーに伝え、「消すと戻せない」ことと、先に書き出して取っておけることを伝えて、ユーザーの了承を得る
+- confirm には「{DELETE_PHRASE}」をそのまま、expected_count にはユーザーに伝えた件数を渡す。どちらかが違うと何も消さずにエラーになる（件数が変わっていたら、伝え直して了承を得る）
 - 住まいの登録とログインは残る（記録だけ消える）。ほかの人の記録には触らない
 - 戻り値：消した件数（deleted）"""
 
 
-def export_my_records() -> dict[str, Any]:
+def export_my_records(
+    count_only: Annotated[bool, Field(description="true なら件数だけを返す")] = False,
+) -> dict[str, Any]:
     try:
         with _connect() as conn:
-            return export_data(conn, _user_id(conn))
+            return export_data(conn, _user_id(conn), count_only=count_only)
     except psycopg.Error as e:
         raise _db_error(e) from None
 
@@ -466,10 +482,11 @@ def export_my_records() -> dict[str, Any]:
 def delete_my_records(
     confirm: Annotated[str, Field(description=f"「{DELETE_PHRASE}」をそのまま渡す（ユーザーの了承を得てから）",
                                   max_length=40)],
+    expected_count: Annotated[StrictInt, Field(description="ユーザーに伝えて了承を得た、消す記録の件数", ge=0)],
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
-            return do_delete_records(conn, user_id=_user_id(conn), confirm=confirm)
+            return do_delete_records(conn, user_id=_user_id(conn), confirm=confirm, expected_count=expected_count)
     except ValueError as e:
         raise ToolError(str(e)) from None
     except psycopg.Error as e:
