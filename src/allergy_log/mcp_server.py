@@ -289,6 +289,63 @@ def do_delete_records(conn, *, user_id: int, confirm: str,  # pii:allow（user_i
     return {"deleted": n, "kept": "住まいの登録とログインは残しています"}
 
 
+MAX_ID = 2**63 - 1  # bigint の上限。超える id は DB に渡す前に弾く
+
+
+def _not_found(record_id: int) -> ValueError:
+    return ValueError(f"記録 id={record_id} は見つかりません（自分の記録だけ扱える。id は get_records か export_my_records で調べる）")
+
+
+def do_update_record(conn, *, user_id: int, record_id: int, items: Any = None,  # pii:allow（user_id は DB の中の番号）
+                     medication_status: str | None = None, note: str | None = None) -> dict[str, Any]:
+    """その人の記録1件の、段階・薬の前後・メモを直し、直したあとの記録を返す。
+
+    items を渡すと段階を丸ごと入れ替える（渡さなかった症状は消える）。note は "" でメモを消す。None の項目は変えない。
+    時刻・場所は直せない（天気を取り直すことになるため。消して記録し直す）。
+    """
+    if items is None and medication_status is None and note is None:
+        raise ValueError("直す項目（items・medication_status・note）を1つ以上渡す")
+    cleaned = clean_items(items) if items is not None else None
+    if medication_status is not None and medication_status not in MEDICATION_STATUSES:
+        raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
+    new_note = clean_note(note) if note is not None else None
+    if not repository.update_symptom_log(conn, user_id, record_id, items=cleaned,
+                                         medication_status=medication_status,
+                                         note=new_note, set_note=note is not None):
+        conn.rollback()
+        raise _not_found(record_id)
+    conn.commit()
+    row = repository.user_record(conn, user_id, record_id)
+    if row is None:  # 直した直後に、ほかの呼び出しで消された
+        raise _not_found(record_id)
+    return export_record(row)
+
+
+def _same_minute(a: datetime, b: datetime) -> bool:
+    return a.astimezone(TZ).replace(second=0, microsecond=0) == b.astimezone(TZ).replace(second=0, microsecond=0)
+
+
+def do_delete_record(conn, *, user_id: int, record_id: int,  # pii:allow（user_id は DB の中の番号）
+                     expected_recorded_at: str) -> dict[str, Any]:
+    """その人の記録1件を消す。expected_recorded_at（分まで）が記録の時刻と同じときだけ消す（id の取り違えを防ぐ）。"""
+    row = repository.user_record(conn, user_id, record_id)
+    if row is None:
+        raise _not_found(record_id)
+    try:
+        expected = parse_jst(str(expected_recorded_at).strip())
+    except ValueError:
+        raise ValueError(f"expected_recorded_at は ISO 8601 で渡す（例: 2026-12-17T08:30）: {expected_recorded_at}") from None
+    at = row["recorded_at"].astimezone(TZ).isoformat(timespec="minutes")
+    if not _same_minute(expected, row["recorded_at"]):
+        raise ValueError(f"消していません。記録 id={record_id} の時刻は {at} です。"
+                         "ユーザーに消す記録を確かめてから呼び直す")
+    if repository.delete_user_record(conn, user_id, record_id) != 1:  # 確かめてから消すまでに、ほかの呼び出しで消された
+        conn.rollback()
+        raise _not_found(record_id)
+    conn.commit()
+    return {"deleted_id": record_id, "recorded_at": at, "levels": row.get("levels")}
+
+
 def clamp_days(days: int) -> int:
     return max(MIN_DAYS, min(MAX_DAYS, int(days)))
 
@@ -360,7 +417,8 @@ INSTRUCTIONS = ("アレルギー・花粉の症状を記録し、その時点の
                 "ユーザーが住まいを話したら（引っ越しも）set_home_area で登録する。"
                 "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。"
                 "自分の記録をすべて見たい・取っておきたいと言われたら export_my_records、"
-                "すべて消したいとはっきり言われたときだけ delete_my_records を使う。")
+                "すべて消したいとはっきり言われたときだけ delete_my_records を使う。"
+                "記録1件の段階・薬・メモの直しは update_record、1件消すのは delete_record。")
 
 SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録する（引っ越したら登録し直す）。天気は、この市区町村の役所の位置で取る。
 
@@ -465,11 +523,63 @@ EXPORT_DESCRIPTION = ("ユーザー自身の記録を、すべて書き出す（
 
 DELETE_DESCRIPTION = f"""ユーザー自身の症状の記録を、すべて消す（記録ごとの段階・天気も消える）。消すと戻せない。
 
-- ユーザーが「自分の記録を全部消して」のように、すべて消したいとはっきり言ったときだけ使う。1件だけ消す・直すためには使わない（その道具はまだない）
+- ユーザーが「自分の記録を全部消して」のように、すべて消したいとはっきり言ったときだけ使う。1件だけ消す・直すときは delete_record・update_record を使う
 - 呼ぶ前に、export_my_records（count_only=true）で件数を調べてユーザーに伝え、「消すと戻せない」ことと、先に書き出して取っておけることを伝えて、ユーザーの了承を得る
 - confirm には「{DELETE_PHRASE}」をそのまま、expected_count にはユーザーに伝えた件数を渡す。どちらかが違うと何も消さずにエラーになる（件数が変わっていたら、伝え直して了承を得る）
 - 住まいの登録とログインは残る（記録だけ消える）。ほかの人の記録には触らない
 - 戻り値：消した件数（deleted）"""
+
+
+UPDATE_DESCRIPTION = """ユーザー自身の記録1件の、症状の段階・薬の前後・メモを直す。
+
+- ユーザーが「さっきの記録、目は『ちょっと』だった」「薬は飲んだ後だった」のように、記録の直しを頼んだときに使う
+- record_id は get_records の recent（最近の数件）か、古い記録なら export_my_records の id。どの記録か分からなければ、時刻と段階を見せてユーザーに確かめる
+- items を渡すと、その記録の段階を丸ごと入れ替える（渡さなかった症状は消える）。1つだけ直すときも、残す症状を全部入れる。段階の読み取りは record_symptom と同じ（0=なし 1=ちょっと 2=ひどい。言葉から決める）
+- medication_status の読み取りも record_symptom と同じ（薬はまだ・これから飲む = before、飲んだ後 = after、飲まない = none）
+- 渡さなかった項目は変わらない。note に空文字を渡すとメモを消す
+- 時刻・場所は直せない（天気がその時刻と場所のものなので）。直したいときは delete_record で消して、record_symptom で記録し直す
+- 戻り値：直したあとの記録（levels は数字の段階 0〜2）"""
+
+DELETE_ONE_DESCRIPTION = """ユーザー自身の記録を1件だけ消す（その記録の段階・天気も消える）。消すと戻せない。
+
+- ユーザーが「さっきの記録を消して」「間違えて記録した」のように、1件消したいと言ったときに使う。すべて消すときは delete_my_records
+- record_id は get_records の recent（最近の数件）か、古い記録なら export_my_records の id。呼ぶ前に、消す記録の時刻と段階をユーザーに見せて了承を得る
+- expected_recorded_at には、ユーザーに見せた記録の時刻（ISO 8601、分まで）を渡す。記録の時刻と違うと何も消さずにエラーになる（id の取り違えを防ぐため）
+- 戻り値：消した記録の id・時刻・段階"""
+
+
+def update_record(
+    record_id: Annotated[StrictInt, Field(description="直す記録の id", ge=1, le=MAX_ID)],
+    items: Annotated[dict[str, StrictInt] | None, Field(
+        description="新しい段階（丸ごと入れ替える）。例: {\"目のかゆみ\": 1, \"鼻づまり\": 0}。省略すると変えない")] = None,
+    medication_status: Annotated[Literal["before", "after", "none", "unknown"] | None, Field(
+        description="薬を飲む前(before)・飲んだ後(after)・飲んでいない(none)・不明(unknown)。省略すると変えない")] = None,
+    note: Annotated[str | None, Field(description="新しいメモ（200文字まで）。空文字で消す。省略すると変えない")] = None,
+) -> dict[str, Any]:
+    try:
+        with _connect() as conn:
+            return do_update_record(conn, user_id=_user_id(conn), record_id=record_id, items=items,
+                                    medication_status=medication_status, note=note)
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    except psycopg.Error as e:
+        raise _db_error(e) from None
+
+
+def delete_record(
+    record_id: Annotated[StrictInt, Field(description="消す記録の id", ge=1, le=MAX_ID)],
+    expected_recorded_at: Annotated[str, Field(
+        description="ユーザーに見せて了承を得た、その記録の時刻（ISO 8601、分まで）。例: 2026-12-17T08:30+09:00",
+        max_length=40)],
+) -> dict[str, Any]:
+    try:
+        with _connect() as conn:
+            return do_delete_record(conn, user_id=_user_id(conn), record_id=record_id,
+                                    expected_recorded_at=expected_recorded_at)
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    except psycopg.Error as e:
+        raise _db_error(e) from None
 
 
 def export_my_records(
@@ -497,7 +607,7 @@ def delete_my_records(
 
 
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None) -> MCPServer:
-    """道具6つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。"""
+    """道具8つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。"""
     server = MCPServer(name="allergy-log", instructions=INSTRUCTIONS, auth=auth, token_verifier=token_verifier)
     server.add_tool(record_symptom_tool, name="record_symptom", title="症状を記録する",
                     description=RECORD_DESCRIPTION,
@@ -512,6 +622,12 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
                                                 openWorldHint=True))
     server.add_tool(get_records, title="天気と症状の記録を見る", description=GET_RECORDS_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    server.add_tool(update_record, title="記録を1件直す", description=UPDATE_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                                                openWorldHint=False))
+    server.add_tool(delete_record, title="記録を1件消す", description=DELETE_ONE_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                                                openWorldHint=False))
     server.add_tool(export_my_records, title="自分の記録を書き出す", description=EXPORT_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     server.add_tool(delete_my_records, title="自分の記録をすべて消す", description=DELETE_DESCRIPTION,

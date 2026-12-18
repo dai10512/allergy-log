@@ -238,6 +238,8 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 | `get_records` | 直近 `days` 日（7〜365、既定14）の、日ごとの朝7時の天気（天気・気温・湿度・風速・16方位・風力・PM2.5）・1日の雨・症状ごとのいちばん重い段階・予報の印と、最近の記録 |
 | `set_home_area` | 住まいの市区町村を登録する（天気はその役所の位置で取る） |
 | `export_my_records` | 自分の記録をすべて書き出す（古い順。時刻・場所・段階・薬・メモと、その時の天気。座標・花粉・天気の生データは入れない）。`count_only` で件数だけ |
+| `update_record` | 記録1件の段階（丸ごと入れ替え）・薬の前後・メモを直す。時刻・場所は直せない（消して記録し直す） |
+| `delete_record` | 記録1件を消す。`expected_recorded_at` に、その記録の時刻（分まで）を渡したときだけ消す |
 | `delete_my_records` | 自分の記録をすべて消す。`confirm` に「すべての記録を消す」、`expected_count` に今の件数（`export_my_records` の `count_only`）を渡したときだけ消す。住まいの登録とログインは残る |
 
 道具は、今の人（`ALLERGY_LOG_USER_ID`、なければ `users` の1人だけの人）の分だけを読み書きする。HTTP では、ログインした人（下の「認証（Cognito）」）。
@@ -251,7 +253,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server  # stdio で起動（stdout は MCP のやり取りだけ。ログは stderr）
 ```
 
-通しの試験（MCP のクライアントから stdio で3つの道具を呼ぶ）は、使い捨ての DB `allergy_log_test` で行う。本物の `allergy_log` には書かない。天気の取得で Open-Meteo に繋がる。
+通しの試験（MCP のクライアントから stdio で道具を呼ぶ）は、使い捨ての DB `allergy_log_test` で行う。本物の `allergy_log` には書かない。天気の取得で Open-Meteo に繋がる。
 
 ```sh
 docker compose exec -T db createdb -U allergy allergy_log_test
@@ -275,7 +277,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server --http   # http://127.
 - Host は `127.0.0.1:<ポート>`・`localhost:<ポート>` だけを通す（DNS リバインディング対策。ほかは 421）。Origin が付いていれば、同じ2つだけを通す（ほかは 403）
 - セッションを持たない形（stateless）で、応答は SSE でなく JSON 1つで返す（道具は1回の呼び出しで終わるため。再起動や、あとで複数台で動かすときに困らない）
 - 試し方：MCP Inspector（`npx @modelcontextprotocol/inspector` を開き、Transport に Streamable HTTP、URL に `http://127.0.0.1:8766/mcp`）。Inspector の画面の Origin（`http://localhost:6274` など）は通さないので、Inspector の中継（proxy）経由で繋ぐ。ログインまで試すには、Cognito のアプリクライアントのコールバック URL に Inspector の URL を足す
-- 通しの試験（上と同じ使い捨ての DB で。手元に作り物の Cognito（JWKS を返す小さなサーバーと、そこで署名したトークン）を立て、`--http` で空いているポートに起動する。トークンなし・偽物・期限切れ・登録していない人・スコープ不足が断られ、登録した人なら3つの道具が呼べるのを確かめて止める）：`ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_http -v`
+- 通しの試験（上と同じ使い捨ての DB で。手元に作り物の Cognito（JWKS を返す小さなサーバーと、そこで署名したトークン）を立て、`--http` で空いているポートに起動する。トークンなし・偽物・期限切れ・登録していない人・スコープ不足が断られ、登録した人なら道具が呼べるのを確かめて止める）：`ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_http -v`
 - claude.ai のカスタムコネクタは、公開の HTTPS の URL（ポートの指定なし）が要るので、このままでは繋がらない。トンネルで公開するのは段階5
 
 ### 認証（Cognito）
