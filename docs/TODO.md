@@ -97,7 +97,7 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 | 新しい人の登録 | 上の表のとおり。初回ログインで `users` に作る |
 | Google の同意画面 | 「テスト」のままだと、テストユーザーに入れた人（100人まで）しかログインできない。公開するなら「本番」にする（スコープは `openid email profile` だけなので審査は要らない見込み・推測）。アプリ名・ロゴを出すならブランドの確認が要る |
 | プライバシーポリシー・利用規約 | 🟡 下書きを作り、ログインの前の同意画面と、同意の記録（`consents`）を作った（`src/allergy_log/signup.py`・`pages/`）。⬜ 運営者・連絡先を埋める。⬜ 本文を読み直す（法務の確認はしていない）。⬜ Google の同意画面に URL（`/privacy`・`/terms`）を載せる |
-| 退会・データの削除 | ✅ 記録の書き出し・すべて削除は MCP の `export_my_records`・`delete_my_records` で作った。⬜ 退会（`users` の行と Cognito のユーザーを消す）は、まだ手作業（SQL と Cognito の画面）。✅ 1件だけ直す・消すのは MCP の `update_record`・`delete_record`（時刻・場所は直せない）。書き出しは全件を一度に返すので、記録が増えて重くなったら期間で区切る |
+| 退会・データの削除 | ✅ 記録の書き出し・すべて削除は MCP の `export_my_records`・`delete_my_records` で作った。✅ 退会（記録・`users` の行・Cognito のユーザーを消す）は MCP の `delete_my_account`（ECS のタスクロールに `cognito-idp:AdminDeleteUser`）。✅ 1件だけ直す・消すのは MCP の `update_record`・`delete_record`（時刻・場所は直せない）。書き出しは全件を一度に返すので、記録が増えて重くなったら期間で区切る |
 | 他人の行を読めないこと | Row Level Security（下の「要相談」）。Cognito の側で誰でもユーザーになれる点（段階4の 8）も合わせて決める |
 | 費用 | 人数が増えたときの RDS・Fargate の大きさと、予算アラート（今は月 60 ドル） |
 
