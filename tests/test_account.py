@@ -13,19 +13,20 @@ from allergy_log import account
 from allergy_log.mcp_server import create_server
 
 USERNAME = "google_123456789012345678901"
+SUB = "test-sub-of-owner"
 ISSUER = "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_AbCdEf123"
 
 
 class DeleteAccountTest(unittest.TestCase):
     def run_delete(self, *, confirm=account.CONFIRM_PHRASE, expected=3, count=3, deleted=3, username=USERNAME,
-                   delete_login=None):
+                   delete_login=None, user_ok=True):
         conn = mock.MagicMock()
         delete_login = delete_login or mock.Mock()
         with mock.patch("allergy_log.repository.count_user_records", return_value=count), \
              mock.patch("allergy_log.repository.delete_user_records", return_value=deleted) as records, \
-             mock.patch("allergy_log.repository.delete_user") as user:
+             mock.patch("allergy_log.repository.delete_user", return_value=user_ok) as user:
             try:
-                out = account.delete_account(conn, user_id=7, username=username, confirm=confirm,
+                out = account.delete_account(conn, user_id=7, sub=SUB, username=username, confirm=confirm,
                                              expected_count=expected, delete_login=delete_login)
             except account.AccountError as e:
                 out = e
@@ -35,7 +36,7 @@ class DeleteAccountTest(unittest.TestCase):
         out, conn, records, user, login = self.run_delete()
         self.assertEqual(out["deleted_records"], 3)
         records.assert_called_once_with(conn, 7)
-        user.assert_called_once_with(conn, 7)
+        user.assert_called_once_with(conn, 7, SUB)
         login.assert_called_once_with(USERNAME)
         conn.commit.assert_called_once()
         conn.rollback.assert_not_called()
@@ -58,6 +59,13 @@ class DeleteAccountTest(unittest.TestCase):
         login.assert_not_called()
         conn.commit.assert_not_called()
 
+    def test_other_person_is_not_deleted(self):
+        out, conn, _, _, login = self.run_delete(user_ok=False)  # id と sub が合わない
+        self.assertIsInstance(out, account.AccountError)
+        login.assert_not_called()
+        conn.rollback.assert_called_once()
+        conn.commit.assert_not_called()
+
     def test_cognito_failure_keeps_everything(self):
         out, conn, _, _, _ = self.run_delete(delete_login=mock.Mock(side_effect=RuntimeError("AccessDenied")))
         self.assertIsInstance(out, account.AccountError)
@@ -69,7 +77,9 @@ class DeleteAccountTest(unittest.TestCase):
 class CognitoDeleterTest(unittest.TestCase):
     def test_only_real_issuer(self):
         for issuer in ("http://127.0.0.1:9000/pool", "https://cognito-idp.ap-northeast-1.amazonaws.com/x",
-                       "https://evil.example/ap-northeast-1_AbC"):
+                       "https://evil.example/ap-northeast-1_AbC",
+                       "https://cognito-idp.ap-northeast-1.amazonaws.com/us-east-1_AbCdEf123",
+                       "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_"):
             with self.subTest(issuer=issuer):
                 self.assertIsNone(account.cognito_deleter(issuer))
 
@@ -97,6 +107,47 @@ class ToolTest(unittest.TestCase):
         tool = self.tools(delete_login=mock.Mock())["delete_my_account"]
         self.assertTrue(tool.annotations.destructive_hint)
         self.assertEqual(sorted(tool.input_schema["required"]), ["confirm", "expected_count"])
+
+
+class ToolCallTest(unittest.TestCase):
+    """道具の本体：トークンの人を消す。失敗は ToolError にする。"""
+
+    def call(self, token, **patches):
+        from mcp.server.mcpserver.exceptions import ToolError
+
+        from allergy_log import mcp_server
+        tool = mcp_server._delete_account_tool(mock.Mock())
+        conn = mock.MagicMock()
+        conn.__enter__.return_value = conn
+        with mock.patch("allergy_log.mcp_server.get_access_token", return_value=token), \
+             mock.patch("allergy_log.mcp_server._connect", return_value=conn), \
+             mock.patch("allergy_log.account.delete_account", **patches) as done:
+            try:
+                return tool(confirm=account.CONFIRM_PHRASE, expected_count=0), done
+            except ToolError as e:
+                return e, done
+
+    def token(self):
+        return mock.Mock(subject=SUB, claims={"user_id": 7, "username": USERNAME})
+
+    def test_uses_token_person(self):
+        out, done = self.call(self.token(), return_value={"deleted_records": 0})
+        self.assertEqual(out, {"deleted_records": 0})
+        kw = done.call_args.kwargs
+        self.assertEqual((kw["user_id"], kw["sub"], kw["username"]), (7, SUB, USERNAME))
+
+    def test_errors(self):
+        import psycopg
+
+        from mcp.server.mcpserver.exceptions import ToolError
+        out, done = self.call(None)
+        self.assertIsInstance(out, ToolError)
+        done.assert_not_called()
+        out, _ = self.call(self.token(), side_effect=account.AccountError("退会していません"))
+        self.assertEqual(str(out), "退会していません")
+        out, _ = self.call(self.token(), side_effect=psycopg.OperationalError("secret host"))
+        self.assertIsInstance(out, ToolError)
+        self.assertNotIn("secret host", str(out))
 
 
 if __name__ == "__main__":

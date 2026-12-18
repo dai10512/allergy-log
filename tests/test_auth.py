@@ -106,6 +106,7 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(at.subject, SUB)
         self.assertEqual(at.scopes, ["openid", SCOPE])
         self.assertEqual(at.claims["user_id"], 7)
+        self.assertEqual(at.claims["username"], "google_123")  # 退会で Cognito のユーザーを消すときに使う
 
     def test_rejects(self):
         now = int(time.time())

@@ -39,6 +39,8 @@ def cognito_deleter(issuer: str) -> Callable[[str], None] | None:
     if not m:
         return None
     region, pool = m.groups()
+    if not pool.startswith(region + "_"):  # auth.parse_settings と同じ検査
+        return None
     import boto3  # HTTP で動かすときだけ要る（stdio とテストでは読まない）
     from botocore.config import Config
 
@@ -54,9 +56,11 @@ def cognito_deleter(issuer: str) -> Callable[[str], None] | None:
     return delete
 
 
-def delete_account(conn, *, user_id: int, username: str | None, confirm: str,  # pii:allow（user_id は DB の中の番号）
+def delete_account(conn, *, user_id: int, sub: str, username: str | None, confirm: str,  # pii:allow（user_id は DB の中の番号）
                    expected_count: int, delete_login: Callable[[str], None]) -> dict[str, Any]:
     """その人を退会させる。confirm が CONFIRM_PHRASE で、expected_count が今の記録の件数のときだけ。
+
+    sub はトークンの sub。users の行の cognito_sub と合わなければ、消さずに戻す（別の人を消さない）。
 
     だめなら AccountError で、何も消さない。
     """
@@ -72,7 +76,9 @@ def delete_account(conn, *, user_id: int, username: str | None, confirm: str,  #
     if n != expected_count:  # 数えてから消すまでの間に記録が増減したら、了承した件数と違うので戻す
         conn.rollback()
         raise AccountError(f"退会していません。確かめている間に件数が {n} 件に変わりました。伝え直して了承を得てから呼び直す")
-    repository.delete_user(conn, user_id)
+    if not repository.delete_user(conn, user_id, sub):
+        conn.rollback()
+        raise AccountError("退会していません。ログインした人と記録の持ち主が合いません。つなぎ直してから呼び直す")
     try:
         delete_login(username)
     except Exception as e:  # noqa: BLE001  AWS の文は出さない
