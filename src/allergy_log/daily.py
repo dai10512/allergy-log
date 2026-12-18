@@ -6,6 +6,7 @@
     PYTHONPATH=src .venv/bin/python -m allergy_log.daily                     # 直近3日
     PYTHONPATH=src .venv/bin/python -m allergy_log.daily --past-days 92      # 直近92日まで
     PYTHONPATH=src .venv/bin/python -m allergy_log.daily --since 2025-12-01  # それより前は過去データの API で埋める
+最後に、記録のときに天気が取れなかった記録の天気も埋める（refetch.py。失敗しても終了コードは変えない）。
 Lambda なら EventBridge Scheduler で毎日1回、collect_daily_weather を呼ぶ。
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ import argparse
 from datetime import date, timedelta
 
 from . import repository, weather
+from .refetch import refetch_missing, summary_text
 from .config import get_config, today_jst
 
 RECENT_DAYS = 92  # これより前は archive API（数日遅れで確定する過去データ）から取る
@@ -81,6 +83,14 @@ def main() -> None:
                 print(f"  ⚠️ 取得・保存に失敗しました（{type(e).__name__}）")
                 continue
             print(f"  daily_weather: {n} 日分を保存")
+        # 記録のときに天気が取れなかった分も、ついでに埋める（直近 past_days 日。最低3日。--since なら取れる範囲まで）。
+        # ここが失敗しても、日ごとの天気の成否（終了コード）は変えない
+        try:
+            c = refetch_missing(conn, cfg, days=RECENT_DAYS if a.since else max(a.past_days, 3))
+            print(summary_text(c))
+        except Exception as e:
+            conn.rollback()
+            print(f"⚠️ 天気のない記録の取り直しに失敗しました（{type(e).__name__}）")
     if failed:
         raise SystemExit(f"{failed} 地域で失敗しました")
 
