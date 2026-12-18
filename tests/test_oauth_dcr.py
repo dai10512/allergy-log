@@ -62,8 +62,8 @@ class ParseTest(unittest.TestCase):
 
     def test_metadata(self):
         m = settings()[1].metadata()
-        self.assertEqual(m["authorization_endpoint"], f"{DOMAIN}/oauth2/authorize")
-        self.assertEqual(m["token_endpoint"], f"{DOMAIN}/oauth2/token")
+        self.assertEqual(m["authorization_endpoint"], "https://d111111abcdef8.cloudfront.net/authorize")
+        self.assertEqual(m["token_endpoint"], "https://d111111abcdef8.cloudfront.net/token")
         self.assertEqual(m["code_challenge_methods_supported"], ["S256"])
         self.assertEqual(m["token_endpoint_auth_methods_supported"][0], "none")
         self.assertIn(SCOPE, m["scopes_supported"])

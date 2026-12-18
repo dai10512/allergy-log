@@ -1,6 +1,6 @@
 # 内部の ALB（外からは直接届かない）。CloudFront の VPC オリジンからだけ入ってくる。
 # MCP の道（/mcp）と、保護されたリソースのメタデータ（/.well-known/oauth-protected-resource/mcp）、
-# DCR の窓口（/.well-known/oauth-authorization-server・/register）だけを通し、ほかは 404。
+# DCR の窓口（/.well-known/oauth-authorization-server・/register）、ログインの入口（/authorize・/token・/terms・/privacy）だけを通し、ほかは 404。
 # ダッシュボードはまだ出さない（段階6でログインを付けてから）
 
 locals {
@@ -63,6 +63,23 @@ resource "aws_lb_listener_rule" "mcp" {
     path_pattern {
       # /register と認可サーバーのメタデータは、DCR（src/allergy_log/oauth_dcr.py）の窓口。条件の値は5つまで
       values = ["/mcp", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/register"]
+    }
+  }
+}
+
+# ログインの入口（同意画面）・トークンの中継・規約の画面（src/allergy_log/signup.py）。上のルールは条件の値が5つまでなので分ける
+resource "aws_lb_listener_rule" "signup" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 11
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.mcp.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/authorize", "/token", "/terms", "/privacy"]
     }
   }
 }

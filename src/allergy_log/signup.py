@@ -1,0 +1,332 @@
+"""新しい人の登録と、利用規約・プライバシーポリシーへの同意（ログインの入口）。
+
+DCR の窓口があるとき（oauth_dcr.py）、claude.ai のログインは次の順に進む（メタデータの authorization_endpoint・token_endpoint がここを指す）。
+1. GET /authorize：同意画面を出す。claude.ai が付けてきた値（client_id・redirect_uri・PKCE など）を先に確かめる
+2. POST /authorize：「同意して Google でログイン」。この手続きの code_challenge（PKCE）を pending_consents に残し、
+   Cognito の /oauth2/authorize に送る。identity_provider=Google を足して、Cognito の「Google でログイン」の画面を飛ばす
+3. Google でログイン → Cognito が claude.ai に戻す（コールバックは claude.ai のまま）
+4. POST /token：claude.ai がトークンを取る。本文をそのまま Cognito に渡す。認可コードのときは、返ってきたアクセストークンの sub と、
+   code_verifier から出し直した code_challenge で、2 の同意と結び付ける（Cognito が code_verifier を確かめたあとなので、
+   同意した手続きと同じものだと分かる）。初めての人なら users を作り、consents に同意を書く。
+   結び付かなければトークンを返さない（リフレッシュトークンを取り消してから invalid_grant）
+更新（refresh_token）のときは、今の版に同意済みかを確かめ、未同意なら更新トークンを取り消して invalid_grant。
+DB などが一時的に落ちたときは、更新トークンを取り消さずに temporarily_unavailable（503）。
+
+メールとパスワードでの登録・ログインは、どこにもない（Cognito のユーザープールは Google だけ。infra/cognito）。
+トークン・認可コード・code_verifier はログに出さない。
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import json
+import logging
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode
+
+import anyio
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+from . import repository
+from .oauth_dcr import DcrSettings
+
+log = logging.getLogger(__name__)
+
+TERMS_VERSION = "2026-12-18"   # 利用規約・プライバシーポリシーの版。中身を変えたら上げる（全員にもう一度同意してもらう）
+AUTHORIZE_PATH = "/authorize"
+TOKEN_PATH = "/token"
+TERMS_PATH = "/terms"
+PRIVACY_PATH = "/privacy"
+IDENTITY_PROVIDER = "Google"
+AUTHORIZE_PARAMS = frozenset({"response_type", "client_id", "redirect_uri", "state", "code_challenge",
+                              "code_challenge_method", "scope", "resource"})
+PENDING_MINUTES = 15           # 同意してから、トークンを取るまでの猶予
+MAX_FORM = 16 * 1024           # /authorize・/token の本文の上限（バイト）
+MAX_PARAM = 2048               # 値1つの長さの上限
+MAX_PARAMS = 20
+COGNITO_TIMEOUT = 10
+CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")        # S256 の code_challenge（SHA-256 を base64url、= なし）
+VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")   # RFC 7636 の code_verifier
+PAGES_DIR = Path(__file__).parent / "pages"
+NO_STORE = {"Cache-Control": "no-store"}
+# 同意画面をほかのサイトの枠に入れさせない（押させる細工を防ぐ）。スクリプトは使わない
+PAGE_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+                "X-Frame-Options": "DENY",
+                # no-referrer にすると、ブラウザは同じサイトへの POST でも Origin を null にする（Fetch の仕様）ので same-origin
+                "Referrer-Policy": "same-origin"}
+
+
+def challenge_of(verifier: str) -> str:
+    """code_verifier から S256 の code_challenge を出す（RFC 7636 §4.2）。"""
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def parse_form(raw: bytes) -> dict[str, str]:
+    """application/x-www-form-urlencoded を読む。同じ名前が2つ・多すぎる・長すぎるなら ValueError。"""
+    pairs = parse_qsl(raw.decode("utf-8"), keep_blank_values=True)
+    return unique_params(pairs)
+
+
+def unique_params(pairs) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"{k} が2つあります")
+        if len(k) > 100 or len(v) > MAX_PARAM:
+            raise ValueError("値が長すぎます")
+        out[k] = v
+    if len(out) > MAX_PARAMS:
+        raise ValueError("値が多すぎます")
+    return out
+
+
+def check_authorize(params: Mapping[str, str], s: DcrSettings) -> dict[str, str]:
+    """ログインの入口に来た値を確かめ、Cognito に渡す値を返す。だめなら ValueError（画面に出す文）。
+
+    戻り先（redirect_uri）がおかしいときも、そこへは送らない（どこへでも飛ばせる入口にしない）。
+    決まった名前（AUTHORIZE_PARAMS）だけを残し、ほかは捨てる（identity_provider はこちらで Google に決める。
+    agree などを混ぜたリンクで同意画面を壊させない・想定外の値を Cognito に渡さない）。
+    """
+    out = {k: v for k, v in params.items() if k in AUTHORIZE_PARAMS}
+    if out.get("response_type") != "code":
+        raise ValueError("response_type は code だけ受け付けます")
+    if out.get("client_id") != s.public_client_id:
+        raise ValueError("知らないクライアントです")
+    if out.get("redirect_uri") not in s.redirect_uris:
+        raise ValueError("この戻り先は受け付けていません")
+    if out.get("code_challenge_method") != "S256" or not CHALLENGE_RE.match(out.get("code_challenge", "")):
+        raise ValueError("PKCE（S256）の code_challenge が要ります")
+    scopes = set(out.get("scope", "").split())
+    if not scopes <= {"openid", s.scope}:
+        raise ValueError("知らないスコープがあります")
+    return out
+
+
+def cognito_authorize_url(params: Mapping[str, str], s: DcrSettings) -> str:
+    return f"{s.login_domain}/oauth2/authorize?{urlencode({**params, 'identity_provider': IDENTITY_PROVIDER})}"
+
+
+def complete_login(conn, sub: str, challenge: str | None, version: str = TERMS_VERSION) -> bool:
+    """トークンを取った人（sub）と、同意画面での同意（challenge）を結び付ける。結び付いたら True（コミットまでする）。
+
+    すでに version に同意している人は、同意の行がなくても通す（残っていれば片付ける）。
+    初めての人・前の版にしか同意していない人は、この手続きの同意（PENDING_MINUTES 以内）がなければ False（何も書かない）。
+    """
+    if repository.consented_user_id(conn, sub, version) is not None:
+        if challenge:
+            repository.take_pending_consent(conn, challenge, PENDING_MINUTES)
+        conn.commit()
+        return True
+    agreed = repository.take_pending_consent(conn, challenge, PENDING_MINUTES) if challenge else None
+    if agreed != version:
+        conn.rollback()
+        return False
+    user_id = repository.ensure_user_for_sub(conn, sub)
+    repository.add_consent(conn, user_id, version)
+    conn.commit()
+    return True
+
+
+# ---- 画面 ----
+
+def _page(title: str, body: str) -> str:
+    return f"""<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)}</title>
+<style>
+body{{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;line-height:1.7;color:#1f2328;background:#fff;margin:0;padding:24px 16px}}
+main{{max-width:640px;margin:0 auto}}h1{{font-size:1.4rem}}h2{{font-size:1.1rem;margin-top:1.6em}}
+.box{{border:1px solid #d0d7de;border-radius:8px;padding:12px 16px;background:#f6f8fa}}
+.err{{border:1px solid #cf222e;border-radius:8px;padding:8px 12px;color:#cf222e}}
+label{{display:block;margin:16px 0}}button{{font-size:1rem;padding:12px 20px;border-radius:8px;border:0;background:#1f6feb;color:#fff;width:100%}}
+a{{color:#0969da}}small{{color:#59636e}}
+@media (prefers-color-scheme: dark){{body{{background:#0d1117;color:#e6edf3}}.box{{background:#161b22;border-color:#30363d}}a{{color:#4493f8}}small{{color:#9198a1}}}}
+</style></head><body><main>{body}</main></body></html>"""
+
+
+def consent_page(params: Mapping[str, str], error: str | None = None) -> str:
+    hidden = "".join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(v)}">' for k, v in params.items())
+    err = f'<p class="err">{html.escape(error)}</p>' if error else ""
+    return _page("allergy-log にログイン", f"""
+<h1>allergy-log にログイン</h1>
+{err}
+<p>アレルギー・花粉の症状を記録し、天気と並べて見るためのサービスです。はじめに、次のことに同意してください。</p>
+<div class="box"><ul>
+<li>症状の記録（健康に関する情報）と、住まい・記録した場所の市区町村を預かります。</li>
+<li>記録は、あなたが使う Claude（claude.ai）から読み書きします。Claude に渡った内容は Anthropic の規約に従って扱われます。</li>
+<li>ログインは Google アカウントだけです。メールアドレスとパスワードの登録はありません。</li>
+<li>記録はいつでも書き出し・削除でき、退会すると記録とアカウントを消します。</li>
+<li>医療の診断や助言ではありません。</li>
+</ul></div>
+<p>くわしくは <a href="{TERMS_PATH}" target="_blank" rel="noopener">利用規約</a> と
+<a href="{PRIVACY_PATH}" target="_blank" rel="noopener">プライバシーポリシー</a>（{TERMS_VERSION} 版）をご覧ください。</p>
+<form method="post" action="{AUTHORIZE_PATH}">
+{hidden}<input type="hidden" name="terms_version" value="{TERMS_VERSION}">
+<label><input type="checkbox" name="agree" value="yes" required> 利用規約とプライバシーポリシーに同意し、健康に関する情報を預けることに同意します</label>
+<button type="submit">同意して Google でログイン</button>
+</form>
+<p><small>同意しない場合は、この画面を閉じてください。何も登録されません。</small></p>""")
+
+
+def error_page(message: str) -> str:
+    return _page("ログインできません", f"<h1>ログインできません</h1><p class=\"err\">{html.escape(message)}</p>"
+                 "<p>claude.ai のコネクタの設定から、もう一度つなぎ直してください。</p>")
+
+
+def document_page(name: str) -> str:
+    """pages/<name>.html（本文だけ）を、画面の枠に入れる。"""
+    body = (PAGES_DIR / f"{name}.html").read_text(encoding="utf-8")
+    title = {"terms": "利用規約", "privacy": "プライバシーポリシー"}[name]
+    return _page(f"{title}（allergy-log）", body.replace("{TERMS_VERSION}", TERMS_VERSION))
+
+
+# ---- Cognito との通信 ----
+
+def post_cognito(url: str, body: bytes, headers: Mapping[str, str]) -> tuple[int, bytes, str]:
+    """Cognito に本文をそのまま送り、(状態コード, 本文, Content-Type)。繋がらなければ OSError。"""
+    req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=COGNITO_TIMEOUT) as res:
+            return res.status, res.read(MAX_FORM * 4), res.headers.get("Content-Type", "application/json")
+    except urllib.error.HTTPError as e:  # 400 など。Cognito の誤りの JSON をそのまま返す
+        with e:
+            return e.code, e.read(MAX_FORM), e.headers.get("Content-Type", "application/json")
+
+
+async def _read_body(request: Request) -> bytes | None:
+    """本文を MAX_FORM まで読む。超えたら None。"""
+    length = request.headers.get("content-length")
+    if length is not None and (not length.isdigit() or int(length) > MAX_FORM):
+        return None
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_FORM:
+            return None
+    return raw
+
+
+def _oauth_error(code: str, description: str, status: int = 400) -> JSONResponse:
+    return JSONResponse({"error": code, "error_description": description}, status_code=status, headers=NO_STORE)
+
+
+def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[], object],
+           post: Callable[[str, bytes, Mapping[str, str]], tuple[int, bytes, str]] | None = None):
+    """(パス, 方式, 関数) の並びを返す。decode はアクセストークンを確かめて中身を返す関数（CognitoTokenVerifier.decode）。"""
+    origin = s.issuer.rstrip("/")
+    post = post or post_cognito
+
+    def html_response(text: str, status: int = 200) -> HTMLResponse:
+        return HTMLResponse(text, status_code=status, headers={**PAGE_HEADERS, **NO_STORE})
+
+    async def authorize_get(request: Request) -> Response:
+        try:
+            params = check_authorize(unique_params(request.query_params.multi_items()), s)
+        except ValueError as e:
+            return html_response(error_page(str(e)), 400)
+        return html_response(consent_page(params))
+
+    async def authorize_post(request: Request) -> Response:
+        sent_from = request.headers.get("origin")
+        site = request.headers.get("sec-fetch-site")
+        if (sent_from is not None and sent_from != origin) or site in ("cross-site", "same-site"):  # ほかのサイトから送らせた同意は受け付けない
+            return html_response(error_page("この画面から送られていません"), 403)
+        raw = await _read_body(request)
+        try:
+            if raw is None:
+                raise ValueError("送られた値が大きすぎます")
+            form = parse_form(raw)
+            agree, version = form.pop("agree", ""), form.pop("terms_version", "")
+            params = check_authorize(form, s)
+        except (ValueError, UnicodeDecodeError) as e:
+            return html_response(error_page(str(e) if isinstance(e, ValueError) else "送られた値を読めません"), 400)
+        if version != TERMS_VERSION:
+            return html_response(consent_page(params, "規約が新しくなりました。読み直してから同意してください"), 400)
+        if agree != "yes":
+            return html_response(consent_page(params, "同意のチェックを入れてください"), 400)
+
+        def save() -> None:
+            with connect() as conn:
+                repository.add_pending_consent(conn, params["code_challenge"], TERMS_VERSION, PENDING_MINUTES)
+                conn.commit()
+        try:
+            await anyio.to_thread.run_sync(save)
+        except Exception as e:  # noqa: BLE001  DB の文は出さない
+            log.warning("同意を残せませんでした（%s）", type(e).__name__)
+            return html_response(error_page("いまログインできません。少し待ってからやり直してください"), 503)
+        return RedirectResponse(cognito_authorize_url(params, s), status_code=303, headers=NO_STORE)
+
+    async def token(request: Request) -> Response:
+        raw = await _read_body(request)
+        if raw is None:
+            return _oauth_error("invalid_request", "本文が大きすぎます", 413)
+        try:
+            form = parse_form(raw)
+        except (ValueError, UnicodeDecodeError):
+            return _oauth_error("invalid_request", "本文を読めません")
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        if request.headers.get("authorization"):  # シークレットつきのクライアント（Basic）も、そのまま渡す
+            headers["Authorization"] = request.headers["authorization"]
+        try:
+            status, body, ctype = await anyio.to_thread.run_sync(post, f"{s.login_domain}/oauth2/token", raw, headers)
+        except OSError as e:
+            log.warning("Cognito のトークンの窓口に繋がりません（%s）", type(e).__name__)
+            return _oauth_error("temporarily_unavailable", "ログインの仕組みに繋がりません", 502)
+        passthrough = Response(body, status_code=status, media_type=ctype, headers=NO_STORE)
+        grant = form.get("grant_type")
+        if grant not in ("authorization_code", "refresh_token") or status != 200:
+            return passthrough
+
+        verifier = form.get("code_verifier", "")
+        challenge = challenge_of(verifier) if VERIFIER_RE.match(verifier) else None
+        data: dict = {}
+
+        def link() -> bool:
+            # 認可コード：同意と結び付けて登録する。更新：今の版に同意済みかだけ見る（版を上げたあと、
+            # 古い同意のままトークンを更新させず、invalid_grant で claude.ai に同意画面からやり直させる）
+            # complete_login はコミットまで終えるので、このあと応答が届かなくても users・consents は残る（次のログインで通るだけで害はない）
+            nonlocal data
+            data = json.loads(body)
+            claims = decode(data["access_token"])
+            with connect() as conn:
+                if grant == "refresh_token":
+                    return repository.consented_user_id(conn, claims["sub"], TERMS_VERSION) is not None
+                return complete_login(conn, claims["sub"], challenge)
+        try:
+            linked = await anyio.to_thread.run_sync(link)
+        except Exception as e:  # noqa: BLE001  トークンや DB の文は出さない
+            log.warning("ログインした人を確かめられませんでした（%s）", type(e).__name__)
+            if grant == "refresh_token":  # 一時的な失敗で、同意済みの人の更新トークンを失わせない
+                return _oauth_error("temporarily_unavailable", "いまログインを確かめられません", 503)
+            linked = False
+        if linked:
+            return passthrough
+        refresh = data.get("refresh_token") if isinstance(data, dict) else None
+        if not isinstance(refresh, str):  # 更新のときは、新しい更新トークンが返らないことがある
+            refresh = form.get("refresh_token")
+        if isinstance(refresh, str) and form.get("client_id"):  # 渡さないトークンは、使えないように取り消す（失敗しても続ける）
+            try:
+                await anyio.to_thread.run_sync(post, f"{s.login_domain}/oauth2/revoke",
+                                               urlencode({"token": refresh, "client_id": form["client_id"]}).encode(),
+                                               dict(headers))
+            except OSError:
+                pass
+        log.warning("同意と結び付かないログインを断りました")
+        return _oauth_error("invalid_grant", "利用規約・プライバシーポリシーへの同意を確かめられませんでした。"
+                            "もう一度つなぎ直し、同意画面で同意してください")
+
+    async def terms(request: Request) -> Response:  # noqa: ARG001
+        return HTMLResponse(document_page("terms"), headers={**PAGE_HEADERS, "Cache-Control": "public, max-age=300"})
+
+    async def privacy(request: Request) -> Response:  # noqa: ARG001
+        return HTMLResponse(document_page("privacy"), headers={**PAGE_HEADERS, "Cache-Control": "public, max-age=300"})
+
+    return [(AUTHORIZE_PATH, ["GET"], authorize_get), (AUTHORIZE_PATH, ["POST"], authorize_post),
+            (TOKEN_PATH, ["POST"], token), (TERMS_PATH, ["GET"], terms), (PRIVACY_PATH, ["GET"], privacy)]

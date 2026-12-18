@@ -40,7 +40,7 @@ from starlette.responses import PlainTextResponse
 from . import area as areas
 from . import repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
-from . import oauth_dcr
+from . import oauth_dcr, signup
 from .oauth_dcr import DcrSettings, parse_dcr_settings
 from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
@@ -608,6 +608,10 @@ def delete_my_records(
         raise _db_error(e) from None
 
 
+def _no_decode(token: str):
+    raise RuntimeError("トークンを確かめる設定がありません")
+
+
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None,
                   dcr: DcrSettings | None = None) -> MCPServer:
     """道具8つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
@@ -648,6 +652,10 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
         metadata, register = oauth_dcr.routes(dcr)
         server.custom_route(oauth_dcr.METADATA_PATH, methods=["GET"], include_in_schema=False)(metadata)
         server.custom_route(oauth_dcr.REGISTER_PATH, methods=["POST"], include_in_schema=False)(register)
+        # ログインの入口（同意画面）とトークンの中継、規約の画面。新しい人は、ここで同意してから登録される（signup.py）
+        decode = token_verifier.decode if token_verifier else _no_decode
+        for path, methods, handler in signup.routes(dcr, decode, _connect):
+            server.custom_route(path, methods=methods, include_in_schema=False)(handler)
 
     return server
 
@@ -728,9 +736,18 @@ def transport_security(port: int, public_url: str | None = None) -> TransportSec
     )
 
 
+_require_consent = False  # DCR の窓口（同意画面）があるときは True。今の版の規約に同意した人だけを通す
+
+
 def find_user_by_sub(sub: str) -> int | None:
-    """users.cognito_sub が sub の人の id。いなければ None（→ 401）。トークンを確かめるたびに、別スレッドで呼ばれる。"""
+    """users.cognito_sub が sub の人の id。いなければ None（→ 401）。トークンを確かめるたびに、別スレッドで呼ばれる。
+
+    同意画面があるとき（_require_consent）は、今の版（signup.TERMS_VERSION）の規約に同意した人だけ。
+    版を上げると、前の版にしか同意していない人は 401 になり、claude.ai からつなぎ直すと同意画面が出る。
+    """
     with _connect() as conn:
+        if _require_consent:
+            return repository.consented_user_id(conn, sub, signup.TERMS_VERSION)
         return repository.user_id_for_cognito_sub(conn, sub)
 
 
@@ -755,8 +772,9 @@ def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSett
     # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
     # 認証（段階4）：SDK が /mcp の前に、トークンの確かめ（CognitoTokenVerifier）とスコープの確かめを挟む。
     #   トークンがない・だめなら 401（WWW-Authenticate に保護されたリソースのメタデータの場所）、スコープが足りなければ 403。
-    global _auth_required
+    global _auth_required, _require_consent
     _auth_required = True
+    _require_consent = dcr is not None
     server = create_server(auth=auth_settings(cs, dcr), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub), dcr=dcr)
     print(f"MCP（Streamable HTTP・Cognito の認証あり{'・DCR の窓口あり' if dcr else ''}）: http://{host}:{port}{HTTP_PATH}",
           file=sys.stderr)

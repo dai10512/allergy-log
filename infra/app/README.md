@@ -11,7 +11,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 | 部品 | 中身 |
 |---|---|
 | ネットワーク | VPC・2つの AZ。NAT は使わない（タスクに公開の IP を持たせて外へ出る。入ってくるのは ALB からだけ） |
-| ALB | 内部（外から直接届かない）。`/mcp`・`/.well-known/oauth-protected-resource/mcp`・DCR の窓口（`/.well-known/oauth-authorization-server`・`/register`）だけを通し、ほかは 404 |
+| ALB | 内部（外から直接届かない）。`/mcp`・`/.well-known/oauth-protected-resource/mcp`・DCR の窓口（`/.well-known/oauth-authorization-server`・`/register`）・ログインの入口（`/authorize`・`/token`・`/terms`・`/privacy`）だけを通し、ほかは 404 |
 | ECS | ARM の Fargate（0.25 vCPU・512 MiB）で1台。ルートのファイルシステムは読み取りだけ |
 | RDS | Postgres 18・db.t4g.micro・暗号化・バックアップ7日・削除保護。パスワードは RDS が Secrets Manager に作る |
 | 秘密情報 | DB のユーザー名・パスワード（Secrets Manager）を、ECS がタスクの環境変数に埋める。住まいの地点は AWS には預けず、claude.ai で市区町村を登録する（`set_home_area`） |
@@ -42,6 +42,15 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 10. claude.ai で住まいの市区町村を登録する（例：「住まいは〇〇区」）。過去92日の天気もこのとき取る
 
 ログは CloudWatch Logs の `log_group`（30日で消える）。
+
+### 動いている DB に、あとから足した SQL を流す（例：`009_signup_consent.sql`）
+
+`db_init` は空の DB にしか流さないので、足した1つだけを `--apply` で流す。新しいイメージを出す**前に**流す（新しいコードは新しい表を使う）。
+
+1. RDS の手動スナップショットを取る（`aws rds create-db-snapshot`）
+2. 7 の命令を `["python","-m","allergy_log.db_init","--apply","009_signup_consent.sql"]` にして動かす（今のイメージに 009 が入っていなければ、先に新しいイメージを push し、`job` のタスク定義だけ新しいタグにする）
+3. 新しいイメージで `terraform apply`（ALB のルールも足される）
+4. claude.ai でつなぎ直し、同意画面で同意する（009 のあと、同意していない人は 401 になる。owner も1回だけ同意が要る）
 
 ## 気をつけること
 

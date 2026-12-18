@@ -5,6 +5,7 @@ RDS は外から繋げない場所に置くので、psql の代わりに、同�
 使い方:
     PYTHONPATH=src .venv/bin/python -m allergy_log.db_init                        # 表を作る（あれば何もしない）
     PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --cognito-sub <sub>    # owner に Cognito の sub を結び付ける
+    PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --apply 009_signup_consent.sql  # 表がある DB に、足した1つを流す
 """
 from __future__ import annotations
 
@@ -47,6 +48,23 @@ def apply_init(conn, files: list[Path]) -> bool:
     return True
 
 
+def apply_one(conn, name: str, files: list[Path]) -> None:
+    """表がすでにある DB に、db/init の1つのファイルだけを1つの取引で流す（あとから足した変更を、動いている DB に入れる）。
+
+    同じファイルを2回流すと、たいてい「すでにある」で失敗し、何も変えずに止まる。
+    """
+    match = [f for f in files if f.name == name]
+    if not match:
+        raise SystemExit(f"db/init に {name} がありません")
+    with conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('public.users') IS NOT NULL")
+        if not cur.fetchone()[0]:
+            raise SystemExit("表がまだありません。先に --apply なしで表を作ってください")
+        print(f"  {name}")
+        cur.execute(match[0].read_text())
+    conn.commit()
+
+
 def link_owner(conn, sub: str) -> None:
     """owner（005_users.sql で作る最初の人）に Cognito の sub を結び付ける。"""
     with conn.cursor() as cur:
@@ -60,9 +78,16 @@ def link_owner(conn, sub: str) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description="空の DB に表を作る")
     p.add_argument("--cognito-sub", type=check_sub, help="owner に結び付ける Cognito の sub")
+    p.add_argument("--apply", metavar="FILE", help="表がある DB に、db/init の FILE（例：009_signup_consent.sql）だけを流す")
     a = p.parse_args()
+    if a.apply and a.cognito_sub:
+        p.error("--apply と --cognito-sub は一緒に使えません")
     cfg = get_config()
     with repository.connect(cfg.database_url, connect_timeout=10) as conn:
+        if a.apply:
+            apply_one(conn, a.apply, init_files())
+            print(f"{a.apply} を流しました")
+            return
         print("表を作りました" if apply_init(conn, init_files()) else "表はすでにあります（何もしません）")
         if a.cognito_sub:
             link_owner(conn, a.cognito_sub)

@@ -49,6 +49,51 @@ def user_id_for_cognito_sub(conn, sub: str) -> int | None:
     return row[0] if row else None
 
 
+def consented_user_id(conn, sub: str, terms_version: str) -> int | None:
+    """Cognito の sub に結び付けた users.id。ただし terms_version の規約に同意している人だけ（ほかは None）。"""
+    row = conn.execute("""
+        SELECT u.id FROM users u JOIN consents c ON c.user_id = u.id
+        WHERE u.cognito_sub = %s AND c.terms_version = %s
+        """, (sub, terms_version)).fetchone()
+    return row[0] if row else None
+
+
+def add_pending_consent(conn, code_challenge: str, terms_version: str, keep_minutes: int) -> None:
+    """同意画面で同意した手続きを残す。古い（keep_minutes より前の）行は、ついでに消す。コミットは呼び出し側。"""
+    conn.execute("DELETE FROM pending_consents WHERE created_at < now() - make_interval(mins => %s)", (keep_minutes,))
+    conn.execute("""
+        INSERT INTO pending_consents (code_challenge, terms_version) VALUES (%s, %s)
+        ON CONFLICT (code_challenge) DO UPDATE SET terms_version = EXCLUDED.terms_version, created_at = now()
+        """, (code_challenge, terms_version))
+
+
+def take_pending_consent(conn, code_challenge: str, keep_minutes: int) -> str | None:
+    """同意画面で残した手続きを取り出して消す（1回きり）。古い・ないなら None。返すのは同意した版。"""
+    row = conn.execute("""
+        DELETE FROM pending_consents
+        WHERE code_challenge = %s AND created_at >= now() - make_interval(mins => %s)
+        RETURNING terms_version
+        """, (code_challenge, keep_minutes)).fetchone()
+    return row[0] if row else None
+
+
+def ensure_user_for_sub(conn, sub: str) -> int:
+    """sub の人の users.id。いなければ作る（名前なし）。コミットは呼び出し側。"""
+    row = conn.execute("SELECT id FROM users WHERE cognito_sub = %s", (sub,)).fetchone()
+    if row:  # 先に探す（INSERT ... ON CONFLICT は、ぶつかるたびに id の番号を空で使う）
+        return row[0]
+    return conn.execute("""
+        INSERT INTO users (cognito_sub) VALUES (%s)
+        ON CONFLICT (cognito_sub) DO UPDATE SET cognito_sub = EXCLUDED.cognito_sub
+        RETURNING id
+        """, (sub,)).fetchone()[0]
+
+
+def add_consent(conn, user_id: int, terms_version: str) -> None:
+    conn.execute("INSERT INTO consents (user_id, terms_version) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                 (user_id, terms_version))
+
+
 @dataclass(frozen=True)
 class Area:
     """住まいの地域（areas の1行）。座標が None なのは既定の地点（.env の LOCATION_LAT・LOCATION_LON を使う）。"""
