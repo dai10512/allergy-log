@@ -120,9 +120,9 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 
 - [ ] **自動起動（launchd）**：日ごとの天気の取得（`daily.py` を1日1回）・ダッシュボード・Ollama を、Mac の起動時やログイン時に自動で上げるか。プロジェクトの外（`~/Library/LaunchAgents`）に置くことになる
 - [ ] **予報の値を確定値に置き換える時刻**：画面に「予報」と書くところまでは2周目で対応した。確定値にするには、翌日以降に `daily.py` をもう一度流す必要がある（既定の過去3日分の上書きで足りる）。自動起動（launchd）と一緒に決める
-- [ ] **Lambda への移行の時期と形**：`lambda_handler.py` は Function URL の形（`body` の JSON を読む・`statusCode` と `body` で返す）になっておらず、`items` が空のときは 400 で断るようにした。Function URL の形は移すときに直す
+- [ ] **Lambda への移行の時期と形**：`lambda_handler.py` は Function URL の形（`body` の JSON を読む・`statusCode` と `body` で返す）になっておらず、`items` も `symptoms` もないとき・形が違うときは 400 で断るようにした。Function URL の形は移すときに直す
 - [ ] **GitHub に上げる時期**：上げる前に、`.env`・座標・データが入っていないかを確かめる
-- [ ] **(9) Lambda・RDS に移す前の前提**：Function URL に認証を付ける（今のままだと誰でも記録できる）。`DATABASE_URL` を平文の環境変数に置かず、Secrets Manager か IAM の DB 認証にする。RDS は `sslmode=verify-full`・非公開（VPC の中）・KMS で暗号化・自動バックアップ。✅ Lambda で例外が起きたとき、例外の文（接続先・SQL など）を呼び出し元やログに出さない（`lambda_handler.py` は 500 と決まった文を返し、ログには例外の種類の名前だけ）。Ollama は Lambda から呼べないので、読み取りをクラウドの LLM に替えると、健康の記録を外部に送ることになる
+- [ ] **(9) Lambda・RDS に移す前の前提**：Function URL に認証を付ける（今のままだと誰でも記録できる）。`DATABASE_URL` を平文の環境変数に置かず、Secrets Manager か IAM の DB 認証にする。RDS は `sslmode=verify-full`・非公開（VPC の中）・KMS で暗号化・自動バックアップ。✅ Lambda で例外が起きたとき、例外の文（接続先・SQL など）を呼び出し元やログに出さない（`lambda_handler.py` は、設定の読み込みと記録で起きた予期しない例外に 500 と決まった文を返し、ログには例外の種類の名前と起きた行だけ。入力の誤りの 400 は自前の文と入力の値だけを返す）。Ollama は Lambda から呼べないので、読み取りをクラウドの LLM に替えると、健康の記録を外部に送ることになる
 - [ ] **(10) GitHub のリポジトリは非公開のままにする**：コミットの作成者（名前・メール）・健康の情報・最初のコミットの「個人情報の確認を省いた」旨のメモが入っている。公開するなら履歴を作り直す
 - [ ] **(11) 自宅の座標の保存**：`weather_snapshots.latitude`・`longitude` に1行ずつ入り、`raw`（jsonb）の中にも入っている。列を消すか、丸めるか、`raw` から抜くかを決める
 - [ ] **Row Level Security（Postgres の行ごとの権限）**：今は人ごとの絞り込みをコードの SQL（`WHERE user_id = …`）だけで行っている。人が増えたり、AWS に移したりするときに、DB の側でも他人の行を読めないようにする（RLS）かを決める。段階3では入れない
