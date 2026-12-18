@@ -186,6 +186,33 @@ class HealthzTest(unittest.TestCase):
         self.assertEqual((r.status_code, r.text), (200, "ok"))
 
 
+class ExportDeleteTest(unittest.TestCase):
+    def test_export_record_adds_extras(self):
+        from allergy_log.mcp_server import export_record
+        row = {"id": 1, "recorded_at": datetime(2026, 12, 18, 8, 0, tzinfo=TZ), "levels": {"目のかゆみ": 1},
+               "medication_status": "after", "medicine_name": "抗ヒスタミン", "pressure": Decimal("1012.3"),
+               "pm10": None, "temperature": Decimal("8.5")}
+        rec = export_record(row)
+        self.assertEqual(rec["medicine_name"], "抗ヒスタミン")
+        self.assertEqual(rec["pressure_hpa"], 1012.3)
+        self.assertEqual(rec["temperature_c"], 8.5)
+        self.assertNotIn("pm10", rec)
+
+    def test_delete_needs_exact_phrase(self):
+        from unittest import mock
+
+        from allergy_log.mcp_server import DELETE_PHRASE, do_delete_records
+        conn = mock.MagicMock()
+        with mock.patch("allergy_log.repository.delete_user_records", return_value=3) as d:
+            for bad in ("", "消す", "はい", None):
+                with self.assertRaises(ValueError):
+                    do_delete_records(conn, user_id=1, confirm=bad)
+            d.assert_not_called()
+            self.assertEqual(do_delete_records(conn, user_id=1, confirm=f" {DELETE_PHRASE} ")["deleted"], 3)
+        d.assert_called_once_with(conn, 1)
+        conn.commit.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
 

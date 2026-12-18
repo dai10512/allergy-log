@@ -108,6 +108,36 @@ class UserIsolationTest(unittest.TestCase):
             with self.assertRaises(ToolError):
                 mcp_server.list_symptoms()
 
+    def test_export_and_delete_own_records(self):
+        from allergy_log import mcp_server
+
+        mine = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 1}, note="書き出しの試験")
+        mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻水": 2})
+        theirs = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": 2})
+
+        # 書き出し：自分の分だけ、古い順
+        out = mcp_server.export_data(self.conn, self.other)
+        self.assertEqual(out["count"], 2)
+        self.assertEqual(out["records"][0]["id"], mine["id"])
+        self.assertEqual(out["records"][0]["levels"], {"くしゃみ": 1})
+        self.assertEqual(out["records"][0]["note"], "書き出しの試験")
+        self.assertNotIn(theirs["id"], [r["id"] for r in out["records"]])
+
+        # 消す：合言葉が違えば何も消さない
+        with self.assertRaises(ValueError):
+            mcp_server.do_delete_records(self.conn, user_id=self.other, confirm="消して")
+        self.assertEqual(mcp_server.export_data(self.conn, self.other)["count"], 2)
+
+        # 自分の分だけ消え、段階も消え、ほかの人の分と人の行は残る
+        self.assertEqual(mcp_server.do_delete_records(self.conn, user_id=self.other,
+                                                      confirm=mcp_server.DELETE_PHRASE)["deleted"], 2)
+        self.assertEqual(mcp_server.export_data(self.conn, self.other)["count"], 0)
+        left = self.conn.execute(
+            "SELECT count(*) FROM symptom_items i WHERE i.symptom_log_id = %s", (mine["id"],)).fetchone()[0]
+        self.assertEqual(left, 0)
+        self.assertEqual([r["id"] for r in mcp_server.export_data(self.conn, self.owner)["records"]], [theirs["id"]])
+        self.assertIsNotNone(self.conn.execute("SELECT 1 FROM users WHERE id = %s", (self.other,)).fetchone())
+
     def test_home_area(self):
         from allergy_log import area, mcp_server, repository
         from datetime import datetime, time, timedelta
