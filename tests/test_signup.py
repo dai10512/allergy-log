@@ -147,6 +147,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("同意して Google でログイン", r.text)
         self.assertIn("frame-ancestors 'none'", r.headers["content-security-policy"])
+        self.assertEqual(r.headers["referrer-policy"], "same-origin")  # no-referrer だと POST の Origin が null になる
         bad = self.c.get("/authorize", params={**PARAMS, "redirect_uri": "https://evil.example/cb"})
         self.assertEqual(bad.status_code, 400)
         self.assertNotIn("location", bad.headers)
@@ -164,7 +165,8 @@ class HttpTest(unittest.TestCase):
 
             add.reset_mock()
             for over, headers, status in (({"agree": ""}, {}, 400), ({"terms_version": "old"}, {}, 400),
-                                          ({}, {"origin": "https://evil.example"}, 403),
+                                          ({}, {"origin": "https://evil.example"}, 403), ({}, {"origin": "null"}, 403),
+                                          ({}, {"sec-fetch-site": "cross-site"}, 403),
                                           ({"client_id": "x"}, {}, 400)):
                 with self.subTest(over=over, headers=headers):
                     self.assertEqual(self.c.post("/authorize", data={**form, **over}, headers=headers).status_code, status)
@@ -195,9 +197,30 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(url, f"{DOMAIN}/oauth2/revoke")
         self.assertEqual(parse_qs(body.decode()), {"token": ["RT"], "client_id": [PUBLIC]})
 
+    def test_token_broken_response(self):
+        self.post.return_value = (200, b"not json", "application/json")
+        r = self.token()
+        self.assertEqual(r.json()["error"], "invalid_grant")
+        self.post.return_value = (200, b'{"access_token":"AT"}', "application/json")
+        with mock.patch.object(signup, "complete_login", side_effect=RuntimeError("db")):
+            self.assertEqual(self.token().json()["error"], "invalid_grant")
+        self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/token")  # 取り消すトークンがなければ revoke しない
+
+    def test_refresh_checks_consent(self):
+        with mock.patch("allergy_log.repository.consented_user_id", return_value=3) as seen:
+            self.assertEqual(self.token(grant_type="refresh_token", refresh_token="RT").status_code, 200)
+        seen.assert_called_once_with(self.conn, SUB, signup.TERMS_VERSION)
+        self.post.return_value = (200, b'{"access_token":"AT","id_token":"IT"}', "application/json")
+        with mock.patch("allergy_log.repository.consented_user_id", return_value=None):
+            r = self.token(grant_type="refresh_token", refresh_token="OLD")
+        self.assertEqual((r.status_code, r.json()["error"]), (400, "invalid_grant"))
+        url, body, _ = self.post.call_args.args
+        self.assertEqual(url, f"{DOMAIN}/oauth2/revoke")
+        self.assertEqual(parse_qs(body.decode())["token"], ["OLD"])
+
     def test_token_passthrough(self):
         with mock.patch.object(signup, "complete_login") as done:
-            self.assertEqual(self.token(grant_type="refresh_token", refresh_token="RT").status_code, 200)
+            self.assertEqual(self.token(grant_type="client_credentials").status_code, 200)
             self.post.return_value = (400, b'{"error":"invalid_grant"}', "application/json")
             r = self.token()
             self.assertEqual((r.status_code, r.json()["error"]), (400, "invalid_grant"))

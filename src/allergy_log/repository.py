@@ -79,6 +79,9 @@ def take_pending_consent(conn, code_challenge: str, keep_minutes: int) -> str | 
 
 def ensure_user_for_sub(conn, sub: str) -> int:
     """sub の人の users.id。いなければ作る（名前なし）。コミットは呼び出し側。"""
+    row = conn.execute("SELECT id FROM users WHERE cognito_sub = %s", (sub,)).fetchone()
+    if row:  # 先に探す（INSERT ... ON CONFLICT は、ぶつかるたびに id の番号を空で使う）
+        return row[0]
     return conn.execute("""
         INSERT INTO users (cognito_sub) VALUES (%s)
         ON CONFLICT (cognito_sub) DO UPDATE SET cognito_sub = EXCLUDED.cognito_sub

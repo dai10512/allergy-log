@@ -54,7 +54,9 @@ PAGES_DIR = Path(__file__).parent / "pages"
 NO_STORE = {"Cache-Control": "no-store"}
 # 同意画面をほかのサイトの枠に入れさせない（押させる細工を防ぐ）。スクリプトは使わない
 PAGE_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
-                "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
+                "X-Frame-Options": "DENY",
+                # no-referrer にすると、ブラウザは同じサイトへの POST でも Origin を null にする（Fetch の仕様）ので same-origin
+                "Referrer-Policy": "same-origin"}
 
 
 def challenge_of(verifier: str) -> str:
@@ -229,7 +231,8 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
 
     async def authorize_post(request: Request) -> Response:
         sent_from = request.headers.get("origin")
-        if sent_from is not None and sent_from != origin:  # ほかのサイトから送らせた同意は受け付けない
+        site = request.headers.get("sec-fetch-site")
+        if (sent_from is not None and sent_from != origin) or site in ("cross-site", "same-site"):  # ほかのサイトから送らせた同意は受け付けない
             return html_response(error_page("この画面から送られていません"), 403)
         raw = await _read_body(request)
         try:
@@ -273,7 +276,8 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
             log.warning("Cognito のトークンの窓口に繋がりません（%s）", type(e).__name__)
             return _oauth_error("temporarily_unavailable", "ログインの仕組みに繋がりません", 502)
         passthrough = Response(body, status_code=status, media_type=ctype, headers=NO_STORE)
-        if form.get("grant_type") != "authorization_code" or status != 200:
+        grant = form.get("grant_type")
+        if grant not in ("authorization_code", "refresh_token") or status != 200:
             return passthrough
 
         verifier = form.get("code_verifier", "")
@@ -281,19 +285,26 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
         data: dict = {}
 
         def link() -> bool:
+            # 認可コード：同意と結び付けて登録する。更新：今の版に同意済みかだけ見る（版を上げたあと、
+            # 古い同意のままトークンを更新させず、invalid_grant で claude.ai に同意画面からやり直させる）
+            # complete_login はコミットまで終えるので、このあと応答が届かなくても users・consents は残る（次のログインで通るだけで害はない）
             nonlocal data
             data = json.loads(body)
             claims = decode(data["access_token"])
             with connect() as conn:
+                if grant == "refresh_token":
+                    return repository.consented_user_id(conn, claims["sub"], TERMS_VERSION) is not None
                 return complete_login(conn, claims["sub"], challenge)
         try:
             linked = await anyio.to_thread.run_sync(link)
         except Exception as e:  # noqa: BLE001  トークンや DB の文は出さない
-            log.warning("ログインした人を登録できませんでした（%s）", type(e).__name__)
+            log.warning("ログインした人を確かめられませんでした（%s）", type(e).__name__)
             linked = False
         if linked:
             return passthrough
         refresh = data.get("refresh_token") if isinstance(data, dict) else None
+        if not isinstance(refresh, str):  # 更新のときは、新しい更新トークンが返らないことがある
+            refresh = form.get("refresh_token")
         if isinstance(refresh, str) and form.get("client_id"):  # 渡さないトークンは、使えないように取り消す（失敗しても続ける）
             try:
                 await anyio.to_thread.run_sync(post, f"{s.login_domain}/oauth2/revoke",

@@ -26,3 +26,6 @@ CREATE TABLE pending_consents (
     terms_version  text NOT NULL,
     created_at     timestamptz NOT NULL DEFAULT now()
 );
+
+-- 古い行を消すとき（同意のたび）に、全件を見ないように
+CREATE INDEX pending_consents_created_at ON pending_consents (created_at);
