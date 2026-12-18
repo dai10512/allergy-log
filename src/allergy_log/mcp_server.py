@@ -260,7 +260,7 @@ def export_data(conn, user_id: int, now: datetime | None = None,  # pii:allow（
         "count": len(rows),
         "legend": ("levels は症状ごとの段階（0=なし 1=ちょっと 2=ひどい）。place は答えた場所、"
                    "天気（weather・temperature_c など）はその場所と時刻で取ったもの。値のない項目は入れていない。"
-                   "座標・花粉・天気の生データは入れていない"),
+                   "pressure_hpa は気圧（hPa）、pm2_5・pm10 は μg/m³。座標・花粉・天気の生データは入れていない"),
         "records": [export_record(r) for r in rows],
     }
 
@@ -282,6 +282,9 @@ def do_delete_records(conn, *, user_id: int, confirm: str,  # pii:allow（user_i
         raise ValueError(f"消していません。今の記録は {current} 件です。件数をユーザーに伝えて了承を得てから、"
                          f"expected_count に {current} を渡して呼び直す")
     n = repository.delete_user_records(conn, user_id)
+    if n != expected_count:  # 数えてから消すまでの間に記録が増減したら、了承した件数と違うので戻す
+        conn.rollback()
+        raise ValueError(f"消していません。確かめている間に件数が {n} 件に変わりました。伝え直して了承を得てから呼び直す")
     conn.commit()
     return {"deleted": n, "kept": "住まいの登録とログインは残しています"}
 

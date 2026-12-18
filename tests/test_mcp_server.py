@@ -216,6 +216,18 @@ class ExportDeleteTest(unittest.TestCase):
         d.assert_called_once_with(conn, 1)
         conn.commit.assert_called_once()
 
+    def test_delete_rolls_back_when_count_changed_meanwhile(self):
+        from unittest import mock
+
+        from allergy_log.mcp_server import DELETE_PHRASE, do_delete_records
+        conn = mock.MagicMock()
+        with mock.patch("allergy_log.repository.count_user_records", return_value=3), \
+             mock.patch("allergy_log.repository.delete_user_records", return_value=4):
+            with self.assertRaisesRegex(ValueError, "4 件"):
+                do_delete_records(conn, user_id=1, confirm=DELETE_PHRASE, expected_count=3)
+        conn.rollback.assert_called_once()
+        conn.commit.assert_not_called()
+
     def test_delete_tool_is_marked_destructive(self):
         import asyncio
 
