@@ -312,10 +312,21 @@ Cognito は動的クライアント登録（DCR）に対応していないので
 `.env` に下の表の上の2つ（3つ目は任意）を入れると、このサーバーが DCR の窓口を出し、claude.ai には URL を貼って Google でログインするだけで繋がる（`src/allergy_log/oauth_dcr.py`）。
 
 - `/.well-known/oauth-protected-resource/mcp` の認可サーバーを、Cognito ではなくこのサーバー（の origin）にする
-- `/.well-known/oauth-authorization-server`：Cognito のログイン・トークンの場所と、`/register` を返す
+- `/.well-known/oauth-authorization-server`：ログインの入口（`/authorize`）・トークン（`/token`）・`/register` を返す。どれもこのサーバー
 - `/register`：どの登録にも、シークレットのない共通のアプリクライアント（Cognito の public client）の ID を返す。戻り先は `MCP_REDIRECT_URIS` のものだけ（Cognito のコールバック URL も同じ）。claude.ai は PKCE（S256）を使う。Cognito 側が PKCE を必須にするかは未確認
-- クライアントを全員で共有しても、読み書きできるのはトークンの `sub` の人の記録だけ（上と同じ）。`users.cognito_sub` にいない人は、ログインできても 401
+- クライアントを全員で共有しても、読み書きできるのはトークンの `sub` の人の記録だけ（上と同じ）
 - ⚠️ URL を知っていればだれでも Google でログインまで進め、Cognito のユーザーが増える。絞るなら Cognito の事前サインアップの Lambda などで（未対応）
+
+#### 登録と同意（`src/allergy_log/signup.py`）
+
+メールとパスワードでの登録はない。初めての人も、Google でログインするだけで登録される。その前に、利用規約・プライバシーポリシーへの同意を取る。
+
+1. `GET /authorize`：同意画面。claude.ai が付けてきた値（client_id・戻り先・PKCE）を先に確かめる
+2. `POST /authorize`：同意すると、この手続きの `code_challenge` を `pending_consents` に残し、Cognito に `identity_provider=Google` を付けて送る（Cognito の画面を飛ばし、すぐ Google のログインになる）
+3. `POST /token`：本文をそのまま Cognito に渡す。認可コードのときは、返ってきたトークンの `sub` と、`code_verifier` から出し直した `code_challenge` で、2 の同意と結び付ける。初めての人なら `users` を作り、`consents` に版を書く。結び付かなければトークンを返さない
+4. MCP は、今の版（`signup.TERMS_VERSION`）に同意した人だけを通す。版を上げると全員が 401 になり、つなぎ直すと同意画面が出る
+
+画面：`/terms`（利用規約）・`/privacy`（プライバシーポリシー）。本文は `src/allergy_log/pages/`。⚠️ 運営者・連絡先は空欄のまま（埋めてから公開する）
 
 | 名前 | 例 | 中身 |
 |---|---|---|

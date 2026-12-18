@@ -1,6 +1,6 @@
 """claude.ai に URL を貼るだけで繋がるようにする：動的クライアント登録（DCR, RFC 7591）の窓口。
 
-Cognito は DCR に対応していないので、このサーバーが次の2つを出す（ログインとトークンは、これまでどおり Cognito）。
+Cognito は DCR に対応していないので、このサーバーが次の2つを出す（ログインとトークンは Cognito。入口は signup.py の同意画面）。
 - /.well-known/oauth-authorization-server（RFC 8414）：Cognito のログイン・トークンの場所と、下の登録口を知らせる
 - /register：どの登録にも、シークレットのない共通のアプリクライアント（Cognito の public client）の ID を返す
 
@@ -47,8 +47,9 @@ class DcrSettings:
     def metadata(self) -> dict:
         return {
             "issuer": self.issuer,
-            "authorization_endpoint": f"{self.login_domain}/oauth2/authorize",
-            "token_endpoint": f"{self.login_domain}/oauth2/token",
+            # ログインの入口とトークンは、このサーバーを通す（同意画面と、新しい人の登録。signup.py）。中で Cognito に渡す
+            "authorization_endpoint": self.issuer.rstrip("/") + "/authorize",
+            "token_endpoint": self.issuer.rstrip("/") + "/token",
             "revocation_endpoint": f"{self.login_domain}/oauth2/revoke",
             "registration_endpoint": self.registration_endpoint,
             "response_types_supported": ["code"],

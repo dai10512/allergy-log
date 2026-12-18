@@ -1,0 +1,217 @@
+"""ログインの入口（signup.py）のテスト：同意画面・トークンの中継・新しい人の登録。DB と Cognito は偽物に替える。
+
+使い方:
+    PYTHONPATH=src .venv/bin/python -m unittest tests.test_signup
+"""
+from __future__ import annotations
+
+import json
+import unittest
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+from starlette.testclient import TestClient
+
+from allergy_log import signup
+from allergy_log.auth import CognitoTokenVerifier
+from allergy_log.mcp_server import auth_settings, create_server, transport_security
+from tests.test_oauth_dcr import CALLBACK, DOMAIN, PUBLIC, SCOPE, settings
+
+ORIGIN = "https://d111111abcdef8.cloudfront.net"
+VERIFIER = "v" * 43
+CHALLENGE = signup.challenge_of(VERIFIER)
+SUB = "11111111-2222-3333-4444-555555555555"
+PARAMS = {"response_type": "code", "client_id": PUBLIC, "redirect_uri": CALLBACK, "state": "st<>\"x",
+          "code_challenge": CHALLENGE, "code_challenge_method": "S256", "scope": f"openid {SCOPE}",
+          "resource": ORIGIN + "/mcp"}
+
+
+class FakeConn:
+    def __init__(self):
+        self.commits = self.rollbacks = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+class PureTest(unittest.TestCase):
+    def setUp(self):
+        self.d = settings()[1]
+
+    def test_challenge_rfc7636_example(self):
+        self.assertEqual(signup.challenge_of("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+                         "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+
+    def test_check_authorize(self):
+        out = signup.check_authorize({**PARAMS, "identity_provider": "COGNITO"}, self.d)
+        self.assertNotIn("identity_provider", out)  # こちらで Google に決める
+        self.assertEqual(out["state"], PARAMS["state"])
+        url = signup.cognito_authorize_url(out, self.d)
+        self.assertTrue(url.startswith(f"{DOMAIN}/oauth2/authorize?"))
+        q = parse_qs(urlsplit(url).query)
+        self.assertEqual(q["identity_provider"], ["Google"])
+        self.assertEqual(q["redirect_uri"], [CALLBACK])
+
+    def test_check_authorize_bad(self):
+        for over in ({"response_type": "token"}, {"client_id": "other"}, {"redirect_uri": "https://evil.example/cb"},
+                     {"code_challenge_method": "plain"}, {"code_challenge": "short"}, {"scope": "openid aws.cognito.signin.user.admin"}):
+            with self.subTest(over=over), self.assertRaises(ValueError):
+                signup.check_authorize({**PARAMS, **over}, self.d)
+        p = dict(PARAMS)
+        del p["code_challenge"]
+        with self.assertRaises(ValueError):
+            signup.check_authorize(p, self.d)
+
+    def test_parse_form(self):
+        self.assertEqual(signup.parse_form(b"a=1&b="), {"a": "1", "b": ""})
+        for raw in (b"a=1&a=2", b"a=" + b"x" * 3000, b"&".join(f"k{i}=1".encode() for i in range(30))):
+            with self.subTest(raw=raw[:20]), self.assertRaises(ValueError):
+                signup.parse_form(raw)
+
+    def test_consent_page_escapes(self):
+        page = signup.consent_page(PARAMS)
+        self.assertIn("st&lt;&gt;&quot;x", page)
+        self.assertNotIn('st<>"x', page)
+        self.assertIn(signup.TERMS_VERSION, page)
+
+    def test_document_pages(self):
+        for name in ("terms", "privacy"):
+            page = signup.document_page(name)
+            self.assertIn(signup.TERMS_VERSION, page)
+            self.assertNotIn("{TERMS_VERSION}", page)
+
+
+class CompleteLoginTest(unittest.TestCase):
+    def run_login(self, consented, pending, challenge=CHALLENGE):
+        conn = FakeConn()
+        with mock.patch("allergy_log.repository.consented_user_id", return_value=consented), \
+             mock.patch("allergy_log.repository.take_pending_consent", return_value=pending) as take, \
+             mock.patch("allergy_log.repository.ensure_user_for_sub", return_value=7) as ensure, \
+             mock.patch("allergy_log.repository.add_consent") as add:
+            ok = signup.complete_login(conn, SUB, challenge)
+        return ok, conn, take, ensure, add
+
+    def test_new_user_with_consent(self):
+        ok, conn, take, ensure, add = self.run_login(None, signup.TERMS_VERSION)
+        self.assertTrue(ok)
+        take.assert_called_once_with(conn, CHALLENGE, signup.PENDING_MINUTES)
+        ensure.assert_called_once_with(conn, SUB)
+        add.assert_called_once_with(conn, 7, signup.TERMS_VERSION)
+        self.assertEqual(conn.commits, 1)
+
+    def test_new_user_without_consent(self):
+        for pending, challenge in ((None, CHALLENGE), ("2000-01-01", CHALLENGE), (None, None)):
+            with self.subTest(pending=pending, challenge=challenge):
+                ok, conn, _, ensure, add = self.run_login(None, pending, challenge)
+                self.assertFalse(ok)
+                ensure.assert_not_called()
+                add.assert_not_called()
+                self.assertEqual((conn.commits, conn.rollbacks), (0, 1))
+
+    def test_known_user(self):
+        ok, conn, take, ensure, _ = self.run_login(3, None)
+        self.assertTrue(ok)
+        take.assert_called_once()  # 残っていた同意は片付ける
+        ensure.assert_not_called()
+
+
+class HttpTest(unittest.TestCase):
+    def setUp(self):
+        cs, self.d = settings()
+        self.conn = FakeConn()
+        self.post = mock.Mock(return_value=(200, json.dumps({"access_token": "AT", "refresh_token": "RT",
+                                                             "id_token": "IT"}).encode(), "application/json"))
+        verifier = CognitoTokenVerifier(cs, lambda _: None, signing_key=lambda _: None)
+        verifier.decode = mock.Mock(return_value={"sub": SUB})
+        patches = [mock.patch("allergy_log.mcp_server._connect", return_value=self.conn),
+                   mock.patch.object(signup, "post_cognito", self.post)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        server = create_server(auth=auth_settings(cs, self.d), token_verifier=verifier, dcr=self.d)
+        app = server.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
+                                         transport_security=transport_security(8766, cs.resource_url))
+        self.c = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+
+    def test_authorize_get(self):
+        r = self.c.get("/authorize", params=PARAMS)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("同意して Google でログイン", r.text)
+        self.assertIn("frame-ancestors 'none'", r.headers["content-security-policy"])
+        bad = self.c.get("/authorize", params={**PARAMS, "redirect_uri": "https://evil.example/cb"})
+        self.assertEqual(bad.status_code, 400)
+        self.assertNotIn("location", bad.headers)
+
+    def test_authorize_post(self):
+        form = {**PARAMS, "agree": "yes", "terms_version": signup.TERMS_VERSION}
+        with mock.patch("allergy_log.repository.add_pending_consent") as add:
+            r = self.c.post("/authorize", data=form, headers={"origin": ORIGIN})
+            self.assertEqual(r.status_code, 303)
+            q = parse_qs(urlsplit(r.headers["location"]).query)
+            self.assertEqual(q["identity_provider"], ["Google"])
+            self.assertEqual(q["state"], [PARAMS["state"]])
+            self.assertNotIn("agree", q)
+            add.assert_called_once_with(self.conn, CHALLENGE, signup.TERMS_VERSION, signup.PENDING_MINUTES)
+
+            add.reset_mock()
+            for over, headers, status in (({"agree": ""}, {}, 400), ({"terms_version": "old"}, {}, 400),
+                                          ({}, {"origin": "https://evil.example"}, 403),
+                                          ({"client_id": "x"}, {}, 400)):
+                with self.subTest(over=over, headers=headers):
+                    self.assertEqual(self.c.post("/authorize", data={**form, **over}, headers=headers).status_code, status)
+            add.assert_not_called()
+
+    def token(self, **form):
+        return self.c.post("/token", data={"grant_type": "authorization_code", "code": "c", "client_id": PUBLIC,
+                                           "redirect_uri": CALLBACK, "code_verifier": VERIFIER, **form})
+
+    def test_token_registers(self):
+        with mock.patch.object(signup, "complete_login", return_value=True) as done:
+            r = self.token()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["access_token"], "AT")
+        self.assertEqual(r.headers["cache-control"], "no-store")
+        done.assert_called_once_with(self.conn, SUB, CHALLENGE)
+        url, body, _ = self.post.call_args.args
+        self.assertEqual(url, f"{DOMAIN}/oauth2/token")
+        self.assertIn(b"code_verifier=" + VERIFIER.encode(), body)  # 本文はそのまま渡す
+
+    def test_token_refused_and_revoked(self):
+        with mock.patch.object(signup, "complete_login", return_value=False):
+            r = self.token()
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["error"], "invalid_grant")
+        self.assertNotIn("AT", r.text)
+        url, body, _ = self.post.call_args.args
+        self.assertEqual(url, f"{DOMAIN}/oauth2/revoke")
+        self.assertEqual(parse_qs(body.decode()), {"token": ["RT"], "client_id": [PUBLIC]})
+
+    def test_token_passthrough(self):
+        with mock.patch.object(signup, "complete_login") as done:
+            self.assertEqual(self.token(grant_type="refresh_token", refresh_token="RT").status_code, 200)
+            self.post.return_value = (400, b'{"error":"invalid_grant"}', "application/json")
+            r = self.token()
+            self.assertEqual((r.status_code, r.json()["error"]), (400, "invalid_grant"))
+            done.assert_not_called()
+        self.post.side_effect = OSError("down")
+        self.assertEqual(self.token().status_code, 502)
+        self.assertEqual(self.c.post("/token", content=b"x" * 20000).status_code, 413)
+
+    def test_pages(self):
+        for path in ("/terms", "/privacy"):
+            r = self.c.get(path)
+            self.assertEqual(r.status_code, 200)
+            self.assertIn(signup.TERMS_VERSION, r.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from allergy_log import config
-from allergy_log.db_init import INIT_DIR, check_sub, init_files
+from allergy_log.db_init import INIT_DIR, apply_one, check_sub, init_files
 
 
 class InitFilesTest(unittest.TestCase):
@@ -24,6 +24,29 @@ class InitFilesTest(unittest.TestCase):
 
     def test_init_dir(self):
         self.assertTrue(INIT_DIR.is_dir())
+
+
+class ApplyOneTest(unittest.TestCase):
+    def conn(self, has_users=True):
+        conn = mock.MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value = (has_users,)
+        return conn, cur
+
+    def test_applies_one_file(self):
+        conn, cur = self.conn()
+        apply_one(conn, "009_signup_consent.sql", init_files())
+        self.assertIn("CREATE TABLE consents", cur.execute.call_args.args[0])
+        conn.commit.assert_called_once()
+
+    def test_unknown_or_empty_db_stops(self):
+        conn, cur = self.conn()
+        with self.assertRaises(SystemExit):
+            apply_one(conn, "../secret.sql", init_files())
+        conn, cur = self.conn(has_users=False)
+        with self.assertRaises(SystemExit):
+            apply_one(conn, "009_signup_consent.sql", init_files())
+        conn.commit.assert_not_called()
 
 
 class CheckSubTest(unittest.TestCase):
