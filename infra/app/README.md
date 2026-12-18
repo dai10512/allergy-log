@@ -11,7 +11,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 | 部品 | 中身 |
 |---|---|
 | ネットワーク | VPC・2つの AZ。NAT は使わない（タスクに公開の IP を持たせて外へ出る。入ってくるのは ALB からだけ） |
-| ALB | 内部（外から直接届かない）。`/mcp` と `/.well-known/oauth-protected-resource/mcp` だけを通し、ほかは 404 |
+| ALB | 内部（外から直接届かない）。`/mcp`・`/.well-known/oauth-protected-resource/mcp`・DCR の窓口（`/.well-known/oauth-authorization-server`・`/register`）だけを通し、ほかは 404 |
 | ECS | ARM の Fargate（0.25 vCPU・512 MiB）で1台。ルートのファイルシステムは読み取りだけ |
 | RDS | Postgres 18・db.t4g.micro・暗号化・バックアップ7日・削除保護。パスワードは RDS が Secrets Manager に作る |
 | 秘密情報 | DB のユーザー名・パスワード（Secrets Manager）を、ECS がタスクの環境変数に埋める。住まいの地点は AWS には預けず、claude.ai で市区町村を登録する（`set_home_area`） |
@@ -37,7 +37,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
      --network-configuration "<run_task_network>" \
      --overrides '{"containerOverrides":[{"name":"job","command":["python","-m","allergy_log.db_init"]}]}'
    ```
-8. claude.ai のカスタムコネクタに `mcp_url` と、Cognito のクライアント ID・シークレットを入れ、Google でログインする
+8. claude.ai のカスタムコネクタに `mcp_url` を入れ、Google でログインする。`terraform.tfvars` に `cognito_public_client_id`・`cognito_login_domain`（`infra/cognito` の output の `cognito_public_client_id`・`login_domain`）を入れていれば URL だけで繋がる。入れていなければ、「詳細設定」に Cognito のクライアント ID とシークレット（`terraform output -raw client_secret`）も入れる
 9. ✅ 自分の Cognito の `sub` を owner に結び付ける（7 の命令を `["python","-m","allergy_log.db_init","--cognito-sub","<sub>"]` にする）
 10. claude.ai で住まいの市区町村を登録する（例：「住まいは〇〇区」）。過去92日の天気もこのとき取る
 

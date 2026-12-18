@@ -27,6 +27,7 @@ service-account*.json
 crash.log
 tfplan
 *.tfplan
+tfplan-*
 
 # ---- データ（健康の記録が入るので入れない） ----
 # DB の中身は Docker のボリュームにある。書き出したものも入れない

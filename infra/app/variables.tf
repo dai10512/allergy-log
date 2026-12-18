@@ -31,6 +31,35 @@ variable "cognito_client_ids" {
   type        = string
 }
 
+variable "cognito_public_client_id" {
+  description = "infra/cognito の cognito_public_client_id。空なら DCR の窓口を出さない（Client ID とシークレットを手で入れる）"
+  type        = string
+  default     = ""
+}
+
+variable "cognito_login_domain" {
+  description = "infra/cognito の login_domain（cognito_public_client_id を入れるときは必須）"
+  type        = string
+  default     = ""
+
+  # 片方だけだと、コンテナが起動の時点で止まり、落ちては立ち上がるのを繰り返す
+  validation {
+    condition     = (var.cognito_public_client_id == "") == (var.cognito_login_domain == "") && (var.cognito_login_domain == "" || startswith(var.cognito_login_domain, "https://"))
+    error_message = "cognito_public_client_id と cognito_login_domain は、両方入れるか両方空にする（login_domain は https://）"
+  }
+}
+
+variable "redirect_uris" {
+  description = "DCR で受け付ける戻り先。必ず infra/cognito の callback_urls と同じにする（違うと、登録は通っても Cognito で redirect_mismatch になる）"
+  type        = list(string)
+  default     = ["https://claude.ai/api/mcp/auth_callback"]
+
+  validation {
+    condition     = length(var.redirect_uris) > 0 && alltrue([for u in var.redirect_uris : startswith(u, "https://")])
+    error_message = "redirect_uris は1つ以上の https の URL"
+  }
+}
+
 variable "cognito_scope" {
   description = "infra/cognito の cognito_scope"
   type        = string

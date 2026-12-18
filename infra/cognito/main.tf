@@ -93,3 +93,34 @@ resource "aws_cognito_user_pool_client" "claude" {
   # スコープは、リソースサーバーができてから付ける
   depends_on = [aws_cognito_resource_server.mcp]
 }
+
+# シークレットのないアプリクライアント（public client）。claude.ai に URL を貼るだけで繋がるようにするためのもの。
+# MCP サーバーの /register（src/allergy_log/oauth_dcr.py）が、どの登録にもこの ID を返す。PKCE（S256）で守る。
+# 設定は上の claude と同じ（シークレットがないことだけが違う）
+resource "aws_cognito_user_pool_client" "public" {
+  name         = "${var.name}-public"
+  user_pool_id = aws_cognito_user_pool.this.id
+
+  generate_secret                      = false
+  allowed_oauth_flows_user_pool_client = true
+  allowed_oauth_flows                  = ["code"]
+  allowed_oauth_scopes                 = ["openid", local.scope]
+  supported_identity_providers         = [aws_cognito_identity_provider.google.provider_name]
+  callback_urls                        = var.callback_urls
+
+  explicit_auth_flows = ["ALLOW_REFRESH_TOKEN_AUTH"]
+
+  access_token_validity  = var.access_token_minutes
+  id_token_validity      = var.access_token_minutes
+  refresh_token_validity = var.refresh_token_days
+  token_validity_units {
+    access_token  = "minutes"
+    id_token      = "minutes"
+    refresh_token = "days"
+  }
+
+  enable_token_revocation       = true
+  prevent_user_existence_errors = "ENABLED"
+
+  depends_on = [aws_cognito_resource_server.mcp]
+}

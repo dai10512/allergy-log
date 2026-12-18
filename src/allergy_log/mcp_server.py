@@ -40,6 +40,8 @@ from starlette.responses import PlainTextResponse
 from . import area as areas
 from . import repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
+from . import oauth_dcr
+from .oauth_dcr import DcrSettings, parse_dcr_settings
 from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
 from .dashboard import summary
@@ -606,8 +608,12 @@ def delete_my_records(
         raise _db_error(e) from None
 
 
-def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None) -> MCPServer:
-    """道具8つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。"""
+def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None,
+                  dcr: DcrSettings | None = None) -> MCPServer:
+    """道具8つを載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
+
+    dcr を渡すと、claude.ai が URL だけで繋がるための窓口（認可サーバーのメタデータと /register。oauth_dcr.py）も出す。
+    """
     server = MCPServer(name="allergy-log", instructions=INSTRUCTIONS, auth=auth, token_verifier=token_verifier)
     server.add_tool(record_symptom_tool, name="record_symptom", title="症状を記録する",
                     description=RECORD_DESCRIPTION,
@@ -637,6 +643,11 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
     @server.custom_route(HEALTH_PATH, methods=["GET"], include_in_schema=False)
     async def healthz(request: Request) -> PlainTextResponse:  # noqa: ARG001
         return PlainTextResponse("ok")
+
+    if dcr is not None:
+        metadata, register = oauth_dcr.routes(dcr)
+        server.custom_route(oauth_dcr.METADATA_PATH, methods=["GET"], include_in_schema=False)(metadata)
+        server.custom_route(oauth_dcr.REGISTER_PATH, methods=["POST"], include_in_schema=False)(register)
 
     return server
 
@@ -723,17 +734,22 @@ def find_user_by_sub(sub: str) -> int | None:
         return repository.user_id_for_cognito_sub(conn, sub)
 
 
-def auth_settings(cs: CognitoSettings) -> AuthSettings:
-    """SDK に渡す認証の設定。/.well-known/oauth-protected-resource/mcp で、Cognito の場所とスコープを知らせる。"""
+def auth_settings(cs: CognitoSettings, dcr: DcrSettings | None = None) -> AuthSettings:
+    """SDK に渡す認証の設定。/.well-known/oauth-protected-resource/mcp で、認可サーバーの場所とスコープを知らせる。
+
+    dcr がなければ認可サーバーは Cognito そのもの。dcr があれば、このサーバー（の origin）を認可サーバーとして知らせ、
+    /.well-known/oauth-authorization-server で Cognito のログイン・トークンの場所と /register を返す。
+    トークンの iss は、どちらでも Cognito のまま（CognitoTokenVerifier が cs.issuer で確かめる）。
+    """
     return AuthSettings(
-        issuer_url=cs.issuer, resource_server_url=cs.resource_url, required_scopes=[cs.scope],
+        issuer_url=dcr.issuer if dcr else cs.issuer, resource_server_url=cs.resource_url, required_scopes=[cs.scope],
         # Cognito のアクセストークンには、どのリソース向けか（aud・resource）が入らない。
         # 代わりに client_id とスコープ（このサーバー用の COGNITO_SCOPE）で、このサーバー向けのトークンかを確かめる
         validate_token_resource=False,
     )
 
 
-def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST) -> None:
+def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSettings | None = None) -> None:
     # stateless_http=True：要求ごとに完結させ、セッションをサーバーに持たない（道具は1回の呼び出しで終わるものだけなので要らない）。
     #   再起動しても繋ぎ直しが要らず、段階5以降にトンネルの先や Lambda などで複数台・使い捨てで動かしても、そのまま通る。
     # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
@@ -741,8 +757,9 @@ def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST) -> None:
     #   トークンがない・だめなら 401（WWW-Authenticate に保護されたリソースのメタデータの場所）、スコープが足りなければ 403。
     global _auth_required
     _auth_required = True
-    server = create_server(auth=auth_settings(cs), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub))
-    print(f"MCP（Streamable HTTP・Cognito の認証あり）: http://{host}:{port}{HTTP_PATH}", file=sys.stderr)
+    server = create_server(auth=auth_settings(cs, dcr), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub), dcr=dcr)
+    print(f"MCP（Streamable HTTP・Cognito の認証あり{'・DCR の窓口あり' if dcr else ''}）: http://{host}:{port}{HTTP_PATH}",
+          file=sys.stderr)
     server.run("streamable-http", host=host, port=port, streamable_http_path=HTTP_PATH,
                stateless_http=True, json_response=True, transport_security=transport_security(port, cs.resource_url))
 
@@ -751,7 +768,8 @@ def main() -> None:
     _cfg()  # 設定がおかしければ、起動の時点で止める（メッセージは stderr に出る）。.env もここで読み込まれる
     if use_http(sys.argv[1:], os.environ):
         port = parse_port(os.environ.get("MCP_PORT"))
-        run_http(port, parse_settings(os.environ, port), parse_bind_host(os.environ.get("MCP_HOST")))
+        cs = parse_settings(os.environ, port)
+        run_http(port, cs, parse_bind_host(os.environ.get("MCP_HOST")), parse_dcr_settings(os.environ, cs))
     else:
         mcp.run("stdio")
 

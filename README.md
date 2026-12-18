@@ -306,6 +306,23 @@ MCP クライアント（claude.ai）──①──▶ MCP サーバー：401 �
 | `COGNITO_SCOPE` | `allergy-log/mcp` | このサーバー用のスコープ（Cognito のリソースサーバーで作る） |
 | `MCP_PUBLIC_URL` | `https://<公開の名前>/mcp` | 任意。外から見た、この MCP サーバーの URL（既定 `http://127.0.0.1:<ポート>/mcp`。段階5で公開の URL にする。https なら、そのホスト名も Host・Origin の許可に足す。パスは `/mcp`） |
 
+### URL を貼るだけで繋ぐ（動的クライアント登録）
+
+Cognito は動的クライアント登録（DCR）に対応していないので、そのままでは claude.ai に Client ID とシークレットを手で入れる必要がある。
+`.env` に下の表の上の2つ（3つ目は任意）を入れると、このサーバーが DCR の窓口を出し、claude.ai には URL を貼って Google でログインするだけで繋がる（`src/allergy_log/oauth_dcr.py`）。
+
+- `/.well-known/oauth-protected-resource/mcp` の認可サーバーを、Cognito ではなくこのサーバー（の origin）にする
+- `/.well-known/oauth-authorization-server`：Cognito のログイン・トークンの場所と、`/register` を返す
+- `/register`：どの登録にも、シークレットのない共通のアプリクライアント（Cognito の public client）の ID を返す。戻り先は `MCP_REDIRECT_URIS` のものだけ（Cognito のコールバック URL も同じ）。claude.ai は PKCE（S256）を使う。Cognito 側が PKCE を必須にするかは未確認
+- クライアントを全員で共有しても、読み書きできるのはトークンの `sub` の人の記録だけ（上と同じ）。`users.cognito_sub` にいない人は、ログインできても 401
+- ⚠️ URL を知っていればだれでも Google でログインまで進め、Cognito のユーザーが増える。絞るなら Cognito の事前サインアップの Lambda などで（未対応）
+
+| 名前 | 例 | 中身 |
+|---|---|---|
+| `COGNITO_PUBLIC_CLIENT_ID` | `2b3c4d...` | シークレットのないアプリクライアントの ID（`infra/cognito` の `cognito_public_client_id`）。`COGNITO_CLIENT_IDS` にも入れる。空なら DCR を出さない |
+| `COGNITO_LOGIN_DOMAIN` | `https://<名前>.auth.ap-northeast-1.amazoncognito.com` | Cognito のログインのドメイン（`infra/cognito` の `login_domain`） |
+| `MCP_REDIRECT_URIS` | `https://claude.ai/api/mcp/auth_callback` | 任意。受け付ける戻り先（カンマ区切り）。Cognito のアプリクライアントのコールバック URL と同じにする |
+
 - AWS・Google 側の用意（ユーザープール・Google の OAuth クライアントなど）は [`docs/TODO.md`](docs/TODO.md) の段階4にまとめている
 
 ## Lambda への移行の考え方

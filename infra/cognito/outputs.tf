@@ -40,3 +40,8 @@ output "client_secret" {
   value       = aws_cognito_user_pool_client.claude.client_secret
   sensitive   = true
 }
+
+output "cognito_public_client_id" {
+  description = "シークレットのないアプリクライアント（infra/app の cognito_public_client_id。claude.ai に URL だけで繋ぐため）"
+  value       = aws_cognito_user_pool_client.public.id
+}

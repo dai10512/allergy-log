@@ -6,3 +6,6 @@ image_tag   = "abc1234"
 # infra/cognito の terraform output の値
 cognito_user_pool_id = "ap-northeast-1_XXXXXXXXX"
 cognito_client_ids   = "xxxxxxxxxxxxxxxxxxxxxxxxxx"
+# claude.ai に URL を貼るだけで繋ぐとき（空なら Client ID とシークレットを手で入れる）
+# cognito_public_client_id = "yyyyyyyyyyyyyyyyyyyyyyyyyy"
+# cognito_login_domain     = "https://<名前>.auth.ap-northeast-1.amazoncognito.com"

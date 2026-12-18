@@ -104,8 +104,11 @@ resource "aws_ecs_task_definition" "mcp" {
       { name = "MCP_PUBLIC_URL", value = local.public_url },
       { name = "COGNITO_REGION", value = var.aws_region },
       { name = "COGNITO_USER_POOL_ID", value = var.cognito_user_pool_id },
-      { name = "COGNITO_CLIENT_IDS", value = var.cognito_client_ids },
+      { name = "COGNITO_CLIENT_IDS", value = join(",", compact([var.cognito_client_ids, var.cognito_public_client_id])) },
       { name = "COGNITO_SCOPE", value = var.cognito_scope },
+      { name = "COGNITO_PUBLIC_CLIENT_ID", value = var.cognito_public_client_id },
+      { name = "COGNITO_LOGIN_DOMAIN", value = var.cognito_login_domain },
+      { name = "MCP_REDIRECT_URIS", value = join(",", var.redirect_uris) },
     ])
     secrets          = local.db_secrets
     logConfiguration = local.log_configuration
