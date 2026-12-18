@@ -118,10 +118,11 @@ class HourlyHelpersTest(unittest.TestCase):
 class NormalizeParsedTest(unittest.TestCase):
     def test_valid(self):
         raw = {"items": [{"symptom": " 目のかゆみ ", "level": 2}, {"symptom": "鼻水", "level": 0}],
-               "medication_status": "before", "note": " 朝から ", "minutes_ago": 30}
+               "medication_status": "before", "note": " 朝から ", "minutes_ago": 30,
+               "place": " 町田市 "}
         self.assertEqual(normalize_parsed(raw), {"items": {"目のかゆみ": 2, "鼻水": 0},
                                                  "medication_status": "before", "note": "朝から",
-                                                 "minutes_ago": 30})
+                                                 "minutes_ago": 30, "place": "町田市"})
 
     def test_drops_bad_values(self):
         raw = {"items": [{"symptom": "目のかゆみ", "level": True},   # bool は段階として認めない
@@ -129,9 +130,10 @@ class NormalizeParsedTest(unittest.TestCase):
                          {"symptom": "", "level": 1},
                          {"symptom": "くしゃみ", "level": 1.0},
                          "くしゃみ"],
-               "medication_status": "maybe", "note": "  ", "minutes_ago": True}
+               "medication_status": "maybe", "note": "  ", "minutes_ago": True,
+               "place": 13}
         self.assertEqual(normalize_parsed(raw), {"items": {}, "medication_status": "before",
-                                                 "note": None, "minutes_ago": 0})
+                                                 "note": None, "minutes_ago": 0, "place": None})
 
     def test_minutes_are_clamped(self):
         self.assertEqual(normalize_parsed({"minutes_ago": -5})["minutes_ago"], 0)
@@ -140,7 +142,11 @@ class NormalizeParsedTest(unittest.TestCase):
 
     def test_missing_fields(self):
         self.assertEqual(normalize_parsed({}), {"items": {}, "medication_status": "before",
-                                                "note": None, "minutes_ago": 0})
+                                                "note": None, "minutes_ago": 0, "place": None})
+
+    def test_place_is_trimmed(self):
+        self.assertIsNone(normalize_parsed({"place": "  "})["place"])
+        self.assertEqual(len(normalize_parsed({"place": "あ" * 100})["place"]), 40)
 
     def test_broken_shape_raises(self):
         with self.assertRaises(ValueError):
