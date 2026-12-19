@@ -357,12 +357,29 @@ Cognito は動的クライアント登録（DCR）に対応していないので
 - 傾向：期間（今月・2週間・30日・90日）の記録の数、毎日の推移（症状・PM2.5・気温・湿度・風速・花粉を日付の軸をそろえて縦に並べ、指した日の値を1行に出す）、天気ごとの症状の重さ（低い・中くらい・高いの3つに分けた平均）
 - 記録の一覧：記録ごとに、症状と段階・薬・メモと、記録したときの天気（気温・湿度・風・PM2.5）と花粉。症状でしぼる・ひどいだけ
 
-ログイン（認可コード + PKCE。シークレットのない Web 用のアプリクライアント）:
+画面と役目（認可コード + PKCE。シークレットのない Web 用のアプリクライアント）:
 
-1. `GET /app/login` → Cognito（Google）→ `GET /app/callback` で state を確かめ、トークンを取る
-2. アクセストークンを `__Host-al_session`（HttpOnly・Secure・SameSite=Lax）に入れる。サーバーには何も残さず、毎回 JWKS で確かめる。切れたらログインし直し
-3. 今の版の規約にまだ同意していない人は `/app/consent` の同意画面へ（claude.ai の入口と同じ文面）。`POST /app/consent`（Origin を確かめる）で、初めての人は users を作り、consents に今の版を書いて `/app` へ。同意するまで記録は見えない。claude.ai のコネクタから先に同意した人は、ここを飛ばす。退会した人がもう一度同意すると、空のアカウントで登録し直す（記録は戻らない）
-4. `POST /app/logout`（Origin を確かめる）→ Cognito のログアウト → `/app/signed-out`
+| 機能 | 画面 | 役目 |
+|---|---|---|
+| ログイン画面 | `GET /app/welcome` | 入口。「Google でログイン」と「はじめての方（新規登録）」を並べる。ログインしていない人は `/app` からここへ |
+| 新規登録 | `GET・POST /app/signup` | Google でログインする**前に**規約に同意してもらう。同意したら code_challenge を `pending_consents` に残して Cognito へ（claude.ai の入口 `/authorize` と同じ仕組み） |
+| ログイン | `GET /app/login` → `GET /app/callback` | 同意なしで Cognito へ。戻ったら state を確かめてトークンを取り、`signup.finish_login` で行き先を決める（下の表） |
+| 規約への同意 | `GET・POST /app/consent` | 規約を改めたあとの同意のし直しだけ。登録済みの人にしか出さず、アカウントは作らない |
+
+`/app/callback` の行き先（claude.ai の `/token` と同じ決め方。アカウントを作るのは `signup.finish_login` だけ）:
+
+| ログインした人 | 行き先 |
+|---|---|
+| ✅ 新規登録の同意と結び付いた | アカウントを作って `/app` |
+| ✅ 今の版に同意済み | `/app` |
+| 🟡 登録済みで、前の版にしか同意していない | `/app/consent` |
+| ❌ 未登録（新規登録を通らずにログインした・退会済み） | できたばかりの Cognito のユーザーを消し、「まだ登録されていません」と新規登録へ案内（Cookie は入れない） |
+| ⚠️ DB に繋がらない | 503。Cognito のユーザーは消さない（claude.ai の `/token` も同じ） |
+
+- Cognito には Google での登録を前もって断る仕組みがないので、未登録の人のユーザーは、できた直後に消す（`cognito-idp:AdminDeleteUser`。退会と同じ権限）。claude.ai の `/token` でも、同意と結び付かない初めての人は同じく消す
+- アクセストークンは `__Host-al_session`（HttpOnly・Secure・SameSite=Lax）に入れる。サーバーには何も残さず、毎回 JWKS で確かめる。切れた・未登録になった（退会した）ら Cookie を消してログイン画面へ
+- `POST /app/signup`・`/app/consent`・`/app/logout` は Origin を確かめる。`POST /app/logout` は Cognito のログアウトを通して `/app/signed-out` へ
+- 退会した人がもう一度使うときは、新規登録からやり直す（空のアカウントで登録し直す。記録は戻らない）
 
 - Web 用のクライアントのスコープは `openid` だけ。`COGNITO_CLIENT_IDS` に入れないので、このトークンでは `/mcp` を使えない（ページの側も Web 用のクライアントのトークンしか受け付けない）
 - CSP は、ページの `<script>`・`<style>` のハッシュだけを許す（`web.html` の `<script>`・`<style>` は1つずつにし、`style=""` を使わない）

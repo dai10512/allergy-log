@@ -729,7 +729,7 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
         server.custom_route(oauth_dcr.REGISTER_PATH, methods=["POST"], include_in_schema=False)(register)
         # ログインの入口（同意画面）とトークンの中継、規約の画面。新しい人は、ここで同意してから登録される（signup.py）
         decode = token_verifier.decode if token_verifier else _no_decode
-        for path, methods, handler in signup.routes(dcr, decode, _connect):
+        for path, methods, handler in signup.routes(dcr, decode, _connect, delete_login=delete_login):
             server.custom_route(path, methods=methods, include_in_schema=False)(handler)
 
     # ブラウザで見る記録のページ（/app。web.py）。COGNITO_WEB_CLIENT_ID があるときだけ
@@ -861,7 +861,8 @@ def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSett
     server = create_server(auth=auth_settings(cs, dcr), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub), dcr=dcr,
                            delete_login=delete_login, page_routes=web.routes(
                                page, cs, _connect,
-                               analyzer=analysis.Analyzer(analysis_settings) if analysis_settings else None) if page else None)
+                               analyzer=analysis.Analyzer(analysis_settings) if analysis_settings else None,
+                               delete_login=delete_login) if page else None)
     print(f"MCP（Streamable HTTP・Cognito の認証あり{'・DCR の窓口あり' if dcr else ''}）: http://{host}:{port}{HTTP_PATH}",
           file=sys.stderr)
     web.hide_query_in_access_log()  # /app/callback・/authorize の code・state をログに残さない

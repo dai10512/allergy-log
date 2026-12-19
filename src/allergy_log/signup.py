@@ -134,6 +134,45 @@ def complete_login(conn, sub: str, challenge: str | None, version: str = TERMS_V
     return True
 
 
+# ログインした人の状態（account_state・finish_login の戻り値）
+OK = "ok"                    # 今の版に同意済み
+RECONSENT = "reconsent"      # 登録済みだが、前の版にしか同意していない（規約を改めたあと）
+UNREGISTERED = "unregistered"  # users にいない（未登録・退会済み）
+
+
+def account_state(conn, sub: str, version: str = TERMS_VERSION) -> str:
+    """sub の人の状態（OK・RECONSENT・UNREGISTERED）。claude.ai の入口と記録のページで、同じ決め方にする。"""
+    if repository.consented_user_id(conn, sub, version) is not None:
+        return OK
+    return RECONSENT if repository.user_id_for_cognito_sub(conn, sub) is not None else UNREGISTERED
+
+
+def finish_login(conn, sub: str, challenge: str | None, version: str = TERMS_VERSION) -> str:
+    """ログインを締める。新規登録の同意（challenge）があれば登録して OK。なければ今の状態を返す。
+
+    アカウントを作るのは、ここ（complete_login）だけ。ログインの前に同意した人しか登録しない。
+    """
+    if complete_login(conn, sub, challenge, version):
+        return OK
+    return account_state(conn, sub, version)
+
+
+def delete_unregistered_login(delete_login: Callable[[str], None] | None, claims: Mapping) -> None:
+    """未登録の人が Google でログインしたときにできた Cognito のユーザーを消す（同意していない人のメールを残さない）。
+
+    Cognito には、Google での登録を前もって断る仕組みがないので、できた直後に消す。失敗してもログに型だけ出して続ける。
+    """
+    login_name = claims.get("username")  # Cognito のユーザー名（ログには出さない）
+    if delete_login is None or not isinstance(login_name, str) or not login_name:
+        log.warning("未登録の人の Cognito のユーザーを消せません（消す仕組みかユーザー名がない）")
+        return
+    try:
+        delete_login(login_name)
+        log.info("未登録の人の Cognito のユーザーを消しました")
+    except Exception as e:  # noqa: BLE001
+        log.warning("未登録の人の Cognito のユーザーを消せませんでした（%s）", type(e).__name__)
+
+
 # ---- 画面 ----
 
 def _page(title: str, body: str) -> str:
@@ -226,8 +265,10 @@ def _oauth_error(code: str, description: str, status: int = 400) -> JSONResponse
 
 
 def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[], object],
-           post: Callable[[str, bytes, Mapping[str, str]], tuple[int, bytes, str]] | None = None):
-    """(パス, 方式, 関数) の並びを返す。decode はアクセストークンを確かめて中身を返す関数（CognitoTokenVerifier.decode）。"""
+           post: Callable[[str, bytes, Mapping[str, str]], tuple[int, bytes, str]] | None = None,
+           delete_login: Callable[[str], None] | None = None):
+    """(パス, 方式, 関数) の並びを返す。decode はアクセストークンを確かめて中身を返す関数（CognitoTokenVerifier.decode）。
+    delete_login（account.cognito_deleter）は、未登録の人の Cognito のユーザーを消すのに使う。"""
     origin = s.issuer.rstrip("/")
     post = post or post_cognito
 
@@ -295,27 +336,32 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
         verifier = form.get("code_verifier", "")
         challenge = challenge_of(verifier) if VERIFIER_RE.match(verifier) else None
         data: dict = {}
+        claims: Mapping = {}
 
-        def link() -> bool:
-            # 認可コード：同意と結び付けて登録する。更新：今の版に同意済みかだけ見る（版を上げたあと、
+        def link() -> str:
+            # 認可コード：同意と結び付けて登録する（finish_login）。更新：今の版に同意済みかだけ見る（版を上げたあと、
             # 古い同意のままトークンを更新させず、invalid_grant で claude.ai に同意画面からやり直させる）
-            # complete_login はコミットまで終えるので、このあと応答が届かなくても users・consents は残る（次のログインで通るだけで害はない）
-            nonlocal data
+            # finish_login はコミットまで終えるので、このあと応答が届かなくても users・consents は残る（次のログインで通るだけで害はない）
+            nonlocal data, claims, at_db
             data = json.loads(body)
             claims = decode(data["access_token"])
+            at_db = True  # ここから先の失敗は、DB が落ちているなど一時的なもの
             with connect() as conn:
                 if grant == "refresh_token":
-                    return repository.consented_user_id(conn, claims["sub"], TERMS_VERSION) is not None
-                return complete_login(conn, claims["sub"], challenge)
+                    return account_state(conn, claims["sub"])
+                return finish_login(conn, claims["sub"], challenge)
+        at_db = False
         try:
-            linked = await anyio.to_thread.run_sync(link)
+            account = await anyio.to_thread.run_sync(link)
         except Exception as e:  # noqa: BLE001  トークンや DB の文は出さない
             log.warning("ログインした人を確かめられませんでした（%s）", type(e).__name__)
             if grant == "refresh_token":  # 一時的な失敗で、同意済みの人の更新トークンを失わせない
                 return _oauth_error("temporarily_unavailable", "いまログインを確かめられません", 503)
-            linked = False
-        if linked:
+            account = None  # 認可コードは使い切ったので、取れたトークンは取り消して、やり直してもらう
+        if account == OK:
             return passthrough
+        if account == UNREGISTERED and grant == "authorization_code":  # 同意の前にできた Cognito のユーザーを残さない
+            await anyio.to_thread.run_sync(delete_unregistered_login, delete_login, claims)
         refresh = data.get("refresh_token") if isinstance(data, dict) else None
         if not isinstance(refresh, str):  # 更新のときは、新しい更新トークンが返らないことがある
             refresh = form.get("refresh_token")
@@ -326,6 +372,8 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
                                                dict(headers))
             except OSError:
                 pass
+        if account is None and at_db:
+            return _oauth_error("temporarily_unavailable", "いまログインを確かめられません。しばらくしてから、つなぎ直してください", 503)
         log.warning("同意と結び付かないログインを断りました")
         return _oauth_error("invalid_grant", "利用規約・プライバシーポリシーへの同意を確かめられませんでした。"
                             "もう一度つなぎ直し、同意画面で同意してください")

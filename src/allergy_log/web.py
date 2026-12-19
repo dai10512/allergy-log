@@ -3,19 +3,21 @@
 画面は1つだけ：記録の一覧（記録ごとの天気・花粉つき）と、傾向（毎日の推移・天気ごとの症状の重さ）。
 記録の入力・直し・削除はない（それは Claude から MCP の道具で行う）。
 
-ログインの流れ（認可コード + PKCE。シークレットなしの Web 用アプリクライアント COGNITO_WEB_CLIENT_ID）:
-1. GET /app/login：state と code_verifier を作って短い Cookie に入れ、Cognito の /oauth2/authorize へ（Google を指定）
-2. GET /app/callback：state を確かめ、code と code_verifier で Cognito からトークンを取る
-3. アクセストークンを確かめ（署名・iss・exp・client_id）、HttpOnly の Cookie に入れる。今の版の規約に同意した人は /app へ、
-   まだの人は /app/consent へ。サーバーには何も残さない（Cookie のトークンを、毎回 JWKS で確かめる）。
-   トークンが切れたら、もう一度ログインに回す
-4. GET /app/consent：まだ同意していない人に、規約の同意画面を出す（claude.ai の入口と同じ文面）
-5. POST /app/consent：同意したら、users を作り（初めての人）、consents に今の版を書いて /app へ。
-   ほかのサイトから押させないよう Origin を確かめる
-6. POST /app/logout：Cookie を消し、Cognito のログアウトを通して /app/signed-out へ
+画面と役目（認可コード + PKCE。シークレットなしの Web 用アプリクライアント COGNITO_WEB_CLIENT_ID）:
+- ログイン画面 GET /app/welcome：入口。「Google でログイン」と「はじめての方（新規登録）」を並べる
+- 新規登録 GET・POST /app/signup：Google でログインする前に、規約に同意してもらう。同意したら、この手続きの
+  code_challenge を pending_consents に残して Cognito へ（claude.ai の入口 /authorize と同じ仕組み。signup.py）
+- ログイン GET /app/login：同意なしで Cognito へ（登録済みの人）
+- GET /app/callback：state を確かめ、code と code_verifier でトークンを取り、signup.finish_login で行き先を決める
+  - 新規登録の同意と結び付いた・今の版に同意済み → Cookie を入れて /app
+  - 登録済みで、前の版にしか同意していない → Cookie を入れて /app/consent
+  - 未登録（同意せずにログインした・退会済み）→ できたばかりの Cognito のユーザーを消し、新規登録へ案内する（Cookie は入れない）
+- 規約への同意 GET・POST /app/consent：規約を改めたあとの同意のし直しだけ。登録済みの人にしか出さず、アカウントは作らない
+- POST /app/logout：Cookie を消し、Cognito のログアウトを通して /app/signed-out へ
 
-このページからも、claude.ai のコネクタからも登録できる。同じ版への同意は、どちらか1回で済む。
-トークン・認可コード・code_verifier はログに出さない。
+アカウントを作るのは signup.finish_login だけ（ログインの前に同意した人だけ）。claude.ai の入口とこのページで、決め方は同じ。
+Cookie のトークンは、毎回 JWKS で確かめる（サーバーには何も残さない）。POST は Origin を確かめる。
+トークン・認可コード・code_verifier・username はログに出さない。
 """
 from __future__ import annotations
 
@@ -45,6 +47,8 @@ from .oauth_dcr import DcrSettings
 log = logging.getLogger(__name__)
 
 APP_PATH = "/app"
+WELCOME_PATH = "/app/welcome"
+SIGNUP_PATH = "/app/signup"
 LOGIN_PATH = "/app/login"
 CALLBACK_PATH = "/app/callback"
 CONSENT_PATH = "/app/consent"
@@ -192,6 +196,18 @@ def message_page(title: str, message: str, link: tuple[str, str] | None = None) 
     return signup._page(title, f"<h1>{h.escape(title)}</h1><p>{h.escape(message)}</p>{extra}")
 
 
+def welcome_page() -> str:
+    """ログイン画面（入口）。ログインと新規登録を分ける（ログインからは登録しない）。"""
+    return signup._page("allergy-log", f"""
+<h1>allergy-log</h1>
+<p>アレルギー・花粉の症状を記録し、天気と並べて見るためのサービスです。記録は Claude（claude.ai）から行い、このページで見返せます。</p>
+<form method="get" action="{LOGIN_PATH}"><button type="submit">Google でログイン</button></form>
+<form method="get" action="{SIGNUP_PATH}"><button type="submit" class="sub">はじめての方（新規登録）</button></form>
+<p><small>新規登録では、Google でログインする前に、利用規約とプライバシーポリシーへの同意をお願いしています。
+登録していない Google アカウントでログインしても、登録はされません。</small></p>
+<p><small><a href="{signup.TERMS_PATH}">利用規約</a> ・ <a href="{signup.PRIVACY_PATH}">プライバシーポリシー</a></small></p>""")
+
+
 # ---- ログイン ----
 
 def make_pkce() -> tuple[str, str, str]:
@@ -247,9 +263,9 @@ def _clear_cookie(resp: Response, name: str) -> None:
 def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
            decode: Callable[[str], Mapping] | None = None,
            post: Callable[[str, bytes, Mapping[str, str]], tuple[int, bytes, str]] = signup.post_cognito,
-           analyzer: Analyzer | None = None):
+           analyzer: Analyzer | None = None, delete_login: Callable[[str], None] | None = None):
     """(パス, メソッド, 関数) の一覧。decode はテスト用（既定は Web 用クライアントだけを受け付ける CognitoTokenVerifier）。
-    analyzer があれば、傾向の分析（ANALYSIS_PATH）も出す。"""
+    analyzer があれば、傾向の分析（ANALYSIS_PATH）も出す。delete_login は、未登録の人の Cognito のユーザーを消す関数。"""
     if decode is None:
         decode = CognitoTokenVerifier(replace(cs, client_ids=(s.client_id,)), find_user=lambda sub: None).decode
 
@@ -263,21 +279,30 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
             log.info("ページのトークンを受け付けませんでした（%s）", type(e).__name__)
             return None
 
-    def consented(sub: str) -> int | None:
-        with connect() as conn:
-            return repository.consented_user_id(conn, sub, signup.TERMS_VERSION)
-
     def user_for(token: str | None) -> int | None:
         """Cookie のトークン → 今の版の規約に同意した人の id。だめなら None。"""
         sub = sub_for(token)
-        return consented(sub) if sub else None
+        if not sub:
+            return None
+        with connect() as conn:
+            return repository.consented_user_id(conn, sub, signup.TERMS_VERSION)
+
+    def state_of(sub: str) -> str:
+        with connect() as conn:
+            return signup.account_state(conn, sub)
 
     def where_to(token: str | None) -> str | None:
-        """行き先。ログインがだめなら LOGIN_PATH、同意がまだなら CONSENT_PATH、よければ None。DB が落ちていれば例外。"""
+        """行き先。ログインがだめ・未登録なら WELCOME_PATH、同意のし直しなら CONSENT_PATH、よければ None。DB が落ちていれば例外。"""
         sub = sub_for(token)
         if sub is None:
-            return LOGIN_PATH
-        return CONSENT_PATH if consented(sub) is None else None
+            return WELCOME_PATH
+        return {signup.OK: None, signup.RECONSENT: CONSENT_PATH}.get(state_of(sub), WELCOME_PATH)
+
+    def redirect(go: str) -> RedirectResponse:
+        resp = RedirectResponse(go, status_code=303, headers=NO_STORE)
+        if go == WELCOME_PATH:  # 切れた・未登録（退会した）人の Cookie は消す
+            _clear_cookie(resp, SESSION_COOKIE)
+        return resp
 
     def unavailable() -> HTMLResponse:
         return _html(message_page("開けませんでした", "しばらくしてから、もう一度開いてください。", (APP_PATH, "開き直す")),
@@ -296,25 +321,81 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         if isinstance(go, Response):
             return go
         if go:
-            return RedirectResponse(go, status_code=303, headers=NO_STORE)
+            return redirect(go)
         text, csp = page(s)
         return _html(text, csp=csp)
 
+    form_csp = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; "
+                f"form-action 'self' {s.login_domain}")  # ログイン・新規登録・ログアウトは Cognito へ転送する
+
+    async def welcome(request: Request) -> Response:
+        if request.cookies.get(SESSION_COOKIE):  # ログイン済みなら、そのまま行き先へ
+            go = await route_for(request)
+            if isinstance(go, Response):
+                return go
+            if go != WELCOME_PATH:
+                return redirect(go or APP_PATH)
+        resp = _html(welcome_page(), csp=form_csp)  # ログインは /app/login から Cognito へ転送する
+        _clear_cookie(resp, SESSION_COOKIE)
+        return resp
+
+    def signup_html(error: str | None = None, status: int = 200) -> HTMLResponse:
+        footer = signup.LOGIN_FOOTER + f'<p><small>登録済みの方は <a href="{LOGIN_PATH}">Google でログイン</a></small></p>'
+        text = signup.consent_page({}, error, action=SIGNUP_PATH, button="同意して Google で登録",
+                                   title="allergy-log に新規登録", footer=footer)
+        return _html(text, status=status, csp=form_csp)
+
+    async def signup_get(request: Request) -> Response:  # noqa: ARG001
+        return signup_html()
+
+    async def read_agreement(request: Request) -> str | None:
+        """同意のフォームを読む。よければ None、だめなら画面に出す文。"""
+        raw = await signup._read_body(request)
+        try:
+            form = signup.parse_form(raw) if raw is not None else None
+        except (ValueError, UnicodeDecodeError):
+            form = None
+        if form is None:
+            return "送られた内容を読めませんでした。もう一度お試しください。"
+        if form.get("terms_version") != signup.TERMS_VERSION:  # 開いている間に規約が変わった
+            return "規約が新しくなりました。読み直してから、もう一度同意してください。"
+        if form.get("agree") != "yes":
+            return "同意のチェックを入れてください。"
+        return None
+
+    async def signup_post(request: Request) -> Response:
+        if request.headers.get("origin") != s.origin:  # ほかのサイトから押させない
+            return _html(message_page("登録できませんでした", "このページのボタンから操作してください。"), status=403)
+        if error := await read_agreement(request):
+            return signup_html(error, status=400)
+        state, verifier, challenge = make_pkce()
+
+        def save() -> None:  # ログインのあと、callback でこの同意と結び付けて登録する（signup.finish_login）
+            with connect() as conn:
+                repository.add_pending_consent(conn, challenge, signup.TERMS_VERSION, signup.PENDING_MINUTES)
+                conn.commit()
+        try:
+            await anyio.to_thread.run_sync(save)
+        except Exception as e:  # noqa: BLE001
+            log.warning("ページでの同意を残せませんでした（%s）", type(e).__name__)
+            return signup_html("しばらくしてから、もう一度お試しください。", status=503)
+        resp = RedirectResponse(authorize_url(s, state, challenge), status_code=303, headers=NO_STORE)
+        _set_cookie(resp, LOGIN_COOKIE, f"{state}.{verifier}", LOGIN_MINUTES * 60)
+        return resp
+
     def consent_html(error: str | None = None, status: int = 200) -> HTMLResponse:
-        footer = (f'<p><small>同意しない場合は、ログアウトしてください。記録は作られません。</small></p>'
+        footer = (f'<p><small>同意しない場合は、ログアウトしてください。それまでの記録は残ります（退会は Claude から）。</small></p>'
                   f'<form method="post" action="{LOGOUT_PATH}"><button type="submit" class="sub">ログアウト</button></form>')
-        text = signup.consent_page({}, error, action=CONSENT_PATH, button="同意してはじめる",
-                                   title="利用規約への同意", footer=footer)
-        return _html(text, status=status,
-                     csp="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; "
-                         f"form-action 'self' {s.login_domain}")  # ログアウトは Cognito へ転送する
+        text = signup.consent_page({}, error, action=CONSENT_PATH, button="同意して続ける",
+                                   title="利用規約が新しくなりました", footer=footer)
+        return _html(text, status=status, csp=form_csp)
 
     async def consent_get(request: Request) -> Response:
         go = await route_for(request)
         if isinstance(go, Response):
             return go
-        if go != CONSENT_PATH:  # ログインがまだならログインへ、同意済みなら記録のページへ
-            return RedirectResponse(go or APP_PATH, status_code=303, headers=NO_STORE)
+        if go != CONSENT_PATH:  # ログインがまだ・未登録なら入口へ、同意済みなら記録のページへ
+            return redirect(go or APP_PATH)
         return consent_html()
 
     async def consent_post(request: Request) -> Response:
@@ -322,29 +403,26 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
             return _html(message_page("同意できませんでした", "このページのボタンから操作してください。"), status=403)
         sub = await anyio.to_thread.run_sync(sub_for, request.cookies.get(SESSION_COOKIE))
         if sub is None:
-            return RedirectResponse(LOGIN_PATH, status_code=303, headers=NO_STORE)
-        raw = await signup._read_body(request)
-        try:
-            form = signup.parse_form(raw) if raw is not None else None
-        except (ValueError, UnicodeDecodeError):
-            form = None
-        if form is None:
-            return consent_html("送られた内容を読めませんでした。もう一度お試しください。", status=400)
-        if form.get("agree") != "yes":
-            return consent_html("同意のチェックを入れてください。", status=400)
-        if form.get("terms_version") != signup.TERMS_VERSION:  # 開いている間に規約が変わった
-            return consent_html("規約が新しくなりました。読み直してから、もう一度同意してください。", status=409)
+            return redirect(WELCOME_PATH)
+        if error := await read_agreement(request):
+            return consent_html(error, status=400)
 
-        def save() -> None:
+        def save() -> bool:  # 登録済みの人だけ。ここではアカウントを作らない
             with connect() as conn:
-                repository.add_consent(conn, repository.ensure_user_for_sub(conn, sub), signup.TERMS_VERSION)
+                user_id = repository.user_id_for_cognito_sub(conn, sub)
+                if user_id is None:
+                    return False
+                repository.add_consent(conn, user_id, signup.TERMS_VERSION)
                 conn.commit()
+                return True
         try:
-            await anyio.to_thread.run_sync(save)
+            saved = await anyio.to_thread.run_sync(save)
         except Exception as e:  # noqa: BLE001
             log.warning("ページでの同意を残せませんでした（%s）", type(e).__name__)
             return consent_html("しばらくしてから、もう一度お試しください。", status=503)
-        log.info("ページから同意を受け付けました")
+        if not saved:  # 退会した直後など
+            return redirect(WELCOME_PATH)
+        log.info("ページで、新しい規約への同意を受け付けました")
         return RedirectResponse(APP_PATH, status_code=303, headers=NO_STORE)
 
     async def login(request: Request) -> Response:  # noqa: ARG001
@@ -359,27 +437,41 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         if request.query_params.get("error") or not saved or not code or len(code) > 2048 \
                 or not secrets.compare_digest(state.encode(), saved[0].encode()):
             # Cognito の誤り・期限切れ・別のタブのログインなど。やり直してもらう
-            return _html(message_page("ログインできませんでした", "時間がたったか、途中で止まりました。もう一度ログインしてください。",
-                                      (LOGIN_PATH, "もう一度ログイン")), status=400)
+            return _html(message_page("ログインできませんでした", "時間がたったか、途中で止まりました。ログイン画面からやり直してください。",
+                                      (WELCOME_PATH, "ログイン画面へ")), status=400)
         try:
             tokens = await anyio.to_thread.run_sync(exchange_code, s, code, saved[1], post)
             token = tokens["access_token"]
         except (OSError, ValueError) as e:
             log.warning("ページのログインに失敗しました（%s）", type(e).__name__)
             return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
-                                      (LOGIN_PATH, "もう一度ログイン")), status=502)
+                                      (WELCOME_PATH, "ログイン画面へ")), status=502)
         try:
-            go = await anyio.to_thread.run_sync(where_to, token)
-        except Exception as e:  # noqa: BLE001  DB が落ちているなど
-            log.warning("ページのログインで、同意を確かめられませんでした（%s）", type(e).__name__)
+            claims = await anyio.to_thread.run_sync(decode, token)
+            sub = claims["sub"]
+        except Exception as e:  # noqa: BLE001  取れたばかりのトークンを受け付けない（設定の食い違いなど）。回さずに止める
+            log.warning("ページのログインで、トークンを受け付けませんでした（%s）", type(e).__name__)
             return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
-                                      (LOGIN_PATH, "もう一度ログイン")), status=503)
-        if go == LOGIN_PATH:  # 取れたばかりのトークンを受け付けない（設定の食い違いなど）。回さずに止める
-            log.warning("ページのログインで、トークンを受け付けませんでした")
-            resp = _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
-                                      (LOGIN_PATH, "もう一度ログイン")), status=502)
-        else:  # 同意がまだの人は、同意画面へ（Cookie は入れておく。同意するまで記録は見えない）
-            resp = RedirectResponse(go or APP_PATH, status_code=303, headers=NO_STORE)
+                                      (WELCOME_PATH, "ログイン画面へ")), status=502)
+
+        def finish() -> str:
+            with connect() as conn:
+                return signup.finish_login(conn, sub, signup.challenge_of(saved[1]))
+        try:
+            account = await anyio.to_thread.run_sync(finish)
+        except Exception as e:  # noqa: BLE001  DB が落ちているなど
+            log.warning("ページのログインで、登録を確かめられませんでした（%s）", type(e).__name__)
+            return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
+                                      (WELCOME_PATH, "ログイン画面へ")), status=503)
+        if account == signup.UNREGISTERED:  # 同意せずにログインした。できたばかりの Cognito のユーザーを消す
+            await anyio.to_thread.run_sync(signup.delete_unregistered_login, delete_login, claims)
+            resp = _html(message_page("まだ登録されていません",
+                                      "この Google アカウントは登録されていません。はじめての方は、利用規約に同意して登録してください。"
+                                      "同意してから時間がたった場合も、もう一度新規登録からお願いします。",
+                                      (SIGNUP_PATH, "新規登録へ")), status=403)
+        else:
+            resp = RedirectResponse(CONSENT_PATH if account == signup.RECONSENT else APP_PATH, status_code=303,
+                                    headers=NO_STORE)
             _set_cookie(resp, SESSION_COOKIE, token, max(60, min(int(tokens.get("expires_in", 3600)), 24 * 3600)))
         _clear_cookie(resp, LOGIN_COOKIE)
         return resp
@@ -392,7 +484,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         return resp
 
     async def signed_out(request: Request) -> Response:  # noqa: ARG001
-        return _html(message_page("ログアウトしました", "またご利用ください。", (LOGIN_PATH, "もう一度ログイン")))
+        return _html(message_page("ログアウトしました", "またご利用ください。", (WELCOME_PATH, "ログイン画面へ")))
 
     async def api_summary(request: Request) -> Response:
         headers = {**BASE_HEADERS, **NO_STORE, "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"}
@@ -443,6 +535,9 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
 
     found = [
         (APP_PATH, ["GET"], app_page),
+        (WELCOME_PATH, ["GET"], welcome),
+        (SIGNUP_PATH, ["GET"], signup_get),
+        (SIGNUP_PATH, ["POST"], signup_post),
         (LOGIN_PATH, ["GET"], login),
         (CALLBACK_PATH, ["GET"], callback),
         (CONSENT_PATH, ["GET"], consent_get),
