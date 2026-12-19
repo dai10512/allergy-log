@@ -132,6 +132,14 @@
   .chart .guide { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
   .chart .b0 { fill: var(--lv0); } .chart .b1 { fill: var(--lv1); } .chart .b2 { fill: var(--lv2); }
   .legend { font-size: 11px; margin: 8px 0 0; }
+  .start h2 { margin-bottom: 6px; }
+  .start ol { margin: 8px 0 0; padding-left: 22px; }
+  .start li { margin-bottom: 10px; }
+  .start .url { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+  .start code { background: var(--soft); border-radius: 6px; padding: 8px 10px; font-size: 13px; word-break: break-all; }
+  .start .url button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
+                       background: var(--soft); color: var(--text); cursor: pointer; min-height: 44px; }
+  .notice { color: var(--muted); font-size: 13px; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--soft); }
   .empty { color: var(--muted); padding: 12px 0; text-align: center; font-size: 13px; }
   footer { color: var(--muted); font-size: 12px; margin-top: 18px; text-align: center; }
   :focus-visible { outline: 2px solid var(--rain); outline-offset: 2px; }
@@ -159,6 +167,17 @@
     <div class="who"><form method="post" action="/app/logout"><button type="submit">ログアウト</button></form></div>
   </header>
   <p class="muted" id="status" aria-live="polite"></p>
+  <p class="notice" id="home-note" hidden>住まいが未登録のため、天気が付きません。Claude に「住まいは〇〇市」と伝えてください。</p>
+  <section class="card start" id="start-card" hidden>
+    <h2>はじめの一歩</h2>
+    <p class="muted">症状は claude.ai で Claude に話して記録します。この画面は、記録を天気と並べて見るためのものです。</p>
+    <ol>
+      <li>claude.ai の設定のコネクタで、カスタムコネクタを追加します。URL はこれです。
+        <div class="url"><code id="mcp-url"></code><button type="button" id="mcp-copy">コピー</button></div></li>
+      <li>Claude に「住まいは〇〇市」と伝えます（天気を付けるため）。</li>
+      <li>症状を話します。例：「目が少しかゆい、薬はまだ」</li>
+    </ol>
+  </section>
   <section class="card" id="trend-card">
     <div class="table-head">
       <h2>傾向</h2>
@@ -481,7 +500,7 @@ function renderRecords() {
         r.note || MED[r.medication_status] ? h("div", { className: "meta", textContent: [MED[r.medication_status], r.note].filter(Boolean).join("・") }) : null),
       h("div", {}, wx, pl ? h("div", { className: "meta", textContent: `🌲 花粉 ${pl}` }) : null)));
   }
-  if (!rows.length) out.push(h("p", { className: "empty", textContent: current.records.length ? "しぼり込みに合う記録がありません" : "この期間の記録はまだありません" }));
+  if (!rows.length) out.push(h("p", { className: "empty", textContent: current.records.length ? "しぼり込みに合う記録がありません" : current.has_any_record ? "この期間の記録はまだありません" : "まだ記録がありません" }));
   document.getElementById("records").replaceChildren(...out);
   const more = document.getElementById("rec-more");
   more.hidden = rows.length <= recShown;
@@ -511,11 +530,27 @@ async function load(period) {
     return;
   }
   statusEl.textContent = current.home_area ? `住まい：${current.home_area}` : "";
+  document.getElementById("home-note").hidden = !!current.home_area;
+  document.getElementById("start-card").hidden = !!current.has_any_record;
   document.getElementById("ai").hidden = !current.analysis_enabled;
   document.getElementById("ai-out").textContent = "";  // 期間が変わったら、前の答えは消す
   recShown = PAGE;
   renderAll();
 }
+
+// はじめの一歩：コネクタの URL はこのサイトの origin から作る
+const mcpUrl = `${location.origin}/mcp`;
+document.getElementById("mcp-url").textContent = mcpUrl;
+document.getElementById("mcp-copy").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  try {
+    await navigator.clipboard.writeText(mcpUrl);
+    btn.textContent = "コピーしました";
+  } catch (e) {
+    btn.textContent = "コピーできません。長押しで選んでください";
+  }
+  setTimeout(() => { btn.textContent = "コピー"; }, 2500);
+});
 
 // AI に傾向を聞く（答えは textContent で入れる）
 document.getElementById("ai-run").addEventListener("click", async (ev) => {

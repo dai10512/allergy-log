@@ -76,6 +76,9 @@ ORDER BY recorded_at DESC
 LIMIT %(limit)s
 """
 
+# 期間に関係なく、記録が1件でもあるか
+ANY_RECORD_SQL = "SELECT EXISTS (SELECT 1 FROM symptom_with_weather WHERE user_id = %(user_id)s) AS found"
+
 
 @dataclass(frozen=True)
 class WebSettings:
@@ -131,6 +134,13 @@ def page_data(conn, user_id: int, period: str) -> dict:
         records = cur.execute(RECORDS_SQL, {"user_id": user_id, "start": start, "limit": RECORDS_LIMIT + 1}).fetchall()
     data["records_truncated"] = len(records) > RECORDS_LIMIT
     data["records"] = records[:RECORDS_LIMIT]
+    # 選んだ期間に限らず、1件でも記録があるか（はじめの一歩のカードを出すかどうか）
+    if data["records"]:
+        data["has_any_record"] = True
+    else:
+        with conn.cursor(row_factory=dict_row) as cur:
+            row = cur.execute(ANY_RECORD_SQL, {"user_id": user_id}).fetchone()
+        data["has_any_record"] = bool(row and row["found"])
     home = repository.user_area(conn, user_id)
     data["home_area"] = home.name if home else None
     attach_pollen(conn, home, data)
