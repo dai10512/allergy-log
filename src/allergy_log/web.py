@@ -97,6 +97,20 @@ def parse_web_settings(env: Mapping[str, str], dcr: DcrSettings | None) -> WebSe
 
 # ---- データ ----
 
+class _HideQuery(logging.Filter):
+    """uvicorn のアクセスログから、URL の ? 以降（/app/callback の code・state など）を消す。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
+            record.args = (*args[:2], args[2].split("?", 1)[0] + "?…", *args[3:])
+        return True
+
+
+def hide_query_in_access_log() -> None:
+    logging.getLogger("uvicorn.access").addFilter(_HideQuery())
+
+
 def page_data(conn, user_id: int, period: str) -> dict:
     """画面の分：日ごとの症状と住まいの天気（summary）、期間の中の記録すべて、日ごと・記録ごとの花粉、住まいの名前。"""
     data = summary(conn, user_id, period)

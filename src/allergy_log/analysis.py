@@ -17,10 +17,10 @@ from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "anthropic.claude-haiku-5-5"
 DEFAULT_REGION = "ap-northeast-1"
 MAX_TOKENS = 4000
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS = 25            # CloudFront がオリジンを待つ既定の30秒より短く（やり直しはしない）
+MAX_SYMPTOM_NAME = 30           # 症状名は自由入力なので、長いもの（メモのような文）は渡さない
 MIN_INTERVAL_SECONDS = 30       # 同じ人の続けての呼び出しの間
 MAX_PER_DAY = 20                # 同じ人の1日（24時間）の上限
 MIN_DAYS_WITH_RECORDS = 3       # これより少ないと、分析しない（偶然の差しか出ない）
@@ -53,10 +53,12 @@ class AnalysisSettings:
 
 
 def parse_analysis_settings(env: Mapping[str, str]) -> AnalysisSettings | None:
-    """BEDROCK_MODEL_ID が空なら None（分析を出さない）。"""
+    """BEDROCK_MODEL_ID が空なら None（分析を出さない）。/app のページがないと、分析も出ない。"""
     model_id = (env.get("BEDROCK_MODEL_ID") or "").strip()
     if not model_id:
         return None
+    if not (env.get("COGNITO_WEB_CLIENT_ID") or "").strip():
+        log.warning("BEDROCK_MODEL_ID がありますが、COGNITO_WEB_CLIENT_ID がないので、分析は出しません")
     region = (env.get("BEDROCK_REGION") or env.get("AWS_REGION") or DEFAULT_REGION).strip()
     return AnalysisSettings(model_id=model_id, region=region)
 
@@ -67,7 +69,10 @@ def build_input(data: Mapping) -> dict:
     for d in data.get("daily", []):
         if not d.get("levels"):
             continue  # 記録のない日は、症状の「なし」とは限らないので渡さない
-        day = {"day": str(d["day"]), "levels": dict(d["levels"])}
+        levels = {k: v for k, v in d["levels"].items() if len(k) <= MAX_SYMPTOM_NAME}
+        if not levels:
+            continue
+        day = {"day": str(d["day"]), "levels": levels}
         for key, name in (("at7_temperature", "temp_c"), ("at7_humidity", "humidity"),
                           ("at7_wind_speed", "wind_ms"), ("at7_pm2_5", "pm2_5"),
                           ("precipitation_sum", "rain_mm"), ("at7_weather_text", "weather")):
@@ -99,7 +104,7 @@ class Analyzer:
         if self._client is None:
             from anthropic import AnthropicBedrockMantle  # 使うときだけ読む（BEDROCK_MODEL_ID がなければ要らない）
             # 認証は ECS のタスクロール（SDK が AWS の資格情報の連鎖から取る）
-            self._client = AnthropicBedrockMantle(aws_region=self.s.region, timeout=TIMEOUT_SECONDS, max_retries=2)
+            self._client = AnthropicBedrockMantle(aws_region=self.s.region, timeout=TIMEOUT_SECONDS, max_retries=0)
         return self._client
 
     def _take_slot(self, user_id: int) -> None:

@@ -864,6 +864,7 @@ def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSett
                                analyzer=analysis.Analyzer(analysis_settings) if analysis_settings else None) if page else None)
     print(f"MCP（Streamable HTTP・Cognito の認証あり{'・DCR の窓口あり' if dcr else ''}）: http://{host}:{port}{HTTP_PATH}",
           file=sys.stderr)
+    web.hide_query_in_access_log()  # /app/callback・/authorize の code・state をログに残さない
     server.run("streamable-http", host=host, port=port, streamable_http_path=HTTP_PATH,
                stateless_http=True, json_response=True, transport_security=transport_security(port, cs.resource_url))
 

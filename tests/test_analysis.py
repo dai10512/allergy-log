@@ -59,6 +59,10 @@ class SettingsTest(unittest.TestCase):
         self.assertIsNone(analysis.parse_analysis_settings({}))
         self.assertIsNone(analysis.parse_analysis_settings({"BEDROCK_MODEL_ID": " "}))
 
+    def test_warns_without_web_page(self):
+        with self.assertLogs(analysis.log, "WARNING"):
+            self.assertIsNotNone(analysis.parse_analysis_settings({"BEDROCK_MODEL_ID": "m"}))
+
     def test_region_fallbacks(self):
         m = "anthropic.claude-haiku-5-5"
         self.assertEqual(analysis.parse_analysis_settings({"BEDROCK_MODEL_ID": m}).region, "ap-northeast-1")
@@ -80,6 +84,12 @@ class BuildInputTest(unittest.TestCase):
         text = json.dumps(p, ensure_ascii=False)
         for secret in ("秘密のメモ", "那覇市", "くすりA"):
             self.assertNotIn(secret, text)
+
+    def test_long_symptom_name_is_dropped(self):
+        long_name = "あ" * (analysis.MAX_SYMPTOM_NAME + 1)
+        p = analysis.build_input({"days": 1, "daily": [day(1, {long_name: 2, "くしゃみ": 1}), day(2, {long_name: 1})]})
+        self.assertEqual(p["days_with_records"], 1)
+        self.assertEqual(p["days"][0]["levels"], {"くしゃみ": 1})
 
 
 class AnalyzerTest(unittest.TestCase):
@@ -156,6 +166,16 @@ class AnalyzerTest(unittest.TestCase):
         for secret in ("答えの本文", "くしゃみ", "2026-12-01"):
             self.assertNotIn(secret, text)
         self.assertIn("input_tokens=100", text)
+
+
+class AccessLogTest(unittest.TestCase):
+    def test_query_is_hidden(self):
+        import logging
+        rec = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                                ("1.2.3.4:5", "GET", "/app/callback?code=SECRET&state=S", "1.1", 303), None)
+        web._HideQuery().filter(rec)
+        self.assertNotIn("SECRET", rec.getMessage())
+        self.assertIn("/app/callback?", rec.getMessage())
 
 
 class HttpTest(unittest.TestCase):
