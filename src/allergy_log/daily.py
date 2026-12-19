@@ -92,6 +92,12 @@ def main() -> None:
                 print(f"⚠️ {area.name}: 座標がありません（.env の LOCATION_LAT・LOCATION_LON が空）。飛ばします")
                 continue
             print(f"{area.name}:")
+            if cfg.pollen_api_key:  # 花粉は過去の分を取り戻せないので、天気が失敗しても取る
+                try:  # 花粉が失敗しても、天気の成否（終了コード）は変えない
+                    print(f"  daily_pollen: {collect_daily_pollen(conn, area.id, *loc, cfg.pollen_api_key)} 件を保存")
+                except Exception as e:
+                    conn.rollback()
+                    print(f"  ⚠️ daily_pollen: 取得・保存に失敗しました（{type(e).__name__}）")
             try:  # 1つの地域が失敗しても、ほかの地域は取る
                 n = backfill(conn, area.id, *loc, a.since) if a.since else 0
                 n += collect_daily_weather(conn, area.id, *loc, past_days=RECENT_DAYS if a.since else a.past_days)
@@ -101,12 +107,6 @@ def main() -> None:
                 print(f"  ⚠️ 取得・保存に失敗しました（{type(e).__name__}）")
                 continue
             print(f"  daily_weather: {n} 日分を保存")
-            if cfg.pollen_api_key:
-                try:  # 花粉が失敗しても、天気の成否（終了コード）は変えない
-                    print(f"  daily_pollen: {collect_daily_pollen(conn, area.id, *loc, cfg.pollen_api_key)} 件を保存")
-                except Exception as e:
-                    conn.rollback()
-                    print(f"  ⚠️ daily_pollen: 取得・保存に失敗しました（{type(e).__name__}）")  # 例外の文には鍵入りの URL が入りうる
         if cfg.pollen_api_key is None:
             print("花粉: GOOGLE_POLLEN_API_KEY がないので取りません")
         try:

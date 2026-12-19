@@ -356,11 +356,6 @@ def upsert_daily_pollen(conn, area_id: int, rows: list[dict[str, Any]]) -> int:
     return len(rows)
 
 
-def has_pollen(conn, area_id: int, day) -> bool:
-    return conn.execute("SELECT EXISTS (SELECT 1 FROM daily_pollen WHERE area_id = %s AND date = %s)",
-                        (area_id, day)).fetchone()[0]
-
-
 def delete_old_pollen(conn, before) -> int:
     """before より前の日の花粉を消す（Google の規約で、当日の予報の値は365日まで）。"""
     return conn.execute("DELETE FROM daily_pollen WHERE date < %s", (before,)).rowcount

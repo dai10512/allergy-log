@@ -60,8 +60,9 @@ class ParseForecastTest(unittest.TestCase):
     def test_fetch_sends_key_and_keeps_today(self):
         with mock.patch("allergy_log.pollen._get_json", return_value=RESPONSE) as g:
             rows = pollen.fetch_today(26.59, 127.98, "k", TODAY)
-        params = g.call_args.args[1]
-        self.assertEqual((params["key"], params["days"], params["languageCode"]), ("k", 2, "ja"))
+        url, params, key, _ = g.call_args.args
+        self.assertEqual((key, params["days"], params["languageCode"]), ("k", 2, "ja"))
+        self.assertNotIn("key", params)  # 鍵は URL に入れない（ヘッダーで渡す）
         self.assertEqual(len(rows), 4)
 
 
@@ -107,6 +108,17 @@ class PollenForRecordTest(unittest.TestCase):
         rows, _, up, conn = self.call([], fetch_error=OSError("https://...key=secret"))
         self.assertEqual(rows, [])
         up.assert_not_called()
+        conn.rollback.assert_called_once()
+
+    def test_fetch_uses_short_timeout(self):
+        _, f, _, _ = self.call([], fetched=[])
+        self.assertLessEqual(f.call_args.kwargs["timeout"], 10)
+
+    def test_read_failure_is_quiet(self):
+        conn = mock.MagicMock()
+        with mock.patch("allergy_log.repository.pollen_by_day", side_effect=RuntimeError("no table")):
+            self.assertEqual(pollen_for_record(conn, area_id=5, latitude=1.0, longitude=2.0, day=TODAY,
+                                               api_key="k", today=TODAY), [])
         conn.rollback.assert_called_once()
 
     def test_no_area(self):

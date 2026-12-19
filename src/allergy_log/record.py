@@ -15,6 +15,7 @@ from . import pollen, repository, weather
 from .config import TZ, get_config, parse_jst
 
 MEDICATION_STATUSES = ("before", "after", "none", "unknown")
+RECORD_POLLEN_TIMEOUT_SEC = 8  # 記録のときの花粉の取得。claude.ai のツール呼び出しを長く待たせない
 FUTURE_SLACK = timedelta(minutes=10)  # 時計のずれを見込んで、これくらい先までは「今」とみなす
 PAST_LIMIT = timedelta(days=365)      # これより古い時刻は、打ち間違い（年など）とみなして断る
 
@@ -101,15 +102,20 @@ def pollen_for_record(conn, *, area_id: int | None, latitude: float | None, long
                       day, api_key: str | None, today=None) -> list[dict[str, Any]]:
     """記録の場所・日の花粉（daily_pollen の行）。まだなく、その日が今日なら Google から取って貯める。
 
-    過去の日は API が返さないので、貯めてある分だけ。鍵がなければ取らない。取得に失敗しても例外にしない（記録は残す）。
+    過去の日は API が返さないので、貯めてある分だけ。鍵がなければ取らない。
+    読み書き・取得に失敗しても例外にしない（症状はコミット済み。エラーを返すと、再送で記録が二重になる）。
     """
     if area_id is None:
         return []
-    have = repository.pollen_by_day(conn, [(area_id, day)]).get((area_id, day), [])
+    try:
+        have = repository.pollen_by_day(conn, [(area_id, day)]).get((area_id, day), [])
+    except Exception:  # 010 をまだ流していない DB など
+        conn.rollback()
+        return []
     if have or not api_key or latitude is None or longitude is None or day != (today or datetime.now(TZ).date()):
         return have
     try:
-        rows = pollen.fetch_today(latitude, longitude, api_key, day)
+        rows = pollen.fetch_today(latitude, longitude, api_key, day, timeout=RECORD_POLLEN_TIMEOUT_SEC)
         repository.upsert_daily_pollen(conn, area_id, rows)
         conn.commit()
     except Exception:  # 通信エラーなど。例外の文には鍵入りの URL が入りうるので出さない

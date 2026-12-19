@@ -369,7 +369,11 @@ def records(conn, user_id: int, days: int = 14) -> dict[str, Any]:
     # 花粉：日ごとは住まいの分、最近の記録は答えた場所の分（どちらもその日の daily_pollen）
     pairs = [(home.id, date.fromisoformat(d["date"])) for d in daily] if home else []
     pairs += [(r.get("area_id"), r.get("day")) for r in s["recent"]]
-    by_day = repository.pollen_by_day(conn, pairs)
+    try:
+        by_day = repository.pollen_by_day(conn, pairs)
+    except psycopg.Error:  # 010 をまだ流していない DB など。花粉なしで天気と症状は返す
+        conn.rollback()
+        by_day = {}
     if home:
         for d in daily:
             p = pollen.compact(by_day.get((home.id, date.fromisoformat(d["date"])), []))

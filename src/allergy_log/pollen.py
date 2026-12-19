@@ -22,10 +22,11 @@ ATTRIBUTION = "Includes pollen data from Google"  # 花粉の値を見せると�
 SOURCE = "google-pollen"
 
 
-def _get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+def _get_json(url: str, params: dict[str, Any], api_key: str, timeout: float = TIMEOUT_SEC) -> dict[str, Any]:
+    # 鍵は URL に入れずヘッダーで渡す（例外やログに URL が出ても鍵が漏れないように）
     full = f"{url}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(full, headers={"User-Agent": "allergy-log"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_SEC) as res:
+    req = urllib.request.Request(full, headers={"User-Agent": "allergy-log", "X-Goog-Api-Key": api_key})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
         return json.load(res)
 
 
@@ -68,16 +69,20 @@ def parse_forecast(data: dict[str, Any], today: date) -> list[dict[str, Any]]:
     return rows
 
 
-def fetch_today(latitude: float, longitude: float, api_key: str, today: date) -> list[dict[str, Any]]:
-    """その地点の today（日本時間）の花粉指数。days=2 で取り、日付が today の分だけを残す（日付の境目のずれに備える）。"""
+def fetch_today(latitude: float, longitude: float, api_key: str, today: date,
+                timeout: float = TIMEOUT_SEC) -> list[dict[str, Any]]:
+    """その地点の today（日本時間）の花粉指数。
+
+    days=2 で取り、日付が today の分だけを残す（Google 側の日付が1日ずれていても、today の分が入っていれば拾える）。
+    today の分がなければ空（補う処理はしない）。
+    """
     data = _get_json(LOOKUP_URL, {
-        "key": api_key,
         "location.latitude": latitude,
         "location.longitude": longitude,
         "days": 2,
         "languageCode": "ja",
         "plantsDescription": "false",
-    })
+    }, api_key, timeout)
     return parse_forecast(data, today)
 
 
