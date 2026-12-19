@@ -89,6 +89,14 @@ class PureTest(unittest.TestCase):
             page = signup.document_page(name)
             self.assertIn(signup.TERMS_VERSION, page)
             self.assertNotIn("{TERMS_VERSION}", page)
+            self.assertIn('class="top"', page)  # 文書の画面は、上に小さくロゴ
+            self.assertNotIn('class="brand"', page)
+
+    def test_brand_pages(self):
+        for page in (signup.consent_page(PARAMS), signup.error_page("x")):
+            self.assertIn('class="brand"', page)  # 片側にロゴの面
+            self.assertIn(signup.LOGO_SVG, page)
+            self.assertIn(f'<link rel="icon" href="{signup.FAVICON}">', page)
 
 
 class CompleteLoginTest(unittest.TestCase):
@@ -183,6 +191,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("同意して Google でログイン", r.text)
         self.assertIn("frame-ancestors 'none'", r.headers["content-security-policy"])
+        self.assertIn("img-src data:", r.headers["content-security-policy"])  # タブのアイコン
         self.assertEqual(r.headers["referrer-policy"], "same-origin")  # no-referrer だと POST の Origin が null になる
         bad = self.c.get("/authorize", params={**PARAMS, "redirect_uri": "https://evil.example/cb"})
         self.assertEqual(bad.status_code, 400)

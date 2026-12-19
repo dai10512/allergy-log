@@ -196,11 +196,11 @@ main{max-width:640px;margin:0 auto;padding:24px 16px}h1{font-size:1.4rem;line-he
 label{display:block;margin:16px 0}
 button{font-size:1rem;font-weight:600;padding:12px 20px;border-radius:8px;border:0;background:#1a7f86;color:#fff;width:100%;cursor:pointer}
 button:hover{background:#156a70}
-button.sub{background:transparent;color:#1a7f86;border:1px solid #1a7f86}
+button.sub{background:transparent;color:#1a7f86;border:1px solid #1a7f86;margin-top:8px}
 button.sub:hover{background:#eef6f7}
 a{color:#0969da}small{color:#59636e}
 .top{display:flex;align-items:center;gap:8px;font-weight:700;font-size:1.05rem;margin-bottom:8px}.top .logo{width:28px;height:28px}
-.split{display:flex;min-height:100vh}
+.split{display:flex;min-height:100vh;min-height:100dvh}
 .brand{flex:0 0 44%;background:linear-gradient(160deg,#1a7f86,#0f5a60);color:#fff;display:flex;align-items:center;justify-content:center;padding:48px}
 .brand-in{max-width:360px}.brand .logo{width:88px;height:88px;border-radius:22px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .brand .name{font-size:2rem;font-weight:700;margin:20px 0 4px;letter-spacing:.02em}
@@ -220,7 +220,7 @@ a{color:#0969da}small{color:#59636e}
 .brand .name{font-size:1.4rem;margin:0}.brand .tag{font-size:.9rem;margin:0}.brand ul{display:none}
 .split main{padding:24px 16px 32px;justify-content:flex-start}
 }
-@media (prefers-color-scheme: dark){body{background:#0d1117;color:#e6edf3}.box{background:#161b22;border-color:#30363d}
+@media (prefers-color-scheme: dark){body{background:#0d1117;color:#e6edf3}.err{color:#ff7b72;border-color:#ff7b72}.box{background:#161b22;border-color:#30363d}
 a{color:#4493f8}small,.section h2{color:#9198a1}.section+.section{border-color:#30363d}
 button.sub{color:#5cc3ca;border-color:#5cc3ca}button.sub:hover{background:#12262a}}
 """
