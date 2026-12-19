@@ -67,7 +67,7 @@ variable "cognito_web_client_id" {
 
   validation {
     condition     = var.cognito_web_client_id == "" || var.cognito_public_client_id != ""
-    error_message = "cognito_web_client_id を使うときは cognito_public_client_id と cognito_login_domain も入れる"
+    error_message = "cognito_web_client_id を使うときは cognito_public_client_id も入れる（cognito_login_domain も対で要る）"
   }
 }
 

@@ -46,7 +46,7 @@ resource "aws_cloudwatch_log_group" "this" {
   retention_in_days = var.log_retention_days
 }
 
-# ---- 実行ロール（ECS がイメージを取り、秘密情報を埋め、ログを書くため）。アプリ自身は AWS の API を使わないので、タスクロールは作らない ----
+# ---- 実行ロール（ECS がイメージを取り、秘密情報を埋め、ログを書くため） ----
 
 data "aws_iam_policy_document" "ecs_tasks_assume" {
   statement {
@@ -82,7 +82,8 @@ resource "aws_iam_role_policy" "execution_secrets" {
 }
 
 # ---- MCP サーバーのタスクロール（コンテナの中のアプリが AWS を呼ぶ権限） ----
-# 退会（src/allergy_log/account.py）で、その人の Cognito のユーザーを消す。この1つだけ
+# 退会（src/allergy_log/account.py）で、その人の Cognito のユーザーを消す。
+# bedrock_model_id があれば、/app の傾向の分析で Bedrock を呼ぶ（下の task_bedrock）
 
 data "aws_caller_identity" "current" {}
 
@@ -105,7 +106,7 @@ resource "aws_iam_role_policy" "task_cognito" {
 }
 
 # /app の「AI に傾向を聞く」（src/allergy_log/analysis.py）。Bedrock の Claude（bedrock-mantle の Messages API）を呼ぶだけ。
-# bedrock_model_id が空なら作らない
+# bedrock_model_id が空なら作らない。project/* は AWS の文書どおりの書き方（アプリはプロジェクトを指定せず、既定のプロジェクトを使う）
 data "aws_iam_policy_document" "task_bedrock" {
   count = var.bedrock_model_id == "" ? 0 : 1
   statement {

@@ -48,5 +48,5 @@ output "cognito_public_client_id" {
 
 output "cognito_web_client_id" {
   description = "ブラウザで見る記録のページ用のアプリクライアント（infra/app の cognito_web_client_id）。web_origin が空なら空"
-  value       = one(aws_cognito_user_pool_client.web[*].id)
+  value       = coalesce(one(aws_cognito_user_pool_client.web[*].id), "")
 }

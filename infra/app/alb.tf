@@ -1,7 +1,7 @@
 # 内部の ALB（外からは直接届かない）。CloudFront の VPC オリジンからだけ入ってくる。
 # MCP の道（/mcp）と、保護されたリソースのメタデータ（/.well-known/oauth-protected-resource/mcp）、
-# DCR の窓口（/.well-known/oauth-authorization-server・/register）、ログインの入口（/authorize・/token・/terms・/privacy）だけを通し、ほかは 404。
-# ダッシュボードはまだ出さない（段階6でログインを付けてから）
+# DCR の窓口（/.well-known/oauth-authorization-server・/register）、ログインの入口（/authorize・/token・/terms・/privacy）、
+# ブラウザで見る記録のページ（/app・/app/*。cognito_web_client_id があるときだけ）だけを通し、ほかは 404。
 
 locals {
   app_port = 8766

@@ -371,7 +371,11 @@ Cognito は動的クライアント登録（DCR）に対応していないので
 |---|---|---|
 | `COGNITO_WEB_CLIENT_ID` | `5e6f7a...` | Web 用のアプリクライアントの ID（`infra/cognito` の `cognito_web_client_id`。`web_origin` を入れると作る）。空なら `/app` を出さない。`COGNITO_PUBLIC_CLIENT_ID`・`COGNITO_LOGIN_DOMAIN` も要る |
 
-AWS 側：`infra/cognito` の `web_origin`（例：`https://dxxxx.cloudfront.net`）でアプリクライアントを作り、その ID を `infra/app` の `cognito_web_client_id` に入れる。ALB は `/app`・`/app/*` をコンテナに回す（`infra/app/alb.tf`）。
+AWS 側（CloudFront のドメインは infra/app で決まるので、2回に分ける）:
+
+1. `infra/app` を `cognito_web_client_id` が空のまま apply し、CloudFront のドメインを確かめる
+2. `infra/cognito` に `web_origin`（例：`https://dxxxx.cloudfront.net`）を入れて apply し、`cognito_web_client_id` を出す
+3. その ID を `infra/app` の `cognito_web_client_id` に入れて apply する。ALB は `/app`・`/app/*` をコンテナに回す（`infra/app/alb.tf`）
 
 見本のデータで画面を見る（本物の記録を写さないため。手元の空の DB にだけ入る）:
 
@@ -385,14 +389,14 @@ DATABASE_URL=postgresql://...@127.0.0.1:5432/... PYTHONPATH=src .venv/bin/python
 
 - 渡すのは日ごとの集計だけ（日付・症状ごとの段階・朝7時の天気・雨・花粉）。メモ・薬・場所・記録の id は渡さない
 - 頼んだ中身と答えはログに出さない（出すのは stop_reason とトークンの数だけ）
-- 記録のある日が3日より少ないと分析しない。1人あたり30秒に1回・24時間で20回まで（タスクの中で数える）
+- 記録のある日が3日より少ないと分析しない。1人あたり30秒に1回・24時間で20回まで（タスクのメモリで数えるので、配置し直すと数え直しになる。タスクが1つの前提）
 - `POST /app/api/analysis`（Origin を確かめる。費用がかかるので、ほかのサイトからは呼ばせない）
 - 認証は ECS のタスクロール（`bedrock-mantle:CreateInference`。`infra/app/ecs.tf` の `task_bedrock`）
 
 | 名前 | 例 | 中身 |
 |---|---|---|
 | `BEDROCK_MODEL_ID` | `anthropic.claude-haiku-5-5` | 空なら分析を出さない（ボタンも出ない） |
-| `BEDROCK_REGION` | `ap-northeast-1` | 省くと `AWS_REGION`、それもなければ `ap-northeast-1` |
+| `BEDROCK_REGION` | `ap-northeast-1` | 省くと `AWS_REGION`、それもなければ `ap-northeast-1`（Terraform からは常に `bedrock_region` が入る） |
 
 使い始める手順（どれも AWS の変更なので、実行の前に確かめる）:
 
