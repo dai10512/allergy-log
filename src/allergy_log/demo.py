@@ -12,14 +12,16 @@ from __future__ import annotations
 
 import argparse
 import functools
+import json
 import math
 import os
 import random
 import sys
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from urllib.parse import urlparse
 
 from . import repository
+from .dashboard import _json_default
 from .config import TZ, today_jst
 from .weather import weather_text
 
@@ -32,9 +34,9 @@ def is_local(database_url: str) -> bool:
     return urlparse(database_url).hostname in ("127.0.0.1", "localhost", "::1")
 
 
-def make_days(n: int, rng: random.Random) -> list[dict]:
-    """n 日分の天気（朝7時の値）と花粉。季節の流れに、日ごとのばらつきを足す。"""
-    today = today_jst()
+def make_days(n: int, rng: random.Random, today: date | None = None) -> list[dict]:
+    """n 日分の天気（朝7時の値）と花粉。季節の流れに、日ごとのばらつきを足す。today を省くと今日（JST）。"""
+    today = today or today_jst()
     days = []
     pm = 12.0
     for i in range(n):
@@ -140,10 +142,16 @@ def _pollen(d: dict) -> dict:
     return {"types": {"イネ科": d["grass"], "樹木": d["tree"]}, "plants": {"イネ科": d["grass"], "ヒノキ": d["tree"]}}
 
 
-@functools.lru_cache(maxsize=None)
-def demo_summary(period: str) -> dict:
-    """/app/api/summary（web.page_data）と同じ形の、作り物のデータ。乱数は固定の seed。期間ごとに1回だけ作る。"""
-    plan = make_days(DEMO_DAYS, random.Random(DEMO_SEED))
+def demo_summary(period: str) -> bytes:
+    """/app/api/summary（web.page_data）と同じ形の、作り物のデータを JSON のバイト列で返す。
+    「今日」が変わると作り直す（長く動かすサーバーで日付が古くならないよう、今日の日付をキャッシュのキーに含める）。"""
+    return _demo_summary(period, today_jst())
+
+
+@functools.lru_cache(maxsize=8)
+def _demo_summary(period: str, today: date) -> bytes:
+    """乱数は固定の seed。（期間, 今日）ごとに1回だけ作る。bytes なので、共有しても書き換わらない。"""
+    plan = make_days(DEMO_DAYS, random.Random(DEMO_SEED), today)
     records = []
     for n, (d, at, items, note, med, snap) in enumerate(make_records(plan, random.Random(DEMO_SEED + 1)), 1):
         records.append({
@@ -154,7 +162,6 @@ def demo_summary(period: str) -> dict:
             "weather_code": snap["weather_code"], "weather_text": snap["weather_text"], "temperature": snap["temperature"],
             "humidity": snap["humidity"], "wind_speed": snap["wind_speed"],
             "wind_dir_16": DIRS16[round(snap["wind_direction"] / 22.5) % 16], "pm2_5": snap["pm2_5"], "pollen": _pollen(d)})
-    today = today_jst()
     start = today.replace(day=1) if period == "month" else today - timedelta(days=int(period) - 1)
     daily = []
     for d in plan:
@@ -172,11 +179,12 @@ def demo_summary(period: str) -> dict:
             "at7_temperature": d["temperature"], "at7_humidity": d["humidity"], "at7_wind_speed": d["wind_speed"],
             "at7_wind_direction": d["wind_direction"], "at7_beaufort": sum(d["wind_speed"] >= t for t in BEAUFORT_LIMITS),
             "at7_pm2_5": d["pm2_5"], "day_is_forecast": False, "at7_is_forecast": False, "pollen": _pollen(d)})
-    return {
+    data = {
         "days": (today - start).days + 1, "daily": daily, "symptoms": list(SYMPTOMS),
         "records_truncated": False, "records": [r for r in reversed(records) if r["day"] >= start],
         "has_any_record": True, "home_area": DEMO_AREA["name"], "pollen_source": "作り物のデータです（実際の花粉ではありません）",
         "analysis_enabled": False}
+    return json.dumps(data, default=_json_default, ensure_ascii=False).encode()
 
 
 def main() -> None:

@@ -589,6 +589,27 @@ class DemoTest(unittest.TestCase):
         r = TestClient(app, base_url=ORIGIN, follow_redirects=False).get("/app/api/summary")
         self.assertEqual(r.status_code, 401)
 
+    def test_demo_and_real_routes_coexist(self):
+        # 本番と同じく、本物のページのルートと /demo を1つのアプリに載せる
+        app = Starlette(routes=[Route(p, f, methods=m) for p, m, f in
+                                web.routes(S, CS, mock.Mock(), decode=mock.Mock(side_effect=ValueError)) + web.demo_routes()])
+        c = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+        self.assertEqual(c.get("/demo").status_code, 200)
+        self.assertEqual(c.get("/app/api/summary").status_code, 401)
+
+    def test_demo_summary_follows_today(self):
+        from datetime import timedelta
+        d1 = demo.today_jst()
+        with mock.patch.object(demo, "today_jst", return_value=d1 + timedelta(days=1)):
+            nxt = json.loads(demo.demo_summary("14"))
+        cur = json.loads(demo.demo_summary("14"))
+        self.assertEqual(cur["daily"][-1]["day"], d1.isoformat())
+        self.assertEqual(nxt["daily"][-1]["day"], (d1 + timedelta(days=1)).isoformat())
+
+    def test_page_requires_settings_unless_demo(self):
+        with self.assertRaises(ValueError):
+            web.page(None)
+
 
 if __name__ == "__main__":
     unittest.main()

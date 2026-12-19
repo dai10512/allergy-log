@@ -183,7 +183,7 @@ def _sha256(text: str) -> str:
 
 DEMO_BAND = (f'<div class="demo-band" role="note"><strong>デモ（作り物のデータ）</strong>です。実在の人の記録ではありません。'
              f'自分の記録を付けるには <a href="{SIGNUP_PATH}">新規登録</a>（<a href="{WELCOME_PATH}">ログイン</a>）へ。</div>')
-LOGOUT_FORM = '<div class="who"><form method="post" action="/app/logout"><button type="submit">ログアウト</button></form></div>'
+LOGOUT_FORM = f'<div class="who"><form method="post" action="{LOGOUT_PATH}"><button type="submit">ログアウト</button></form></div>'
 
 
 def page(s: WebSettings | None, demo: bool = False) -> tuple[str, str]:
@@ -191,13 +191,14 @@ def page(s: WebSettings | None, demo: bool = False) -> tuple[str, str]:
 
     demo=True（s は None でよい）：デモの帯を出し、ログアウトを隠し、API を DEMO_API_PATH に向ける（ハッシュは置き換えたあとの文で計算する）。"""
     text = HTML.read_text(encoding="utf-8").replace("{FAVICON}", signup.FAVICON).replace("{LOGO}", signup.LOGO_SVG)
+    if not demo and s is None:
+        raise ValueError("demo=False のときは設定 s が要る")
+    if "{LOGOUT}" not in text or API_PATH not in text:
+        raise RuntimeError("web.html に {LOGOUT} か API のパスがない（置き換えができない）")
     if demo:
-        for old in (LOGOUT_FORM, API_PATH):
-            if old not in text:
-                raise RuntimeError(f"web.html に {old[:30]} がない（デモ用の置き換えができない）")
-        text = text.replace(LOGOUT_FORM, "").replace(API_PATH, DEMO_API_PATH).replace("{DEMO_BAND}", DEMO_BAND)
+        text = text.replace("{LOGOUT}", "").replace(API_PATH, DEMO_API_PATH).replace("{DEMO_BAND}", DEMO_BAND)
     else:
-        text = text.replace("{DEMO_BAND}", "")
+        text = text.replace("{LOGOUT}", LOGOUT_FORM).replace("{DEMO_BAND}", "")
     hashes = {}
     for tag in ("script", "style"):
         found = re.findall(rf"<{tag}>(.*?)</{tag}>", text, re.S)
@@ -251,7 +252,7 @@ def demo_routes() -> list:
         period = request.query_params.get("period", "month")
         if period not in PERIODS:
             return JSONResponse({"error": "期間が違います"}, status_code=400, headers=headers)
-        body = json.dumps(demo_data.demo_summary(period), default=_json_default, ensure_ascii=False).encode()
+        body = demo_data.demo_summary(period)
         return Response(body, media_type="application/json", headers=headers)
 
     return [(DEMO_PATH, ["GET"], demo_page), (DEMO_API_PATH, ["GET"], demo_api)]

@@ -409,6 +409,8 @@ AWS 側（CloudFront のドメインは infra/app で決まるので、2回に�
 PYTHONPATH=src .venv/bin/python -m allergy_log.web 8767   # http://127.0.0.1:8767/demo
 ```
 
+手元のデモサーバーでは `/demo` だけを返すので、帯の「新規登録」「ログイン」のリンクは 404 になる。
+
 （本番のコンテナにも `/demo` は載るが、ALB は `/app` 系だけを回すので外からは開かない。）
 
 見本のデータで画面を見る（本物の記録を写さないため。手元の空の DB にだけ入る）:
