@@ -2,10 +2,11 @@
 
 順番：
   1. 1つの取引の中で、記録（symptom_logs。段階・記録の天気も一緒に消える）と users の行（consents も消える）を消す
-  2. まだコミットせずに、Cognito の AdminDeleteUser でログインのアカウントを消す
-  3. 2 が失敗したら 1 を戻す（何も消さない）。成功したらコミットする
-Cognito を消してからコミットが失敗したときだけ、DB の行が残る（ログインはもうできないので、ほかの人から見えることはない）。
-そのときはログに残すので、手で消す。
+  2. DB をコミットする（失敗したら何も消えず、ログインも記録も残る）
+  3. そのあと Cognito の AdminDeleteUser でログインのアカウントを消す
+3 が失敗したときは、DB の行はもうない。次にログインしようとすると未登録の扱いになり、/token（signup.delete_unregistered_login）が
+Cognito のユーザーを自動で消す。警告をログに残し、利用者には「記録は消した。ログインのアカウントは次のログインの試みで消える」と返す
+（login_deleted=False）。ログインしないままなら Cognito に残るので、ログインを見て手で消せる。
 
 退会できるのは HTTP（claude.ai からつないだとき）だけ。消す相手は、確かめたアクセストークンの username（Cognito のユーザー名）。
 住まいの市区町村（areas）は、ほかの人と共有の表なので消さない（人の行から外れるだけ）。
@@ -62,7 +63,8 @@ def delete_account(conn, *, user_id: int, sub: str, username: str | None, confir
 
     sub はトークンの sub。users の行の cognito_sub と合わなければ、消さずに戻す（別の人を消さない）。
 
-    だめなら AccountError で、何も消さない。
+    確かめに通らないとき・DB のコミットまでに失敗したときは、AccountError か例外で、何も消さない。
+    DB を消したあとで Cognito だけ消せなかったときは、例外にせず login_deleted=False を返す。
     """
     if (confirm or "").strip() != CONFIRM_PHRASE:
         raise AccountError(f"退会していません。confirm に「{CONFIRM_PHRASE}」を渡すと退会します")
@@ -79,18 +81,16 @@ def delete_account(conn, *, user_id: int, sub: str, username: str | None, confir
     if not repository.delete_user(conn, user_id, sub):
         conn.rollback()
         raise AccountError("退会していません。ログインした人と記録の持ち主が合いません。つなぎ直してから呼び直す")
+    conn.commit()  # 先に DB を確定する（保存に失敗したら、Cognito は消さず、ログインも記録も残る）
     try:
         delete_login(username)
     except Exception as e:  # noqa: BLE001  AWS の文は出さない
-        conn.rollback()
-        log.warning("Cognito のユーザーを消せず、退会を取りやめました（%s）", type(e).__name__)
-        raise AccountError("退会していません（ログインのアカウントを消せませんでした）。何も消していません。"
-                           "少し待ってから呼び直す") from None
-    try:
-        conn.commit()
-    except Exception:
-        log.error("Cognito のユーザーは消したが、DB の退会をコミットできたか分かりません。users.id=%s が残っていたら手で消す", user_id)
-        raise
-    return {"deleted_records": n,
+        # DB の行はもうない。次のログインの試みで未登録として Cognito のユーザーが消える。記録は消えているので、成功として返す
+        log.warning("DB の退会は済んだが、Cognito のユーザーを消せませんでした（%s）。手で消す", type(e).__name__)
+        return {"deleted_records": n, "login_deleted": False,
+                "result": "退会しました。記録・住まいの登録・同意の記録は消しました。ログインのアカウントはいま消せませんでしたが、"
+                          "次にログインしようとしたときに自動で消えます（呼び直したり、同意し直したりする必要はありません）。"
+                          "claude.ai のコネクタは、ユーザーが設定から外す"}
+    return {"deleted_records": n, "login_deleted": True,
             "result": "退会しました。記録・住まいの登録・同意の記録・ログインのアカウントを消しました。"
                       "claude.ai のコネクタは、ユーザーが設定から外す"}

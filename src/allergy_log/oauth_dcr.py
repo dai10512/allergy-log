@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .auth import CLIENT_ID_RE, CognitoSettings, _check_url
+from .auth import CLIENT_ID_RE, CognitoSettings, check_url
 
 METADATA_PATH = "/.well-known/oauth-authorization-server"
 REGISTER_PATH = "/register"
@@ -74,14 +74,14 @@ def parse_dcr_settings(env: Mapping[str, str], cs: CognitoSettings) -> DcrSettin
     domain_text = (env.get("COGNITO_LOGIN_DOMAIN") or "").strip()
     if not domain_text:
         raise SystemExit("COGNITO_PUBLIC_CLIENT_ID を使うときは COGNITO_LOGIN_DOMAIN（Cognito のログインのドメイン）も要ります")
-    domain = _check_url("COGNITO_LOGIN_DOMAIN", domain_text)
+    domain = check_url("COGNITO_LOGIN_DOMAIN", domain_text)
     if urlsplit(domain).path:
         raise SystemExit(f"COGNITO_LOGIN_DOMAIN にパスを付けない（例: https://<名前>.auth.<region>.amazoncognito.com）: {domain}")
 
     raw = (env.get("MCP_REDIRECT_URIS") or "").strip()
     uris = tuple(u.strip() for u in raw.split(",") if u.strip()) if raw else DEFAULT_REDIRECT_URIS
     for u in uris:
-        _check_url("MCP_REDIRECT_URIS", u)
+        check_url("MCP_REDIRECT_URIS", u)
 
     parts = urlsplit(cs.resource_url)
     issuer = f"{parts.scheme}://{parts.netloc}/"

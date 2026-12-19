@@ -448,6 +448,26 @@ class HttpTest(unittest.TestCase):
         self.assertNotIn("db down", r.text)
 
 
+class HtmlMarkupTest(unittest.TestCase):
+    def test_period_buttons_start_with_aria_pressed(self):
+        text = web.HTML.read_text(encoding="utf-8")
+        self.assertIn('<button data-period="month" aria-pressed="true">', text)
+        for p in ("14", "30", "90"):
+            self.assertIn(f'<button data-period="{p}" aria-pressed="false">', text)
+        self.assertNotIn("e.message", text)
+
+    def test_onboarding_elements_and_single_script_style(self):
+        text = web.HTML.read_text(encoding="utf-8")
+        self.assertIn("はじめの一歩", text)
+        self.assertIn('id="start-card"', text)
+        self.assertIn('id="home-note"', text)
+        self.assertIn("住まいが未登録のため、天気が付きません", text)
+        self.assertEqual(text.count("<script>"), 1)
+        self.assertEqual(text.count("<style>"), 1)
+        self.assertNotIn("onclick", text)
+        self.assertNotIn("javascript:", text)
+
+
 class PageDataTest(unittest.TestCase):
     D1, D2 = date(2026, 12, 18), date(2026, 12, 19)
 
@@ -467,6 +487,20 @@ class PageDataTest(unittest.TestCase):
                                   side_effect=RuntimeError("no table") if pollen_error else None,
                                   return_value=by_day or {}):
             return web.page_data(conn, 7, "30"), conn
+
+    def test_has_any_record(self):
+        data, _ = self.run_page_data([{"area_id": None, "day": self.D1}])
+        self.assertTrue(data["has_any_record"])
+        for found in (False, True):  # 期間の中は0件。全期間では？
+            conn = self.conn_with([])
+            conn.cursor.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = {"found": found}
+            summ = {"daily": [{"day": self.D1}], "recent": []}
+            with mock.patch.object(web, "summary", return_value=summ), \
+                    mock.patch.object(web.repository, "user_area", return_value=None), \
+                    mock.patch.object(web.repository, "pollen_by_day", return_value={}):
+                data = web.page_data(conn, 7, "30")
+            self.assertEqual(data["has_any_record"], found)
+            self.assertIsNone(data["home_area"])
 
     def test_records_and_pollen(self):
         rows = [{"area_id": 2, "day": self.D2}, {"area_id": None, "day": self.D1}]
