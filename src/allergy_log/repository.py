@@ -12,7 +12,55 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 
-LEVELS = {"なし": 0, "ちょっと": 1, "ひどい": 2}
+# 症状の段階。DB は ENUM symptom_level（none < mild < severe）。入出力（MCP・画面）は日本語の言葉。値なし（None）は
+# 「薬のあとなどで分からない・参考にならない」で、「なし」とは別物（集計・グラフ・分析では数えない）
+LEVEL_NAMES = ("none", "mild", "severe")  # 小さい順
+LEVEL_WORDS = {"none": "なし", "mild": "少しある", "severe": "つらい"}
+LEVELS = {w: k for k, w in LEVEL_WORDS.items()}  # 言葉 → DB の値
+LEVEL_HELP = "なし／少しある／つらい（分からない・参考にならないときは null）"
+
+
+def level_from_word(value: Any) -> str | None:
+    """入力の言葉（なし／少しある／つらい）を DB の値にする。None は値なし。数字や別の言葉は ValueError。"""
+    if value is None:
+        return None
+    if isinstance(value, str) and value.strip() in LEVELS:
+        return LEVELS[value.strip()]
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+        raise ValueError(f"段階は数字（0〜2）では渡せません。言葉で渡す: {LEVEL_HELP}")
+    raise ValueError(f"段階は {LEVEL_HELP} のどれか: {value}")
+
+
+def level_word(db_value: str | None) -> str | None:
+    """DB の値を言葉にする（None はそのまま None）。"""
+    return None if db_value is None else LEVEL_WORDS[db_value]
+
+
+def words_of_levels(levels: dict[str, str | None] | None) -> dict[str, str | None] | None:
+    """{症状: DB の値} を {症状: 言葉} にする。"""
+    return None if levels is None else {k: level_word(v) for k, v in levels.items()}
+
+
+def localize_row(row: dict[str, Any]) -> dict[str, Any]:
+    """ビュー・集計の1行の levels・max_level を言葉にする（その行を書き換えて返す）。"""
+    if "levels" in row:
+        row["levels"] = words_of_levels(row["levels"])
+    if "max_level" in row:
+        row["max_level"] = level_word(row["max_level"])
+    return row
+
+
+def max_level(values) -> str | None:
+    """段階（DB の値）の最大。None（値なし）は数えず、全部 None（または空）なら None。"""
+    known = [v for v in values if v is not None]
+    return max(known, key=LEVEL_NAMES.index) if known else None
+
+
+def level_score(db_or_word: str | None) -> int | None:
+    """グラフなどの表示用の数（none=0, mild=1, severe=2）。言葉でも DB の値でもよい。値なしは None（点を打たない）。"""
+    if db_or_word is None:
+        return None
+    return LEVEL_NAMES.index(LEVELS.get(db_or_word, db_or_word))
 
 
 def connect(database_url: str, **kwargs) -> psycopg.Connection:
@@ -177,8 +225,9 @@ def user_records(conn, user_id: int) -> list[dict[str, Any]]:
     """その人の記録のすべて（天気・場所つき。古い順）。書き出し用。ほかの人の分は混ぜない。"""
     from psycopg.rows import dict_row
     with conn.cursor(row_factory=dict_row) as cur:
-        return cur.execute(
+        rows = cur.execute(
             "SELECT * FROM symptom_with_weather WHERE user_id = %s ORDER BY recorded_at, id", (user_id,)).fetchall()
+    return [localize_row(r) for r in rows]
 
 
 def count_user_records(conn, user_id: int) -> int:
@@ -205,11 +254,12 @@ def user_record(conn, user_id: int, record_id: int) -> dict[str, Any] | None:
     """その人の記録1件（天気・場所つき）。ほかの人の記録・ない id は None。"""
     from psycopg.rows import dict_row
     with conn.cursor(row_factory=dict_row) as cur:
-        return cur.execute("SELECT * FROM symptom_with_weather WHERE id = %s AND user_id = %s",
-                           (record_id, user_id)).fetchone()
+        row = cur.execute("SELECT * FROM symptom_with_weather WHERE id = %s AND user_id = %s",
+                          (record_id, user_id)).fetchone()
+    return localize_row(row) if row else None
 
 
-def update_symptom_log(conn, user_id: int, record_id: int, *, items: dict[str, int] | None = None,
+def update_symptom_log(conn, user_id: int, record_id: int, *, items: dict[str, str | None] | None = None,
                        medication_status: str | None = None, note: str | None = None,
                        set_note: bool = False) -> bool:
     """その人の記録1件の、段階（items を丸ごと入れ替え）・薬の前後・メモを直す。None の項目は変えない。
@@ -225,7 +275,7 @@ def update_symptom_log(conn, user_id: int, record_id: int, *, items: dict[str, i
     sets, args = [], []
     if items is not None:
         sets.append("symptoms = %s")
-        args.append([k for k, v in items.items() if v > 0])
+        args.append([k for k, v in items.items() if v in ("mild", "severe")])
         conn.execute("DELETE FROM symptom_items WHERE symptom_log_id = %s", (record_id,))
         insert_symptom_items(conn, record_id, items)
     if medication_status is not None:
@@ -256,11 +306,11 @@ def known_symptoms(conn, user_id: int) -> list[str]:
         """, (user_id,)).fetchall()]
 
 
-def insert_symptom_items(conn, symptom_log_id: int, items: dict[str, int]) -> int:
-    """症状ごとの3段階（0=なし 1=ちょっと 2=ひどい）を入れる。"""
+def insert_symptom_items(conn, symptom_log_id: int, items: dict[str, str | None]) -> int:
+    """症状ごとの3段階（DB の値 none/mild/severe。None は値なし）を入れる。"""
     for symptom, level in items.items():
         conn.execute(
-            "INSERT INTO symptom_items (symptom_log_id, symptom, level) VALUES (%s, %s, %s)",
+            "INSERT INTO symptom_items (symptom_log_id, symptom, level) VALUES (%s, %s, %s::symptom_level)",
             (symptom_log_id, symptom, level),
         )
     return len(items)

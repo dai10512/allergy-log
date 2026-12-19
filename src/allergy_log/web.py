@@ -130,7 +130,7 @@ def page_data(conn, user_id: int, period: str) -> dict:
     with conn.cursor(row_factory=dict_row) as cur:
         records = cur.execute(RECORDS_SQL, {"user_id": user_id, "start": start, "limit": RECORDS_LIMIT + 1}).fetchall()
     data["records_truncated"] = len(records) > RECORDS_LIMIT
-    data["records"] = records[:RECORDS_LIMIT]
+    data["records"] = [repository.localize_row(r) for r in records[:RECORDS_LIMIT]]  # 段階を言葉に（DB は enum）
     home = repository.user_area(conn, user_id)
     data["home_area"] = home.name if home else None
     attach_pollen(conn, home, data)

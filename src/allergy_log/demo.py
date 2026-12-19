@@ -55,10 +55,10 @@ def make_days(n: int, rng: random.Random) -> list[dict]:
     return days
 
 
-def level_for(day: dict, base: float, rng: random.Random) -> int:
-    """PM2.5・花粉が高い日ほど重くなりやすい、作り物の段階（0〜2）。"""
+def level_for(day: dict, base: float, rng: random.Random) -> str:
+    """PM2.5・花粉が高い日ほど重くなりやすい、作り物の段階（none/mild/severe）。"""
     score = base + 0.035 * (day["pm2_5"] - 12) + 0.35 * day["grass"] - (0.3 if day["weather_code"] >= 61 else 0) + rng.gauss(0, 0.45)
-    return 0 if score < 0.7 else 1 if score < 1.6 else 2
+    return "none" if score < 0.7 else "mild" if score < 1.6 else "severe"
 
 
 def seed(conn, days: int = 90, rng: random.Random | None = None) -> dict:

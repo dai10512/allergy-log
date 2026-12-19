@@ -19,8 +19,8 @@ class LambdaHandlerTest(unittest.TestCase):
 
     def test_bad_shapes_are_400(self):
         for event in ({"items": "abc"}, {"items": ["くしゃみ"]}, "abc", {"symptoms": "abc"}, {"symptoms": [1]},
-                      {"items": {"くしゃみ": 1}, "note": 123}, {"items": {"くしゃみ": 1}, "severity": "1e999"},
-                      {"items": {"くしゃみ": 1}, "severity": 1e999}):
+                      {"items": {"くしゃみ": "少しある"}, "note": 123}, {"items": {"くしゃみ": "少しある"}, "severity": "1e999"},
+                      {"items": {"くしゃみ": "少しある"}, "severity": 1e999}):
             out = lambda_handler.handler(event, None)
             self.assertEqual(out["statusCode"], 400)
 
@@ -36,7 +36,7 @@ class LambdaHandlerTest(unittest.TestCase):
         for err in (SystemExit("POSTGRES_PASSWORD がダミー"), KeyError("POSTGRES_PASSWORD")):
             with mock.patch("allergy_log.lambda_handler.get_config", side_effect=err), \
                  self.assertLogs("allergy_log.lambda_handler", level="ERROR") as logs:
-                out = lambda_handler.handler({"items": {"くしゃみ": 1}}, None)
+                out = lambda_handler.handler({"items": {"くしゃみ": "少しある"}}, None)
             self.assertEqual(out["statusCode"], 500)
             self.assertNotIn("POSTGRES", str(out) + "\n".join(logs.output))
             self.assertIn("何も記録していません", out["error"])
@@ -47,7 +47,7 @@ class LambdaHandlerTest(unittest.TestCase):
         with mock.patch("allergy_log.lambda_handler._connection", return_value=conn), \
              mock.patch("allergy_log.repository.resolve_user_id", side_effect=RuntimeError(secret)), \
              self.assertLogs("allergy_log.lambda_handler", level="ERROR") as logs:
-            out = lambda_handler.handler({"items": {"くしゃみ": 1}}, None)
+            out = lambda_handler.handler({"items": {"くしゃみ": "少しある"}}, None)
         self.assertEqual(out["statusCode"], 500)
         self.assertNotIn("secret-host", str(out))
         self.assertNotIn("secret-host", "\n".join(logs.output))
@@ -61,7 +61,7 @@ class LambdaHandlerTest(unittest.TestCase):
     def test_connect_failure_is_500(self):
         with mock.patch("allergy_log.lambda_handler._connection", side_effect=OSError("secret-host")), \
              self.assertLogs("allergy_log.lambda_handler", level="ERROR"):
-            out = lambda_handler.handler({"items": {"くしゃみ": 1}}, None)
+            out = lambda_handler.handler({"items": {"くしゃみ": "少しある"}}, None)
         self.assertEqual(out["statusCode"], 500)
         self.assertNotIn("secret-host", str(out))
 
@@ -71,7 +71,7 @@ class LambdaHandlerTest(unittest.TestCase):
         with mock.patch("allergy_log.lambda_handler._connection", return_value=conn), \
              mock.patch("allergy_log.repository.resolve_user_id", side_effect=RuntimeError("x")), \
              self.assertLogs("allergy_log.lambda_handler", level="ERROR"):
-            out = lambda_handler.handler({"items": {"くしゃみ": 1}}, None)
+            out = lambda_handler.handler({"items": {"くしゃみ": "少しある"}}, None)
         self.assertEqual(out["statusCode"], 500)
         conn.rollback.assert_called_once()
 
@@ -81,7 +81,7 @@ class LambdaHandlerTest(unittest.TestCase):
              mock.patch("allergy_log.repository.resolve_user_id", return_value=1), \
              mock.patch("allergy_log.lambda_handler.record_place", side_effect=OSError("secret-host")), \
              self.assertLogs("allergy_log.lambda_handler", level="ERROR") as logs:
-            out = lambda_handler.handler({"items": {"くしゃみ": 1}, "place": "那覇市"}, None)
+            out = lambda_handler.handler({"items": {"くしゃみ": "少しある"}, "place": "那覇市"}, None)
         self.assertEqual(out["statusCode"], 502)
         self.assertNotIn("secret-host", str(out) + "\n".join(logs.output))
 
@@ -91,9 +91,9 @@ class LambdaHandlerTest(unittest.TestCase):
              mock.patch("allergy_log.repository.resolve_user_id", return_value=1), \
              mock.patch("allergy_log.lambda_handler.record_place", return_value=(None, None)), \
              mock.patch("allergy_log.lambda_handler.record_symptom", return_value={"id": 9}) as rec:
-            out = lambda_handler.handler({"items": {"くしゃみ": 1}}, None)
+            out = lambda_handler.handler({"items": {"くしゃみ": "少しある"}}, None)
         self.assertEqual(out, {"statusCode": 200, "id": 9, "place": None})
-        self.assertEqual(rec.call_args.kwargs["items"], {"くしゃみ": 1})
+        self.assertEqual(rec.call_args.kwargs["items"], {"くしゃみ": "mild"})
 
 
 if __name__ == "__main__":

@@ -63,7 +63,7 @@ class DoRecordPlaceTest(unittest.TestCase):
         with mock.patch.object(mcp_server, "record_place", return_value=(area, loc)) as rp, \
              mock.patch.object(mcp_server, "record_symptom",
                                return_value={"symptom_log_id": 3, "weather": None, "weather_error": "OSError"}) as rs:
-            out = mcp_server.do_record(conn, CFG, user_id=2, items={"鼻づまり": 2}, place=place)
+            out = mcp_server.do_record(conn, CFG, user_id=2, items={"鼻づまり": "つらい"}, place=place)
         return out, rp, rs
 
     def test_place_goes_to_record_and_weather(self):
@@ -87,7 +87,7 @@ class RecordToolPlaceErrorTest(unittest.TestCase):
              mock.patch.object(mcp_server, "_cfg", return_value=CFG), \
              mock.patch.object(mcp_server, "do_record", side_effect=error):
             with self.assertRaises(ToolError) as cm:
-                mcp_server.record_symptom_tool({"鼻づまり": 2}, place="府中市")
+                mcp_server.record_symptom_tool({"鼻づまり": "つらい"}, place="府中市")
         return str(cm.exception)
 
     def test_candidates_in_message(self):
@@ -114,7 +114,7 @@ class LambdaPlaceTest(unittest.TestCase):
              mock.patch.object(lambda_handler.repository, "resolve_user_id", return_value=2), \
              mock.patch.object(lambda_handler, "record_place", **rp), \
              mock.patch.object(lambda_handler, "record_symptom", return_value={"symptom_log_id": 3}) as rs:
-            out = lambda_handler.handler({"items": {"鼻づまり": 2}, "place": "町田市"}, None)
+            out = lambda_handler.handler({"items": {"鼻づまり": "つらい"}, "place": "町田市"}, None)
         return out, conn, rs
 
     def test_place_in_result(self):

@@ -57,7 +57,8 @@ HEALTH_PATH = "/healthz"  # ロードバランサーの死活確認。認証な�
 HTTP_PATH = "/mcp"
 DEFAULT_MCP_PORT = 8766  # ダッシュボード（8765）の隣
 MIN_DAYS, MAX_DAYS = 7, 365  # get_records の日数（dashboard.summary と同じ範囲）
-LEVEL_WORDS = ("なし", "ちょっと", "ひどい")
+# 段階の入力の形（数字は ValueError で、言葉で渡すよう分かる文を返したいので、型は Any にして clean_items で確かめる）
+LEVEL_SCHEMA = {"additionalProperties": {"enum": ["なし", "少しある", "つらい", None]}}
 # 風向（度）→ 16方位。DB のビュー symptom_with_weather の wind_dir_16 と同じ並び
 DIRS_16 = ("北", "北北東", "北東", "東北東", "東", "東南東", "南東", "南南東",
            "南", "南南西", "南西", "西南西", "西", "西北西", "北西", "北北西")
@@ -77,20 +78,23 @@ def num(value: Any) -> Any:
     return float(value) if isinstance(value, Decimal) else value
 
 
-def clean_items(items: Any) -> dict[str, int]:
-    """{症状: 段階} を確かめて、名前の前後の空白を除く。空・形の崩れ・段階の範囲外は ValueError。"""
+def clean_items(items: Any) -> dict[str, str | None]:
+    """{症状: 段階の言葉} を確かめて、名前の前後の空白を除き、段階を DB の値（none/mild/severe。値なしは None）にする。
+
+    空・形の崩れ・数字や知らない言葉の段階は ValueError。
+    """
     if not isinstance(items, dict):
-        raise ValueError("items は {症状: 段階(0〜2)} の形で渡す")
-    cleaned: dict[str, int] = {}
+        raise ValueError("items は {症状: 段階の言葉（なし／少しある／つらい。分からなければ null）} の形で渡す")
+    cleaned: dict[str, str | None] = {}
     for name, level in items.items():
         key = str(name).strip()
         if not key:
             raise ValueError("症状名が空です")
         if len(key) > MAX_NAME:
             raise ValueError(f"症状名は {MAX_NAME} 文字まで: {key[:MAX_NAME]}…")
-        cleaned[key] = level
+        cleaned[key] = repository.level_from_word(level)
     if not cleaned:
-        raise ValueError("症状が1つもありません（症状がない日は「なし」= 0 で記録する）")
+        raise ValueError("症状が1つもありません（症状がない日は「なし」で記録する）")
     validate(cleaned, "unknown")
     return cleaned
 
@@ -138,7 +142,7 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status:
     out: dict[str, Any] = {
         "id": log_id,
         "recorded_at": saved_at.astimezone(TZ).isoformat(timespec="minutes"),
-        "levels": {k: f"{v}（{LEVEL_WORDS[v]}）" for k, v in cleaned.items()},
+        "levels": repository.words_of_levels(cleaned),
         "medication_status": medication_status,
         "place": area.name if area else None,
         "note": clean_note(note),
@@ -267,7 +271,7 @@ def export_data(conn, user_id: int, now: datetime | None = None,  # pii:allow（
         "exported_at": (now or datetime.now(TZ)).isoformat(timespec="seconds"),
         "home_area": home.name if home else None,
         "count": len(rows),
-        "legend": ("levels は症状ごとの段階（0=なし 1=ちょっと 2=ひどい）。place は答えた場所、"
+        "legend": ("levels は症状ごとの段階（なし／少しある／つらい。null は値なし＝分からない・参考にならない）。place は答えた場所、"
                    "天気（weather・temperature_c など）はその場所と時刻で取ったもの。値のない項目は入れていない。"
                    "pressure_hpa は気圧（hPa）、pm2_5・pm10 は μg/m³。座標・花粉・天気の生データは入れていない"),
         "records": [export_record(r) for r in rows],
@@ -391,7 +395,7 @@ def records(conn, user_id: int, days: int = 14) -> dict[str, Any]:
         "home_area": home.name if home else None,  # None なら未登録（天気が入らない。set_home_area で登録する）
         "from": daily[0]["date"] if daily else None,
         "to": daily[-1]["date"] if daily else None,
-        "legend": ("levels は症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）。記録のない日は levels なし。"
+        "legend": ("levels は症状ごとのその日いちばん重い段階（なし／少しある／つらい。null は値なし＝分からない・参考にならない。値なしは重さの比較に数えない）。記録のない日は levels なし。"
                    "at7 は朝7時の天気（風向は吹いてくる方角・beaufort は風力 0〜12）、rain_day_mm は1日の雨量。"
                    "forecast に入っている項目は予報の値。"
                    "pollen はその日の花粉指数（0=なし 1=とても低い 2=低い 3=中くらい 4=高い 5=とても高い）。"
@@ -469,8 +473,12 @@ RECORD_DESCRIPTION = """\
 ユーザーのアレルギー・花粉の症状を1件記録し、その時刻の天気（気温・湿度・風・PM2.5）も自動で保存する。
 
 - ユーザーの話（例：「目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ」）から、症状ごとの段階を読み取って items に入れる
-- 段階：0=なし（その症状が出ていない）、1=ちょっと（軽い・少し）、2=ひどい（すごく・強い）
-- 段階は言葉から読み取る。ユーザーが数字で言っても（例：「目は2」「鼻は1」）、その数字をそのまま items に入れない。ユーザーは「1=問題なし・2=ちょっと悪い」のように、この道具とは違う数え方で話すことがある。数字に「問題なし」「ちょっと悪い」「ひどい」などの言葉が添えてあれば、数字と言葉が合っていても言葉で決める。言葉がなく数字だけなら、記録する前に「なし・ちょっと・ひどいのどれか」を確かめる
+- 段階は「なし」「少しある」「つらい」の言葉で渡す（数字 0〜2 は受け付けず、エラーになる）。定義：
+  - 全般：なし＝その症状が出ていない、少しある＝気になるが普段どおり過ごせる、つらい＝日常に差し支える
+  - 目：少しある＝目に違和感があるぐらい、つらい＝開けるのもつらい
+  - 鼻：少しある＝ときどき鼻をかむ・むずむずする、つらい＝鼻水が止まらない・詰まって息がしにくい
+  - 値なし：薬を飲んだあとなどで、その症状が分からない・参考にならないときは、記録しないのではなく、段階を null にして記録する（「なし」とは別物。集計・グラフ・分析では数えない）
+- 段階は言葉から読み取る。ユーザーが数字で言っても（例：「目は2」「鼻は1」）、その数字を段階にしない。ユーザーは「1=問題なし・2=ちょっと悪い」のように、この道具とは違う数え方で話すことがある。数字に言葉が添えてあれば言葉で決める。言葉がなく数字だけなら、記録する前に「なし・少しある・つらいのどれか」を確かめる
 - 症状名は、先に list_symptoms で既存の名前を見て、意味が同じならその名前を使う（例：「目がかゆい」→ 既存の「目のかゆみ」）。新しい症状だけ新しい名前にする
 - medication_status：薬を飲む前（「薬はまだ」「これから飲む」）= before、飲んだ後 = after、飲んでいない・飲まない = none。薬の話が出てこなければ before（飲んだと言われたときだけ after）
 - place：答えた場所の市区町村（政令市は区）。例：「那覇市」「横浜市港北区」。住まい以外にいると分かるときだけ渡し、住まいにいる・場所の話がないなら省略する（住まいになる）。町名・駅名・施設名は渡さず市区町村までにする。同じ名前が複数ある・政令市の名前だけのときは候補つきのエラーで何も記録されないので、ユーザーに選んでもらって呼び直す
@@ -482,8 +490,9 @@ RECORD_DESCRIPTION = """\
 
 # 関数名は record.record_symptom とぶつからないように変え、道具の名前は name で record_symptom にする
 def record_symptom_tool(
-    items: Annotated[dict[str, StrictInt], Field(
-        description="症状ごとの段階。例: {\"目のかゆみ\": 2, \"鼻づまり\": 1}。0=なし 1=ちょっと 2=ひどい（ユーザーの言う数字ではなく言葉から決める。数字だけなら記録の前に確かめる）")],
+    items: Annotated[dict[str, Any], Field(json_schema_extra=LEVEL_SCHEMA, 
+        description="症状ごとの段階の言葉。例: {\"目のかゆみ\": \"つらい\", \"鼻づまり\": \"少しある\", \"くしゃみ\": null}。"
+                    "なし／少しある／つらい。分からない・参考にならない（薬のあとなど）は null（なしとは別物）。数字 0〜2 は不可")],
     medication_status: Annotated[Literal["before", "after", "none", "unknown"], Field(
         description="薬を飲む前(before。既定)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")] = "before",
     note: Annotated[str | None, Field(description="メモ（任意・200文字まで）。症状の補足など")] = None,
@@ -535,7 +544,7 @@ def set_home_area(
 
 
 GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ごとの天気（朝7時の天気・気温・湿度・風速・16方位の風向・風力・PM2.5、"
-                           "1日の雨量、花粉指数）と、症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）、最近の記録数件を返す。"
+                           "1日の雨量、花粉指数）と、症状ごとのその日いちばん重い段階（なし／少しある／つらい。値なしは null）、最近の記録数件を返す。段階の定義は record_symptom の説明のとおり。"
                            "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5・花粉 など）を分析したり、最近の様子をまとめたりするときに使う。"
                            "forecast に入っている値は予報で、あとで確定値に置き換わる。"
                            "日ごとの天気は住まいの分。最近の記録の place は答えた場所で、その天気はその場所で取ったもの。"
@@ -578,13 +587,13 @@ DELETE_ACCOUNT_DESCRIPTION = f"""ユーザーを退会させる：記録・住�
 
 UPDATE_DESCRIPTION = """ユーザー自身の記録1件の、症状の段階・薬の前後・メモを直す。
 
-- ユーザーが「さっきの記録、目は『ちょっと』だった」「薬は飲んだ後だった」のように、記録の直しを頼んだときに使う
+- ユーザーが「さっきの記録、目は『少しある』だった」「薬は飲んだ後だった」のように、記録の直しを頼んだときに使う
 - record_id は get_records の recent（最近の数件）か、古い記録なら export_my_records の id。どの記録か分からなければ、時刻と段階を見せてユーザーに確かめる
-- items を渡すと、その記録の段階を丸ごと入れ替える（渡さなかった症状は消える）。1つだけ直すときも、残す症状を全部入れる。段階の読み取りは record_symptom と同じ（0=なし 1=ちょっと 2=ひどい。言葉から決める）
+- items を渡すと、その記録の段階を丸ごと入れ替える（渡さなかった症状は消える）。1つだけ直すときも、残す症状を全部入れる。段階は record_symptom と同じ言葉（なし／少しある／つらい。分からなければ null。定義も同じ）で渡す
 - medication_status の読み取りも record_symptom と同じ（薬はまだ・これから飲む = before、飲んだ後 = after、飲まない = none）
 - 渡さなかった項目は変わらない。note に空文字を渡すとメモを消す
 - 時刻・場所は直せない（天気がその時刻と場所のものなので）。直したいときは delete_record で消して、record_symptom で記録し直す
-- 戻り値：直したあとの記録（levels は数字の段階 0〜2）"""
+- 戻り値：直したあとの記録（levels は段階の言葉。値なしは null）"""
 
 DELETE_ONE_DESCRIPTION = """ユーザー自身の記録を1件だけ消す（その記録の段階・天気も消える）。消すと戻せない。
 
@@ -596,8 +605,8 @@ DELETE_ONE_DESCRIPTION = """ユーザー自身の記録を1件だけ消す（そ
 
 def update_record(
     record_id: Annotated[StrictInt, Field(description="直す記録の id", ge=1, le=MAX_ID)],
-    items: Annotated[dict[str, StrictInt] | None, Field(
-        description="新しい段階（丸ごと入れ替える）。例: {\"目のかゆみ\": 1, \"鼻づまり\": 0}。省略すると変えない")] = None,
+    items: Annotated[dict[str, Any] | None, Field(json_schema_extra=LEVEL_SCHEMA, 
+        description="新しい段階の言葉（丸ごと入れ替える）。例: {\"目のかゆみ\": \"少しある\", \"鼻づまり\": \"なし\", \"くしゃみ\": null}（null は値なし）。省略すると変えない")] = None,
     medication_status: Annotated[Literal["before", "after", "none", "unknown"] | None, Field(
         description="薬を飲む前(before)・飲んだ後(after)・飲んでいない(none)・不明(unknown)。省略すると変えない")] = None,
     note: Annotated[str | None, Field(description="新しいメモ（200文字まで）。空文字で消す。省略すると変えない")] = None,

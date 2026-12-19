@@ -24,6 +24,7 @@ from psycopg.rows import dict_row
 
 from .config import TZ, get_config, load_dotenv, parse_jst, today_jst
 from .parse import ModelNotFound, parse_text
+from . import repository
 from .area import AreaError
 from .record import check_recorded_at, record_place, record_symptom, validate
 from .repository import connect, known_symptoms, resolve_user_id
@@ -82,7 +83,7 @@ WITH days AS (
 ),
 items AS (  -- 日ごと・症状ごとの、いちばん重い段階
     SELECT day, jsonb_object_agg(symptom, lv) AS levels
-    FROM (SELECT (l.recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, i.symptom, max(i.level) AS lv
+    FROM (SELECT (l.recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, i.symptom, max(i.level) AS lv  -- max は NULL（値なし）を除く。全部 NULL なら NULL
           FROM symptom_items i JOIN symptom_logs l ON l.id = i.symptom_log_id
           WHERE l.user_id = %(user_id)s
           GROUP BY 1, 2) x
@@ -131,6 +132,8 @@ def summary(conn, user_id: int, period: str) -> dict:
     with conn.cursor(row_factory=dict_row) as cur:
         daily = cur.execute(DAILY_SQL, {"start": start, "today": today, "user_id": user_id}).fetchall()
         recent = cur.execute(RECENT_SQL, {"user_id": user_id}).fetchall()
+    daily = [repository.localize_row(r) for r in daily]  # 段階を言葉に（DB は enum）
+    recent = [repository.localize_row(r) for r in recent]
     names = known_symptoms(conn, user_id)
     return {"days": days, "daily": daily, "recent": recent, "symptoms": names}
 
@@ -245,9 +248,10 @@ class Handler(BaseHTTPRequestHandler):
                     raw_items = body.get("items") or {}
                     if not isinstance(raw_items, dict):
                         return self._json(400, {"error": "items は {症状: 段階} の形で送ってください"})
-                    items = {str(k).strip()[:30]: v for k, v in raw_items.items() if str(k).strip()}
                     med = body.get("medication_status", "before")
                     try:
+                        items = {str(k).strip()[:30]: repository.level_from_word(v)  # 言葉 → DB の値。数字は ValueError
+                                 for k, v in raw_items.items() if str(k).strip()}
                         validate(items, med)
                         if not items:
                             raise ValueError("症状が1つもありません")
