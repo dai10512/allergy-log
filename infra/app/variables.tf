@@ -148,3 +148,83 @@ variable "bedrock_region" {
   type        = string
   default     = "ap-northeast-1"
 }
+
+# ---- Bedrock の使いすぎの制限（アプリ側。src/allergy_log/analysis.py） ----
+
+variable "bedrock_max_per_user_per_day" {
+  description = "「AI に傾向を聞く」の、1人あたりの1日（24時間）の上限回数（環境変数 BEDROCK_MAX_PER_DAY）"
+  type        = number
+  default     = 20
+
+  validation {
+    condition     = var.bedrock_max_per_user_per_day >= 1
+    error_message = "bedrock_max_per_user_per_day は 1 以上にする"
+  }
+}
+
+variable "bedrock_max_total_per_day" {
+  description = "「AI に傾向を聞く」の、全員の合計の1日（24時間）の上限回数（環境変数 BEDROCK_MAX_TOTAL_PER_DAY）。超えると、利用者に「今日はこれ以上使えません」を返す"
+  type        = number
+  default     = 100
+
+  validation {
+    condition     = var.bedrock_max_total_per_day >= 1
+    error_message = "bedrock_max_total_per_day は 1 以上にする"
+  }
+}
+
+# ---- アラート・予算（alarms.tf） ----
+
+variable "alert_email" {
+  description = "アラート・予算の通知を送るメールアドレス。空なら SNS トピックだけ作り、購読は作らない。購読したあと、届いた確認メールのリンクを押す必要がある"
+  type        = string
+  default     = ""
+}
+
+variable "budget_total_monthly_usd" {
+  description = "アカウント全体の月の予算（USD）。実績 80%・100% と、予測 100% で通知する"
+  type        = number
+  default     = 10
+}
+
+variable "budget_bedrock_monthly_usd" {
+  description = "Bedrock だけの月の予算（USD）。実績 80%・100% と、予測 100% で通知する"
+  type        = number
+  default     = 3
+}
+
+variable "budget_bedrock_services" {
+  description = "Bedrock の予算で数える、請求の Service の名前（Cost Explorer の「サービス」の値と完全に同じにする）。Anthropic のモデルは「<モデル名> (Amazon Bedrock Edition)」の名前で請求されることがある。請求に出た名前を Cost Explorer で見て合わせる"
+  type        = list(string)
+  default     = ["Amazon Bedrock", "Claude Haiku 5.5 (Amazon Bedrock Edition)"]
+}
+
+variable "alarm_alb_5xx_threshold" {
+  description = "ALB のターゲットの 5xx が、5分で何件を超えたら（3回続けて）アラームにするか"
+  type        = number
+  default     = 5
+}
+
+variable "alarm_rds_free_storage_min_bytes" {
+  description = "RDS の空き容量がこれ（バイト）を下回ったらアラーム。既定は 2 GiB"
+  type        = number
+  default     = 2147483648
+}
+
+variable "alarm_rds_cpu_percent" {
+  description = "RDS の CPU 使用率（%）が、15分続けてこれを超えたらアラーム"
+  type        = number
+  default     = 80
+}
+
+variable "alarm_bedrock_inferences_per_hour" {
+  description = "Bedrock（bedrock-mantle）の推論が、1時間にこの回数を超えたらアラーム（公式メトリクス AWS/BedrockMantle の Inferences）"
+  type        = number
+  default     = 30
+}
+
+variable "alarm_analysis_failures_per_hour" {
+  description = "分析の失敗（ログに出る警告）が、1時間にこの回数以上になったらアラーム"
+  type        = number
+  default     = 5
+}

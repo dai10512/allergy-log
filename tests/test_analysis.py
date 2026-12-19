@@ -63,6 +63,20 @@ class SettingsTest(unittest.TestCase):
         with self.assertLogs(analysis.log, "WARNING"):
             self.assertIsNotNone(analysis.parse_analysis_settings({"BEDROCK_MODEL_ID": "m"}))
 
+    def test_limits_from_env(self):
+        base = {"BEDROCK_MODEL_ID": "m"}
+        s = analysis.parse_analysis_settings(base)
+        self.assertEqual((s.max_per_day, s.max_total_per_day), (analysis.MAX_PER_DAY, analysis.MAX_TOTAL_PER_DAY))
+        s = analysis.parse_analysis_settings({**base, "BEDROCK_MAX_PER_DAY": "5", "BEDROCK_MAX_TOTAL_PER_DAY": "50"})
+        self.assertEqual((s.max_per_day, s.max_total_per_day), (5, 50))
+
+    def test_bad_limits_fall_back(self):
+        for bad in ("abc", "0", "-3", ""):
+            with self.subTest(bad):
+                with self.assertLogs(analysis.log, "WARNING") if bad else mock.MagicMock():
+                    s = analysis.parse_analysis_settings({"BEDROCK_MODEL_ID": "m", "BEDROCK_MAX_TOTAL_PER_DAY": bad})
+                self.assertEqual(s.max_total_per_day, analysis.MAX_TOTAL_PER_DAY)
+
     def test_region_fallbacks(self):
         m = "anthropic.claude-haiku-5-5"
         self.assertEqual(analysis.parse_analysis_settings({"BEDROCK_MODEL_ID": m}).region, "ap-northeast-1")
@@ -134,6 +148,43 @@ class AnalyzerTest(unittest.TestCase):
             self.a.analyze(7, DATA)
         self.now[0] += 24 * 3600
         self.assertEqual(self.a.analyze(7, DATA), "傾向です")
+
+    def test_total_daily_limit_across_users(self):
+        a = analysis.Analyzer(analysis.AnalysisSettings(model_id="m", region="r", max_per_day=5, max_total_per_day=3),
+                              client=self.client, clock=lambda: self.now[0])
+        for user_id in (1, 2, 3):
+            a.analyze(user_id, DATA)
+        with self.assertLogs(analysis.log, "WARNING"), self.assertRaises(analysis.AnalysisError) as e:
+            a.analyze(4, DATA)
+        self.assertEqual(e.exception.status, 429)
+        self.assertIn("これ以上使えません", str(e.exception))
+        self.assertEqual(self.create.call_count, 3)
+        self.now[0] += 24 * 3600
+        self.assertEqual(a.analyze(4, DATA), "傾向です")
+
+    def test_custom_per_user_limit(self):
+        a = analysis.Analyzer(analysis.AnalysisSettings(model_id="m", region="r", max_per_day=2),
+                              client=self.client, clock=lambda: self.now[0])
+        a.analyze(7, DATA)
+        self.now[0] += analysis.MIN_INTERVAL_SECONDS
+        a.analyze(7, DATA)
+        self.now[0] += analysis.MIN_INTERVAL_SECONDS
+        with self.assertRaises(analysis.AnalysisError) as e:
+            a.analyze(7, DATA)
+        self.assertEqual(e.exception.status, 429)
+
+    def test_rejected_calls_do_not_use_total(self):
+        a = analysis.Analyzer(analysis.AnalysisSettings(model_id="m", region="r", max_total_per_day=2),
+                              client=self.client, clock=lambda: self.now[0])
+        a.analyze(7, DATA)
+        with self.assertRaises(analysis.AnalysisError):
+            a.analyze(7, DATA)  # 間隔で断られた分は、合計に数えない
+        a.analyze(8, DATA)
+
+    def test_request_log_line(self):
+        with self.assertLogs(analysis.log, "INFO") as logs:
+            self.a.analyze(7, DATA)
+        self.assertIn("傾向の分析を頼みました", "\n".join(logs.output))
 
     def test_refusal_checked_before_content(self):
         self.create.return_value = message("ここは読まない", stop_reason="refusal")

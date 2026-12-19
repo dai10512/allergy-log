@@ -16,3 +16,12 @@ cognito_client_ids   = "xxxxxxxxxxxxxxxxxxxxxxxxxx"
 # /app の「AI に傾向を聞く」で使う Bedrock のモデル。空なら分析を出さない（README の「傾向の分析（Bedrock）」）
 # bedrock_model_id = "anthropic.claude-haiku-5-5"
 # bedrock_region   = "ap-northeast-1"
+# 「AI に傾向を聞く」の1日の上限（アプリ側）。省略すると 1人 20回・全員で 100回
+# bedrock_max_per_user_per_day = 20
+# bedrock_max_total_per_day    = 100
+
+# アラート・予算（README の「アラートと予算」）。alert_email が空なら、メールの購読は作らない
+# alert_email                       = "you@example.com"
+# budget_total_monthly_usd          = 10
+# budget_bedrock_monthly_usd        = 3
+# alarm_bedrock_inferences_per_hour = 30
