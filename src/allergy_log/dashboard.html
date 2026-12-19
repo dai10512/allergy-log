@@ -185,7 +185,7 @@ const DIRS16 = ["北","北北東","北東","東北東","東","東南東","南東
 const dir16 = (deg) => deg == null ? "—" : DIRS16[Math.round(deg / 22.5) % 16];
 const BEAUFORT = ["静穏","至軽風","軽風","軟風","和風","疾風","雄風","強風","疾強風","大強風","全強風","暴風","颶風"];
 const md = (day) => `${+day.slice(5, 7)}/${+day.slice(8, 10)}`;
-const dow = (day) => "日月火水木金土"[new Date(day + "T00:00:00+09:00").getDay()];
+const dow = (day) => "日月火水木金土"[new Date(day + "T00:00:00Z").getUTCDay()];
 const windText = (d) => d.at7_wind_speed == null ? "風 —"
   : `${dir16(d.at7_wind_direction)}の風 ${fmt(d.at7_wind_speed)} m/s（風力${d.at7_beaufort}・${BEAUFORT[d.at7_beaufort] ?? ""}）`;
 

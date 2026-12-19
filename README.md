@@ -187,15 +187,22 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `config.py` | 環境変数（ローカルは `.env`）から DB の接続先・既定の地点・人（`ALLERGY_LOG_USER_ID`）を読む。日本時間の扱い | なし |
 | `weather.py` | Open-Meteo から気象と PM2.5 を取る（記録した時刻・日ごと・1時間ごと） | 標準ライブラリと `config.py` |
 | `repository.py` | Postgres への接続（タイムゾーンを日本時間に固定）と INSERT / UPSERT。今の人を決める `resolve_user_id`・人ごとの症状名 `known_symptoms` | psycopg |
+| `pollen.py` | Google Pollen API から、その地点の当日の花粉指数を取る（イネ科・樹木・植物ごと。Google の規約で、保存は当日の分だけ） | 標準ライブラリ |
 | `area.py` / `municipalities.txt` | 住まいの市区町村を名前から決め、役所の座標を国土地理院の住所検索で引く | 標準ライブラリ |
-| `record.py` | 上をつなぐ `record_symptom()`、記録の場所と天気の地点 `record_place()` と CLI | 上の3つ |
+| `record.py` | 上をつなぐ `record_symptom()`、記録の場所と天気の地点 `record_place()` と CLI | `area.py`・`pollen.py`・`repository.py`・`weather.py` |
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
-| `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回）。最後に `refetch.py` で天気のない記録も埋める | `weather.py`・`repository.py`・`refetch.py` |
+| `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回）。最後に `refetch.py` で天気のない記録も埋める | `weather.py`・`pollen.py`・`repository.py`・`refetch.py` |
 | `refetch.py` | 記録のときに天気が取れなかった記録を拾い、記録の時刻と場所で取り直す（90日前まで） | `record.py`・`repository.py` |
 | `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |
-| `web.py` / `web.html` | ブラウザで見る記録のページ（`/app`）。Cognito（Google）でログインした本人の、記録の一覧と傾向（下の「ブラウザで見る記録のページ」） | `dashboard.py`・`repository.py`・starlette |
+| `web.py` / `web.html` | ブラウザで見る記録のページ（`/app`）。Cognito（Google）でログインした本人の、記録の一覧と傾向（下の「ブラウザで見る記録のページ」） | `dashboard.py`・`repository.py`・`signup.py`・`auth.py`・`oauth_dcr.py`・`pollen.py`・`analysis.py`・starlette・psycopg |
 | `demo.py` | 画面の見本用に、作り物の記録・天気・花粉を手元の空の DB に入れる | `repository.py` |
-| `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `record.py`・`dashboard.py`・mcp |
+| `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `record.py`・`dashboard.py`・`repository.py`・`area.py`・`pollen.py`・`daily.py`・`auth.py`・`oauth_dcr.py`・`signup.py`・`account.py`・`web.py`・`analysis.py`・mcp |
+| `auth.py` | MCP の HTTP の認証。Cognito が出したアクセストークン（JWT）を確かめ、Cognito まわりの設定（URL の検査 `check_url` を含む）を読む | PyJWT・mcp |
+| `oauth_dcr.py` | claude.ai に URL を貼るだけで繋がるようにする動的クライアント登録（DCR）の窓口と、そのメタデータ | `auth.py`・starlette |
+| `signup.py` | 新しい人の登録と、利用規約・プライバシーポリシーへの同意の画面。`/authorize`・`/token` の中継 | `repository.py`・`oauth_dcr.py`・starlette |
+| `account.py` | 退会：その人の記録と人の行、Cognito のログインのアカウントを消す | `repository.py`・boto3（HTTP で動かすときだけ） |
+| `analysis.py` | `/app` の「AI に傾向を聞く」。Amazon Bedrock の Claude に傾向の分析を頼む（`BEDROCK_MODEL_ID` が空なら出さない） | anthropic（使うときだけ） |
+| `db_init.py` | 空の DB（RDS など）に `db/init/*.sql` を順に流して表を作る（ECS の1回きりのタスクで使う） | `repository.py`・`config.py` |
 | `lambda_handler.py` | Lambda に載せるときの入り口の見本（今は使わない） | `record.py` |
 
 テスト（DB にも外部の API にも繋がない、純粋な関数だけ。標準ライブラリの unittest。DB を使う通しの試験は `ALLERGY_LOG_MCP_IT=1` のときだけ動く。下の「MCP」）：
@@ -240,7 +247,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 
 ## MCP（claude.ai から記録するための土台）
 
-`mcp_server.py` は、記録と一覧を MCP の道具（tool）として出すサーバー。**claude.ai のカスタムコネクタから使うための土台**で、今はローカルで stdio か HTTP（`127.0.0.1` だけ）で動かして試験する（ローカルの Claude Code には登録しない。手元の読み書きは SQL と CLI で足りるため）。公開と認証は段階2〜5で行う（[`docs/TODO.md`](docs/TODO.md) の「ロードマップ」）。
+`mcp_server.py` は、記録と一覧を MCP の道具（tool）として出すサーバー。**claude.ai のカスタムコネクタから使うための土台**で、今はローカルで stdio か HTTP（ローカルの既定は `127.0.0.1` だけ）で動かして試験する（ローカルの Claude Code には登録しない。手元の読み書きは SQL と CLI で足りるため）。公開と認証は段階2〜5で行う（[`docs/TODO.md`](docs/TODO.md) の「ロードマップ」）。
 
 話しかけた文の読み取りは、呼び出す側の Claude が行う（ここではローカル LLM を使わない）。
 
@@ -281,7 +288,7 @@ docker compose exec -T db dropdb -U allergy allergy_log_test
 
 ### HTTP（Streamable HTTP）で動かす
 
-同じ道具を、HTTP でも出せる。`127.0.0.1` だけで待ち受ける（LAN からは繋がらない）。**Amazon Cognito のアクセストークン（Google でログイン）を送ってきた、登録済みの人だけを通す**（段階4）。
+同じ道具を、HTTP でも出せる。ローカルの既定では `127.0.0.1` だけで待ち受ける（LAN からは繋がらない）。AWS のコンテナ（ECS）の中だけは、ロードバランサーから届くように `MCP_HOST=0.0.0.0` で全部の口で待ち受ける（`0.0.0.0` 以外は受け付けない。手元の Mac で LAN に開かないため）。**Amazon Cognito のアクセストークン（Google でログイン）を送ってきた、登録済みの人だけを通す**（段階4）。
 
 ```sh
 PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server --http   # http://127.0.0.1:8766/mcp（MCP_TRANSPORT=http でも同じ）

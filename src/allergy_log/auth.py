@@ -52,7 +52,7 @@ def _is_loopback_http(url: str) -> bool:
     return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
 
 
-def _check_url(name: str, url: str) -> str:
+def check_url(name: str, url: str) -> str:
     """https か、手元（127.0.0.1・localhost）の http だけを許す。末尾の / は除く。"""
     url = url.strip().rstrip("/")
     parts = urlsplit(url)
@@ -73,7 +73,7 @@ def parse_settings(env: Mapping[str, str], port: int) -> CognitoSettings:
 
     override = (env.get("COGNITO_ISSUER") or "").strip()
     if override:  # 手元の試験で、作り物の発行者を使うときだけ（本番は region と pool から作る）
-        issuer = _check_url("COGNITO_ISSUER", override)
+        issuer = check_url("COGNITO_ISSUER", override)
     else:
         region = need("COGNITO_REGION")
         pool = need("COGNITO_USER_POOL_ID")
@@ -94,7 +94,7 @@ def parse_settings(env: Mapping[str, str], port: int) -> CognitoSettings:
     if any(ch.isspace() for ch in scope):
         raise SystemExit(f"COGNITO_SCOPE は1つだけ（空白を入れない）: {scope}")
 
-    resource = _check_url("MCP_PUBLIC_URL", env.get("MCP_PUBLIC_URL") or f"http://127.0.0.1:{port}/mcp")
+    resource = check_url("MCP_PUBLIC_URL", env.get("MCP_PUBLIC_URL") or f"http://127.0.0.1:{port}/mcp")
     return CognitoSettings(issuer=issuer, client_ids=client_ids, scope=scope, resource_url=resource)
 
 

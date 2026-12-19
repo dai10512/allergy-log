@@ -198,9 +198,9 @@ button{font-size:1rem;font-weight:600;padding:12px 20px;border-radius:8px;border
 button:hover{background:#156a70}
 button.sub{background:transparent;color:#1a7f86;border:1px solid #1a7f86;margin-top:8px}
 button.sub:hover{background:#f3f9fa}
-button:focus-visible{outline:3px solid #f2b33d;outline-offset:2px}
+a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #f2b33d;outline-offset:2px}
 a{color:#0969da}small{color:#59636e}
-.top{display:flex;align-items:center;gap:8px;font-weight:700;font-size:1.05rem;margin-bottom:8px}.top .logo{width:28px;height:28px}
+.top{display:flex;color:inherit;text-decoration:none;align-items:center;gap:8px;font-weight:700;font-size:1.05rem;margin-bottom:8px}.top .logo{width:28px;height:28px}
 .split{display:flex;min-height:100vh;min-height:100dvh}
 .brand{flex:0 0 44%;position:sticky;top:0;height:100vh;height:100dvh;align-self:flex-start;background:linear-gradient(160deg,#1a7f86,#0f5a60);color:#fff;display:flex;align-items:center;justify-content:center;padding:48px}
 .brand-in{max-width:360px}.brand .logo{width:88px;height:88px;border-radius:22px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
@@ -238,9 +238,10 @@ def _page(title: str, body: str, brand: bool = False) -> str:
     if brand:
         inner = f'<div class="split">{BRAND_PANEL}<main><div class="form">{body}</div></main></div>'
     else:
-        inner = f'<main><div class="top">{LOGO_SVG}<span>allergy-log</span></div>{body}</main>'
+        inner = f'<main><a class="top" href="/app/welcome">{LOGO_SVG}<span>allergy-log</span></a>{body}</main>'
     return f"""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>{html.escape(title)}</title>
 <link rel="icon" href="{FAVICON}">
 <style>{_STYLE}</style></head><body>{inner}</body></html>"""
@@ -255,7 +256,7 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
     """同意画面。claude.ai からの入口（POST /authorize）と、記録のページ（POST /app/consent）で使う。
     footer は HTML のまま入れる（呼び出し側の決まった文だけを渡す）。"""
     hidden = "".join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(v)}">' for k, v in params.items())
-    err = f'<p class="err">{html.escape(error)}</p>' if error else ""
+    err = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     return _page(title, f"""
 <h1>{html.escape(title)}</h1>
 {err}
@@ -267,8 +268,8 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
 <li>記録はいつでも書き出し・削除でき、退会すると記録とアカウントを消します。</li>
 <li>医療の診断や助言ではありません。</li>
 </ul></div>
-<p>くわしくは <a href="{TERMS_PATH}" target="_blank" rel="noopener">利用規約</a> と
-<a href="{PRIVACY_PATH}" target="_blank" rel="noopener">プライバシーポリシー</a>（{TERMS_VERSION} 版）をご覧ください。</p>
+<p>くわしくは <a href="{TERMS_PATH}" target="_blank" rel="noopener">利用規約</a><small>（別タブで開きます）</small> と
+<a href="{PRIVACY_PATH}" target="_blank" rel="noopener">プライバシーポリシー</a><small>（別タブで開きます）</small>（{TERMS_VERSION} 版）をご覧ください。</p>
 <form method="post" action="{html.escape(action)}">
 {hidden}<input type="hidden" name="terms_version" value="{TERMS_VERSION}">
 <label><input type="checkbox" name="agree" value="yes" required> 利用規約とプライバシーポリシーに同意し、健康に関する情報を預けることに同意します</label>
@@ -278,7 +279,7 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
 
 
 def error_page(message: str) -> str:
-    return _page("ログインできません", f"<h1>ログインできません</h1><p class=\"err\">{html.escape(message)}</p>"
+    return _page("ログインできません", f"<h1>ログインできません</h1><p class=\"err\" role=\"alert\">{html.escape(message)}</p>"
                  "<p>claude.ai のコネクタの設定から、もう一度つなぎ直してください。</p>", brand=True)
 
 

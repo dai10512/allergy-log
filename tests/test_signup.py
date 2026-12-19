@@ -92,6 +92,14 @@ class PureTest(unittest.TestCase):
             self.assertIn('class="top"', page)  # 文書の画面は、上に小さくロゴ
             self.assertNotIn('class="brand"', page)
 
+    def test_accessibility_marks(self):
+        for page in (signup.consent_page(PARAMS, error="x"), signup.error_page("x"), signup.document_page("terms")):
+            self.assertIn('<meta name="color-scheme" content="light dark">', page)
+        self.assertIn('class="err" role="alert"', signup.consent_page(PARAMS, error="x"))
+        self.assertIn('class="err" role="alert"', signup.error_page("x"))
+        self.assertIn('<a class="top" href="/app/welcome">', signup.document_page("terms"))
+        self.assertIn("a:focus-visible", signup._STYLE)
+
     def test_brand_pages(self):
         for page in (signup.consent_page(PARAMS), signup.error_page("x")):
             self.assertIn('class="brand"', page)  # 片側にロゴの面
