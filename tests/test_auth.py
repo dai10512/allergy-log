@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 import unittest
+from unittest import mock
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -128,12 +129,28 @@ class VerifierTest(unittest.TestCase):
                 self.assertIsNone(self.verify(token), name)
         self.assertFalse(any(SUB in line or "eyJ" in line for line in logs.output))  # トークンや sub をログに出さない
 
-    def test_db_error_is_401(self):
+    def test_db_error_is_not_401(self):
         def broken(sub):
             raise OSError("db down")
         v = CognitoTokenVerifier(self.s, broken, signing_key=lambda token: KEY.public_key())
+        with self.assertLogs("allergy_log.auth", level="ERROR") as logs, self.assertRaises(OSError):
+            asyncio.run(v.verify_token(sign(claims())))
+        self.assertTrue(any("OSError" in line for line in logs.output))
+        self.assertFalse(any(SUB in line or "db down" in line or "eyJ" in line for line in logs.output))
+
+    def test_jwks_fetch_error_is_not_401(self):
+        def broken(token):
+            raise jwt.PyJWKClientConnectionError("offline")
+        v = CognitoTokenVerifier(self.s, self.users.get, signing_key=broken)
+        with self.assertLogs("allergy_log.auth", level="ERROR"), self.assertRaises(jwt.PyJWKClientConnectionError):
+            asyncio.run(v.verify_token(sign(claims())))
+
+    def test_invalid_token_with_broken_db_is_still_none(self):
+        find = mock.Mock(side_effect=OSError("db down"))  # 不正なトークンは DB まで行かない
+        v = CognitoTokenVerifier(self.s, find, signing_key=lambda token: KEY.public_key())
         with self.assertLogs("allergy_log.auth", level="WARNING"):
-            self.assertIsNone(asyncio.run(v.verify_token(sign(claims()))))
+            self.assertIsNone(asyncio.run(v.verify_token(sign(claims(token_use="id")))))
+        find.assert_not_called()
 
 
 if __name__ == "__main__":
