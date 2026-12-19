@@ -173,7 +173,7 @@
     <p class="muted">症状は claude.ai で Claude に話して記録します。この画面は、記録を天気と並べて見るためのものです。</p>
     <ol>
       <li>claude.ai の設定のコネクタ（設定 → コネクタ）から、カスタムコネクタを追加します。URL はこれです。
-        <div class="url"><span>URL：</span><code id="mcp-url"></code><button type="button" id="mcp-copy" aria-label="接続用の URL をコピー">コピー</button><span id="mcp-copy-status" role="status" aria-live="polite"></span></div></li>
+        <div class="url"><span>URL：</span><code id="mcp-url"></code><button type="button" id="mcp-copy" aria-label="接続用の URL をコピー">コピー</button><span id="mcp-copy-status" role="status"></span></div></li>
       <li>Claude に「住まいは〇〇市」と伝えます（天気を付けるため）。</li>
       <li>症状を話します。例：「目が少しかゆい、薬はまだ」</li>
     </ol>
@@ -530,7 +530,7 @@ async function load(period) {
     return;
   }
   statusEl.textContent = current.home_area ? `住まい：${current.home_area}` : "";
-  document.getElementById("home-note").hidden = !!current.home_area;
+  document.getElementById("home-note").hidden = !!current.home_area || !current.has_any_record;
   document.getElementById("start-card").hidden = !!current.has_any_record;
   document.getElementById("ai").hidden = !current.analysis_enabled;
   document.getElementById("ai-out").textContent = "";  // 期間が変わったら、前の答えは消す
@@ -548,7 +548,7 @@ document.getElementById("mcp-copy").addEventListener("click", async () => {
     await navigator.clipboard.writeText(mcpUrl);
     status.textContent = "コピーしました";
   } catch (e) {
-    status.textContent = "コピーできません。長押しで選んでください";
+    status.textContent = "コピーできません。URL を選んでコピーしてください";
   }
   clearTimeout(copyTimer);
   copyTimer = setTimeout(() => { status.textContent = ""; }, 2500);
