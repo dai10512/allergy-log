@@ -61,7 +61,7 @@ def make_days(n: int, rng: random.Random, today: date | None = None) -> list[dic
 def level_for(day: dict, base: float, rng: random.Random) -> str:
     """PM2.5・花粉が高い日ほど重くなりやすい、作り物の段階（none/mild/severe）。"""
     score = base + 0.035 * (day["pm2_5"] - 12) + 0.35 * day["grass"] - (0.3 if day["weather_code"] >= 61 else 0) + rng.gauss(0, 0.45)
-    return "none" if score < 0.7 else "mild" if score < 1.6 else "severe"
+    return "none" if score < 1.3 else "mild" if score < 2.2 else "severe"
 
 
 def make_records(plan: list[dict], rng: random.Random, now: datetime | None = None):
