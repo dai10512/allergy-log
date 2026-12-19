@@ -245,7 +245,9 @@ class HttpTest(unittest.TestCase):
     def test_token_db_failure_does_not_delete(self):
         with mock.patch.object(signup, "finish_login", side_effect=OSError("db down")):
             r = self.token()
-        self.assertEqual(r.json()["error"], "invalid_grant")
+        self.assertEqual((r.status_code, r.json()["error"]), (503, "temporarily_unavailable"))
+        self.assertNotIn("AT", r.text)
+        self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/revoke")  # 渡さないトークンは取り消す
         self.delete_login.assert_not_called()  # DB が落ちても、消さない
 
     def test_refresh_unregistered_keeps_login(self):
@@ -259,7 +261,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r.json()["error"], "invalid_grant")
         self.post.return_value = (200, b'{"access_token":"AT"}', "application/json")
         with mock.patch.object(signup, "complete_login", side_effect=RuntimeError("db")):
-            self.assertEqual(self.token().json()["error"], "invalid_grant")
+            self.assertEqual(self.token().json()["error"], "temporarily_unavailable")  # DB の失敗は一時的なもの
         self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/token")  # 取り消すトークンがなければ revoke しない
 
     def test_refresh_checks_consent(self):

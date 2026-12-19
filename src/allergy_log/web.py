@@ -437,39 +437,40 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         if request.query_params.get("error") or not saved or not code or len(code) > 2048 \
                 or not secrets.compare_digest(state.encode(), saved[0].encode()):
             # Cognito の誤り・期限切れ・別のタブのログインなど。やり直してもらう
-            return _html(message_page("ログインできませんでした", "時間がたったか、途中で止まりました。もう一度ログインしてください。",
-                                      (LOGIN_PATH, "もう一度ログイン")), status=400)
+            return _html(message_page("ログインできませんでした", "時間がたったか、途中で止まりました。ログイン画面からやり直してください。",
+                                      (WELCOME_PATH, "ログイン画面へ")), status=400)
         try:
             tokens = await anyio.to_thread.run_sync(exchange_code, s, code, saved[1], post)
             token = tokens["access_token"]
         except (OSError, ValueError) as e:
             log.warning("ページのログインに失敗しました（%s）", type(e).__name__)
             return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
-                                      (LOGIN_PATH, "もう一度ログイン")), status=502)
+                                      (WELCOME_PATH, "ログイン画面へ")), status=502)
         try:
             claims = await anyio.to_thread.run_sync(decode, token)
             sub = claims["sub"]
         except Exception as e:  # noqa: BLE001  取れたばかりのトークンを受け付けない（設定の食い違いなど）。回さずに止める
             log.warning("ページのログインで、トークンを受け付けませんでした（%s）", type(e).__name__)
             return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
-                                      (LOGIN_PATH, "もう一度ログイン")), status=502)
+                                      (WELCOME_PATH, "ログイン画面へ")), status=502)
 
         def finish() -> str:
             with connect() as conn:
                 return signup.finish_login(conn, sub, signup.challenge_of(saved[1]))
         try:
-            state = await anyio.to_thread.run_sync(finish)
+            account = await anyio.to_thread.run_sync(finish)
         except Exception as e:  # noqa: BLE001  DB が落ちているなど
             log.warning("ページのログインで、登録を確かめられませんでした（%s）", type(e).__name__)
             return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
-                                      (LOGIN_PATH, "もう一度ログイン")), status=503)
-        if state == signup.UNREGISTERED:  # 同意せずにログインした。できたばかりの Cognito のユーザーを消す
+                                      (WELCOME_PATH, "ログイン画面へ")), status=503)
+        if account == signup.UNREGISTERED:  # 同意せずにログインした。できたばかりの Cognito のユーザーを消す
             await anyio.to_thread.run_sync(signup.delete_unregistered_login, delete_login, claims)
             resp = _html(message_page("まだ登録されていません",
-                                      "この Google アカウントは登録されていません。はじめての方は、利用規約に同意して登録してください。",
+                                      "この Google アカウントは登録されていません。はじめての方は、利用規約に同意して登録してください。"
+                                      "同意してから時間がたった場合も、もう一度新規登録からお願いします。",
                                       (SIGNUP_PATH, "新規登録へ")), status=403)
         else:
-            resp = RedirectResponse(CONSENT_PATH if state == signup.RECONSENT else APP_PATH, status_code=303,
+            resp = RedirectResponse(CONSENT_PATH if account == signup.RECONSENT else APP_PATH, status_code=303,
                                     headers=NO_STORE)
             _set_cookie(resp, SESSION_COOKIE, token, max(60, min(int(tokens.get("expires_in", 3600)), 24 * 3600)))
         _clear_cookie(resp, LOGIN_COOKIE)

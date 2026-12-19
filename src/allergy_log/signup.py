@@ -342,23 +342,25 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
             # 認可コード：同意と結び付けて登録する（finish_login）。更新：今の版に同意済みかだけ見る（版を上げたあと、
             # 古い同意のままトークンを更新させず、invalid_grant で claude.ai に同意画面からやり直させる）
             # finish_login はコミットまで終えるので、このあと応答が届かなくても users・consents は残る（次のログインで通るだけで害はない）
-            nonlocal data, claims
+            nonlocal data, claims, at_db
             data = json.loads(body)
             claims = decode(data["access_token"])
+            at_db = True  # ここから先の失敗は、DB が落ちているなど一時的なもの
             with connect() as conn:
                 if grant == "refresh_token":
                     return account_state(conn, claims["sub"])
                 return finish_login(conn, claims["sub"], challenge)
+        at_db = False
         try:
-            state = await anyio.to_thread.run_sync(link)
+            account = await anyio.to_thread.run_sync(link)
         except Exception as e:  # noqa: BLE001  トークンや DB の文は出さない
             log.warning("ログインした人を確かめられませんでした（%s）", type(e).__name__)
             if grant == "refresh_token":  # 一時的な失敗で、同意済みの人の更新トークンを失わせない
                 return _oauth_error("temporarily_unavailable", "いまログインを確かめられません", 503)
-            state = None
-        if state == OK:
+            account = None  # 認可コードは使い切ったので、取れたトークンは取り消して、やり直してもらう
+        if account == OK:
             return passthrough
-        if state == UNREGISTERED and grant == "authorization_code":  # 同意の前にできた Cognito のユーザーを残さない
+        if account == UNREGISTERED and grant == "authorization_code":  # 同意の前にできた Cognito のユーザーを残さない
             await anyio.to_thread.run_sync(delete_unregistered_login, delete_login, claims)
         refresh = data.get("refresh_token") if isinstance(data, dict) else None
         if not isinstance(refresh, str):  # 更新のときは、新しい更新トークンが返らないことがある
@@ -370,6 +372,8 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
                                                dict(headers))
             except OSError:
                 pass
+        if account is None and at_db:
+            return _oauth_error("temporarily_unavailable", "いまログインを確かめられません。しばらくしてから、つなぎ直してください", 503)
         log.warning("同意と結び付かないログインを断りました")
         return _oauth_error("invalid_grant", "利用規約・プライバシーポリシーへの同意を確かめられませんでした。"
                             "もう一度つなぎ直し、同意画面で同意してください")

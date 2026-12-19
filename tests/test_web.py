@@ -137,13 +137,21 @@ class HttpTest(unittest.TestCase):
         self.addCleanup(p.stop)
         return m
 
-    def login_cookie(self, path="/app/login"):
-        r = self.c.get(path) if path == "/app/login" else self.c.post(
-            path, data={"agree": "yes", "terms_version": signup.TERMS_VERSION}, headers={"Origin": ORIGIN})
+    def login_cookie(self):
+        """ログイン（同意なし）を始め、state を返す。"""
+        return self._started(self.c.get("/app/login"))[0]
+
+    def signup_cookie(self):
+        """新規登録（同意あり）を始め、(state, verifier) を返す。"""
+        return self._started(self.c.post("/app/signup", data={"agree": "yes", "terms_version": signup.TERMS_VERSION},
+                                         headers={"Origin": ORIGIN}))
+
+    def _started(self, r):
         self.assertEqual(r.status_code, 303)
-        q = parse_qs(urlsplit(r.headers["location"]).query)
         self.assertIn(web.LOGIN_COOKIE, r.cookies)
-        return q["state"][0]
+        state, verifier = web.parse_login_cookie(r.cookies[web.LOGIN_COOKIE])
+        self.assertEqual(parse_qs(urlsplit(r.headers["location"]).query)["state"], [state])
+        return state, verifier
 
     def callback(self, state):
         return self.c.get("/app/callback", params={"code": "CODE", "state": state})
@@ -229,9 +237,10 @@ class HttpTest(unittest.TestCase):
 
     def test_signup_then_callback_registers(self):
         self.consented_mock.return_value = None
-        state = self.login_cookie("/app/signup")
+        state, verifier = self.signup_cookie()
         self.take_mock.return_value = signup.TERMS_VERSION  # 新規登録の同意と結び付く
         r = self.callback(state)
+        self.take_mock.assert_called_once_with(self.conn, signup.challenge_of(verifier), signup.PENDING_MINUTES)
         self.assertEqual((r.status_code, r.headers["location"]), (303, "/app"))
         self.assertTrue(self.session_set(r))
         self.ensure_mock.assert_called_once_with(self.conn, SUB)
@@ -286,6 +295,7 @@ class HttpTest(unittest.TestCase):
         state = self.login_cookie()
         r = self.c.get("/app/callback", params={"error": "access_denied", "state": state})
         self.assertEqual(r.status_code, 400)
+        self.assertIn('href="/app/welcome"', r.text)  # 新規登録の途中でも選び直せるよう、入口へ戻す
 
     def test_callback_token_failure(self):
         self.post.return_value = (400, b"{}", "")
