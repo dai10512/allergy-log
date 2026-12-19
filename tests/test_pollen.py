@@ -1,8 +1,9 @@
+import io
 import unittest
 from datetime import date
 from unittest import mock
 
-from allergy_log import pollen
+from allergy_log import mcp_server, pollen, record
 from allergy_log.record import pollen_for_record
 
 TODAY = date(2026, 12, 19)
@@ -76,6 +77,9 @@ class CompactTest(unittest.TestCase):
 
 
 class PollenForRecordTest(unittest.TestCase):
+    def setUp(self):
+        record._pollen_tried.clear()
+
     def call(self, have, *, day=TODAY, key="k", fetched=None, fetch_error=None):
         conn = mock.MagicMock()
         with mock.patch("allergy_log.repository.pollen_by_day", return_value={(5, TODAY): have} if have else {}), \
@@ -121,9 +125,70 @@ class PollenForRecordTest(unittest.TestCase):
                                                api_key="k", today=TODAY), [])
         conn.rollback.assert_called_once()
 
+    def test_tries_once_per_area_and_day(self):
+        _, f1, _, _ = self.call([], fetched=[])  # Google が今日の分を返さない地域など
+        _, f2, _, _ = self.call([], fetched=[])
+        f1.assert_called_once()
+        f2.assert_not_called()
+
+    def test_rollback_failure_is_quiet(self):
+        conn = mock.MagicMock()
+        conn.rollback.side_effect = RuntimeError("closed")
+        with mock.patch("allergy_log.repository.pollen_by_day", side_effect=RuntimeError("lost")):
+            self.assertEqual(pollen_for_record(conn, area_id=5, latitude=1.0, longitude=2.0, day=TODAY,
+                                               api_key="k", today=TODAY), [])
+
     def test_no_area(self):
         self.assertEqual(pollen_for_record(mock.MagicMock(), area_id=None, latitude=None, longitude=None,
                                            day=TODAY, api_key="k"), [])
+
+
+class GetJsonTest(unittest.TestCase):
+    def test_key_in_header_not_url(self):
+        res = mock.MagicMock()
+        res.__enter__.return_value = io.BytesIO(b"{}")
+        with mock.patch("urllib.request.urlopen", return_value=res) as op:
+            pollen._get_json(pollen.LOOKUP_URL, {"days": 2}, "secret", timeout=3)
+        req = op.call_args.args[0]
+        self.assertNotIn("secret", req.full_url)
+        self.assertEqual(req.get_header("X-goog-api-key"), "secret")
+        self.assertEqual(op.call_args.kwargs["timeout"], 3)
+
+
+class RecordsPollenTest(unittest.TestCase):
+    SUMMARY = {
+        "daily": [{"day": TODAY, "weather_text": "晴れ"}],
+        "recent": [{"id": 1, "recorded_at": "2026-12-19T08:00+09:00", "area_id": 9, "day": TODAY}],
+        "symptoms": [],
+    }
+
+    def run_records(self, by_day=None, error=None):
+        home = mock.MagicMock(id=5)
+        home.name = "沖縄県浦添市"
+        with mock.patch("allergy_log.mcp_server.summary", return_value=self.SUMMARY), \
+             mock.patch("allergy_log.mcp_server.compact_day", side_effect=lambda r: {"date": r["day"].isoformat()}), \
+             mock.patch("allergy_log.repository.user_area", return_value=home), \
+             mock.patch("allergy_log.repository.pollen_by_day", return_value=by_day or {}, side_effect=error):
+            return mcp_server.records(mock.MagicMock(), 1, 7)
+
+    def test_attaches_home_and_record_place_with_source(self):
+        out = self.run_records({
+            (5, TODAY): [{"kind": "type", "code": "GRASS", "display_name": "イネ科", "upi": 2}],
+            (9, TODAY): [{"kind": "plant", "code": "JAPANESE_CEDAR", "display_name": "スギ", "upi": 4}],
+        })
+        self.assertEqual(out["daily"][0]["pollen"], {"types": {"イネ科": 2}})
+        self.assertEqual(out["recent"][0]["pollen"], {"plants": {"スギ": 4}})
+        self.assertEqual(out["pollen_source"], pollen.ATTRIBUTION)
+
+    def test_no_pollen_no_source(self):
+        out = self.run_records({})
+        self.assertNotIn("pollen", out["daily"][0])
+        self.assertNotIn("pollen_source", out)
+
+    def test_db_error_returns_without_pollen(self):
+        out = self.run_records(error=RuntimeError("relation daily_pollen does not exist"))
+        self.assertEqual(len(out["daily"]), 1)
+        self.assertNotIn("pollen_source", out)
 
 
 if __name__ == "__main__":

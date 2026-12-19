@@ -97,11 +97,11 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 
 ### 花粉（Google Pollen API）
 
-- 鍵：Google Cloud で Pollen API を有効にし、API キーを作る（課金の設定が要る。月5,000回までは無料、そのあと1,000回ごとに約10ドル）。キーは Pollen API だけに絞る。手元は `.env` の `GOOGLE_POLLEN_API_KEY`、AWS は Secrets Manager（`infra/app` の `pollen_api_key_secret_arn`）。キーがなければ花粉は取らず、天気だけ記録する
+- 鍵：Google Cloud で Pollen API を有効にし、API キーを作る（課金の設定が要る。2026-12 時点で月5,000回までは無料、そのあと1,000回ごとに約10ドル。値段は Google の公式で確かめる）。キーは Pollen API だけに絞る。手元は `.env` の `GOOGLE_POLLEN_API_KEY`、AWS は Secrets Manager（`infra/app` の `pollen_api_key_secret_arn`）。キーがなければ花粉は取らず、天気だけ記録する
 - 取れるもの：日本はイネ科（GRASS）と樹木（TREE。スギ・ヒノキなど）。雑草（WEED）は返らない。沖縄はスギ・ヒノキがほぼないので、樹木の値は出ないか低いことが多い
 - 過去の分は取れない（今日から先の予報だけ）。毎日その日の分を貯めるので、使い始める前の日の花粉はない
 - 規約：保存してよいのは「当日の予報の値」だけで、365日まで。`daily.py` が365日を過ぎた行を毎日消す。翌日以降の予報は保存しない。花粉の値を見せるときは「Includes pollen data from Google」を添える（`get_records` の `pollen_source`）
-- 回数の目安：地域ごとに1日1回（`daily.py`）と、記録のときにその日の分がまだないときだけ
+- 回数の目安：地域ごとに1日1回（`daily.py`）と、記録のときにその日の分がまだないとき（取れなかった日も、サーバー1台につき地域・日ごとに1回だけ）
 
 ## 集計 SQL の例
 

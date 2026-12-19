@@ -61,7 +61,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 3. ✅ 既存の DB に `010_daily_pollen.sql` を流す（上の「動いている DB に、あとから足した SQL を流す」と同じ手順。`--apply 010_daily_pollen.sql`）
 4. ✅ 新しいイメージで `terraform apply`（MCP サーバーと `job` のタスクに `GOOGLE_POLLEN_API_KEY` が渡り、実行ロールがこの秘密を読めるようになる）
 
-`pollen_api_key_secret_arn` が空なら、今までどおり花粉なし（天気だけ）。
+`pollen_api_key_secret_arn` が空なら、今までどおり花粉なし（天気だけ）。秘密を自分の KMS キーで暗号化するなら、実行ロールに `kms:Decrypt` も要る（既定のキーなら要らない）。
 
 ### 退会（`delete_my_account`）
 
