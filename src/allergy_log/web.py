@@ -193,8 +193,9 @@ def page(s: WebSettings | None, demo: bool = False) -> tuple[str, str]:
     text = HTML.read_text(encoding="utf-8").replace("{FAVICON}", signup.FAVICON).replace("{LOGO}", signup.LOGO_SVG)
     if not demo and s is None:
         raise ValueError("demo=False のときは設定 s が要る")
-    if "{LOGOUT}" not in text or API_PATH not in text:
-        raise RuntimeError("web.html に {LOGOUT} か API のパスがない（置き換えができない）")
+    for needed in ("{LOGOUT}", "{DEMO_BAND}", API_PATH):
+        if needed not in text:
+            raise RuntimeError(f"web.html に {needed} がない（置き換えができない）")
     if demo:
         text = text.replace("{LOGOUT}", "").replace(API_PATH, DEMO_API_PATH).replace("{DEMO_BAND}", DEMO_BAND)
     else:

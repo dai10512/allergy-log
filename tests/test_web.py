@@ -597,14 +597,31 @@ class DemoTest(unittest.TestCase):
         self.assertEqual(c.get("/demo").status_code, 200)
         self.assertEqual(c.get("/app/api/summary").status_code, 401)
 
-    def test_demo_summary_follows_today(self):
-        from datetime import timedelta
-        d1 = demo.today_jst()
-        with mock.patch.object(demo, "today_jst", return_value=d1 + timedelta(days=1)):
-            nxt = json.loads(demo.demo_summary("14"))
-        cur = json.loads(demo.demo_summary("14"))
-        self.assertEqual(cur["daily"][-1]["day"], d1.isoformat())
-        self.assertEqual(nxt["daily"][-1]["day"], (d1 + timedelta(days=1)).isoformat())
+    def test_demo_summary_follows_now(self):
+        from datetime import datetime, timedelta
+        morning = datetime(2026, 12, 19, 6, 30, tzinfo=demo.TZ)
+        night = datetime(2026, 12, 19, 23, 30, tzinfo=demo.TZ)
+        a = json.loads(demo.demo_summary("14", morning))
+        b = json.loads(demo.demo_summary("14", night))
+        c = json.loads(demo.demo_summary("14", night + timedelta(days=1)))
+        self.assertEqual(a["daily"][-1]["day"], "2026-12-19")
+        self.assertEqual(c["daily"][-1]["day"], "2026-12-20")
+        # 今日の記録は、その時刻より前の分だけ。夜のほうが朝より少なくはならない
+        today_a = [r for r in a["records"] if r["day"] == "2026-12-19"]
+        today_b = [r for r in b["records"] if r["day"] == "2026-12-19"]
+        self.assertEqual(today_a, [])  # 記録は7時から
+        self.assertGreaterEqual(len(today_b), len(today_a))
+
+    def test_demo_summary_rejects_bad_period(self):
+        for bad in ("abc", "0", "-1", "7"):
+            with self.assertRaises(ValueError):
+                demo.demo_summary(bad)
+
+    def test_real_page_has_no_placeholders(self):
+        text, _ = web.page(S)
+        for ph in ("{LOGOUT}", "{DEMO_BAND}", "{FAVICON}", "{LOGO}"):
+            self.assertNotIn(ph, text)
+        self.assertIn(web.LOGOUT_PATH, text)
 
     def test_page_requires_settings_unless_demo(self):
         with self.assertRaises(ValueError):

@@ -64,10 +64,11 @@ def level_for(day: dict, base: float, rng: random.Random) -> str:
     return "none" if score < 0.7 else "mild" if score < 1.6 else "severe"
 
 
-def make_records(plan: list[dict], rng: random.Random):
-    """作り物の記録を1件ずつ返す：(その日の天気, 時刻, {症状: 段階}, メモ, 薬, 記録したときの天気)。DB に書かない（seed と /demo で共通）。"""
+def make_records(plan: list[dict], rng: random.Random, now: datetime | None = None):
+    """作り物の記録を1件ずつ返す：(その日の天気, 時刻, {症状: 段階}, メモ, 薬, 記録したときの天気)。DB に書かない（seed と /demo で共通）。
+    now より後（10分前より後）の記録は作らない。now を省くと今の時刻。"""
     base = {"目のかゆみ": 0.6, "鼻水": 0.4, "くしゃみ": 0.3, "鼻づまり": 0.1}
-    now = datetime.now(TZ)
+    now = now or datetime.now(TZ)
     for d in plan:
         if rng.random() < 0.15:  # 記録しない日もある
             continue
@@ -142,18 +143,25 @@ def _pollen(d: dict) -> dict:
     return {"types": {"イネ科": d["grass"], "樹木": d["tree"]}, "plants": {"イネ科": d["grass"], "ヒノキ": d["tree"]}}
 
 
-def demo_summary(period: str) -> bytes:
+DEMO_PERIODS = ("month", "14", "30", "90")
+
+
+def demo_summary(period: str, now: datetime | None = None) -> bytes:
     """/app/api/summary（web.page_data）と同じ形の、作り物のデータを JSON のバイト列で返す。
-    「今日」が変わると作り直す（長く動かすサーバーで日付が古くならないよう、今日の日付をキャッシュのキーに含める）。"""
-    return _demo_summary(period, today_jst())
+    1時間ごとに作り直す（長く動かすサーバーで、日付や今日の記録が古いまま残らないよう、時刻を時単位でキャッシュのキーに含める）。"""
+    if period not in DEMO_PERIODS:
+        raise ValueError(f"期間が違います: {period!r}")
+    now = (now or datetime.now(TZ)).astimezone(TZ).replace(minute=0, second=0, microsecond=0)
+    return _demo_summary(period, now)
 
 
 @functools.lru_cache(maxsize=8)
-def _demo_summary(period: str, today: date) -> bytes:
-    """乱数は固定の seed。（期間, 今日）ごとに1回だけ作る。bytes なので、共有しても書き換わらない。"""
+def _demo_summary(period: str, now: datetime) -> bytes:
+    """乱数は固定の seed。（期間, 時刻の時）ごとに1回だけ作る。bytes なので、共有しても書き換わらない。"""
+    today = now.date()
     plan = make_days(DEMO_DAYS, random.Random(DEMO_SEED), today)
     records = []
-    for n, (d, at, items, note, med, snap) in enumerate(make_records(plan, random.Random(DEMO_SEED + 1)), 1):
+    for n, (d, at, items, note, med, snap) in enumerate(make_records(plan, random.Random(DEMO_SEED + 1), now), 1):
         records.append({
             "id": n, "recorded_at": at, "day": d["date"],
             "levels": {k: repository.level_word(v) for k, v in items.items()},
