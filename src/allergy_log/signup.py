@@ -197,15 +197,16 @@ label{display:block;margin:16px 0}
 button{font-size:1rem;font-weight:600;padding:12px 20px;border-radius:8px;border:0;background:#1a7f86;color:#fff;width:100%;cursor:pointer}
 button:hover{background:#156a70}
 button.sub{background:transparent;color:#1a7f86;border:1px solid #1a7f86;margin-top:8px}
-button.sub:hover{background:#eef6f7}
+button.sub:hover{background:#f3f9fa}
+button:focus-visible{outline:3px solid #f2b33d;outline-offset:2px}
 a{color:#0969da}small{color:#59636e}
 .top{display:flex;align-items:center;gap:8px;font-weight:700;font-size:1.05rem;margin-bottom:8px}.top .logo{width:28px;height:28px}
 .split{display:flex;min-height:100vh;min-height:100dvh}
-.brand{flex:0 0 44%;background:linear-gradient(160deg,#1a7f86,#0f5a60);color:#fff;display:flex;align-items:center;justify-content:center;padding:48px}
+.brand{flex:0 0 44%;position:sticky;top:0;height:100vh;height:100dvh;align-self:flex-start;background:linear-gradient(160deg,#1a7f86,#0f5a60);color:#fff;display:flex;align-items:center;justify-content:center;padding:48px}
 .brand-in{max-width:360px}.brand .logo{width:88px;height:88px;border-radius:22px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .brand .name{font-size:2rem;font-weight:700;margin:20px 0 4px;letter-spacing:.02em}
 .brand .tag{font-size:1.05rem;margin:0 0 24px;opacity:.95}
-.brand ul{margin:0;padding:0;list-style:none}.brand li{padding:6px 0 6px 24px;position:relative;opacity:.92}
+.brand ul{margin:0;padding:0;list-style:none}.brand li{padding:6px 0 6px 24px;position:relative}
 .brand li::before{content:"";position:absolute;left:4px;top:15px;width:8px;height:8px;border-radius:50%;background:#f2b33d}
 .split main{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:none;margin:0;padding:48px 24px}
 .form{width:100%;max-width:440px;margin:0 auto}
@@ -214,7 +215,7 @@ a{color:#0969da}small{color:#59636e}
 .links{margin-top:32px;text-align:center}
 @media (max-width:820px){
 .split{flex-direction:column;min-height:0}
-.brand{flex:none;padding:28px 20px 24px;justify-content:flex-start}
+.brand{flex:none;position:static;height:auto;padding:28px 20px 24px;justify-content:flex-start}
 .brand-in{display:grid;grid-template-columns:auto 1fr;column-gap:14px;align-items:center;max-width:none}
 .brand .logo{width:52px;height:52px;border-radius:14px;grid-row:span 2}
 .brand .name{font-size:1.4rem;margin:0}.brand .tag{font-size:.9rem;margin:0}.brand ul{display:none}
@@ -225,11 +226,11 @@ a{color:#4493f8}small,.section h2{color:#9198a1}.section+.section{border-color:#
 button.sub{color:#5cc3ca;border-color:#5cc3ca}button.sub:hover{background:#12262a}}
 """
 
-BRAND_PANEL = f"""<aside class="brand"><div class="brand-in">{LOGO_SVG}
+BRAND_PANEL = f"""<div class="brand"><div class="brand-in">{LOGO_SVG}
 <p class="name">allergy-log</p>
 <p class="tag">その日の体調を、天気と並べて記録する</p>
 <ul><li>Claude に話すだけで、症状を記録</li><li>気温・湿度・風・PM2.5 を自動で添える</li><li>原因を決めつけず、傾向を見返す</li></ul>
-</div></aside>"""
+</div></div>"""
 
 
 def _page(title: str, body: str, brand: bool = False) -> str:

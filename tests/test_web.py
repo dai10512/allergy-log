@@ -70,6 +70,8 @@ class PureTest(unittest.TestCase):
         self.assertNotIn("{FAVICON}", text)  # 置き換え忘れがない
         self.assertNotIn("{LOGO}", text)
         self.assertIn(signup.FAVICON, text)
+        self.assertIn(signup.LOGO_SVG, text)  # 見出しのロゴ
+        self.assertIn('class="brand"', web.message_page("t", "m"))
         self.assertIn("img-src data:", csp)  # タブのアイコン（data: の SVG）
 
     def test_authorize_and_logout_url(self):
