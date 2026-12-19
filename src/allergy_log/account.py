@@ -63,7 +63,8 @@ def delete_account(conn, *, user_id: int, sub: str, username: str | None, confir
 
     sub はトークンの sub。users の行の cognito_sub と合わなければ、消さずに戻す（別の人を消さない）。
 
-    だめなら AccountError で、何も消さない。
+    確かめに通らないとき・DB のコミットまでに失敗したときは、AccountError か例外で、何も消さない。
+    DB を消したあとで Cognito だけ消せなかったときは、例外にせず login_deleted=False を返す。
     """
     if (confirm or "").strip() != CONFIRM_PHRASE:
         raise AccountError(f"退会していません。confirm に「{CONFIRM_PHRASE}」を渡すと退会します")

@@ -153,5 +153,44 @@ class VerifierTest(unittest.TestCase):
         find.assert_not_called()
 
 
+class HttpStackTest(unittest.TestCase):
+    """verify_token の例外・None が、SDK の認証の層を通って HTTP でどう見えるか（docstring の前提の確かめ）。"""
+
+    def client(self, find_user):
+        from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend, RequireAuthMiddleware
+        from starlette.applications import Starlette
+        from starlette.middleware import Middleware
+        from starlette.middleware.authentication import AuthenticationMiddleware
+        from starlette.responses import PlainTextResponse
+        from starlette.routing import Route
+        from starlette.testclient import TestClient
+
+        s = CognitoSettings(ISSUER, (CLIENT,), SCOPE, "http://127.0.0.1:8766/mcp")
+        v = CognitoTokenVerifier(s, find_user, signing_key=lambda token: KEY.public_key())
+
+        async def ok(scope, receive, send):  # RequireAuthMiddleware は ASGI アプリを包む
+            await PlainTextResponse("ok")(scope, receive, send)
+
+        app = Starlette(
+            routes=[Route("/mcp", RequireAuthMiddleware(ok, [SCOPE]), methods=["GET"])],
+            middleware=[Middleware(AuthenticationMiddleware, backend=BearerAuthBackend(v))],
+        )
+        return TestClient(app, raise_server_exceptions=False)
+
+    def get(self, client, token):
+        return client.get("/mcp", headers={"Authorization": f"Bearer {token}"})
+
+    def test_db_error_becomes_500_not_401(self):
+        c = self.client(mock.Mock(side_effect=OSError("db down")))
+        with self.assertLogs("allergy_log.auth", level="ERROR"):
+            self.assertEqual(self.get(c, sign(claims())).status_code, 500)
+
+    def test_invalid_token_is_401_and_valid_is_200(self):
+        c = self.client({SUB: 7}.get)
+        with self.assertLogs("allergy_log.auth", level="WARNING"):
+            self.assertEqual(self.get(c, sign(claims(), key=OTHER_KEY)).status_code, 401)
+        self.assertEqual(self.get(c, sign(claims())).status_code, 200)
+
+
 if __name__ == "__main__":
     unittest.main()
