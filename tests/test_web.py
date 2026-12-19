@@ -67,6 +67,12 @@ class PureTest(unittest.TestCase):
         self.assertIn(f"form-action 'self' {DOMAIN}", csp)
         self.assertNotIn("unsafe-inline", csp)
         self.assertNotIn('style="', text)  # CSP でハッシュだけを許すので、属性の style は効かない
+        self.assertNotIn("{FAVICON}", text)  # 置き換え忘れがない
+        self.assertNotIn("{LOGO}", text)
+        self.assertIn(signup.FAVICON, text)
+        self.assertIn(signup.LOGO_SVG, text)  # 見出しのロゴ
+        self.assertIn('class="brand"', web.message_page("t", "m"))
+        self.assertIn("img-src data:", csp)  # タブのアイコン（data: の SVG）
 
     def test_authorize_and_logout_url(self):
         state, verifier, challenge = web.make_pkce()
@@ -171,6 +177,9 @@ class HttpTest(unittest.TestCase):
         self.assertIn('action="/app/login"', r.text)
         self.assertIn('action="/app/signup"', r.text)
         self.assertIn(f"form-action 'self' {DOMAIN}", r.headers["content-security-policy"])  # 転送先の Cognito も許す
+        self.assertIn('class="brand"', r.text)  # 片側にロゴの面
+        self.assertIn(signup.FAVICON, r.text)
+        self.assertIn("img-src data:", r.headers["content-security-policy"])
         self.connect.assert_not_called()  # Cookie がなければ DB を見ない
         self.c.cookies.set(web.SESSION_COOKIE, "AT")
         self.assertEqual(self.c.get("/app/welcome").headers["location"], "/app")  # ログイン済み

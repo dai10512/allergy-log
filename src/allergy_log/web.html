@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>症状と天気の記録</title>
-<link rel="icon" href="data:,">  <!-- favicon.ico を取りに来て 404 にならないように -->
+<link rel="icon" href="{FAVICON}">
 <style>
   :root {
     --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb; --soft: #eef0f3;
@@ -30,7 +30,8 @@
            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
            display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
            padding: calc(12px + env(safe-area-inset-top)) 0 12px; }
-  h1 { font-size: 19px; margin: 0; }
+  h1 { font-size: 19px; margin: 0; display: flex; align-items: center; gap: 8px; }
+  h1 .logo { width: 26px; height: 26px; flex: none; }
   h2 { font-size: 15px; margin: 0; }
   .seg { display: inline-flex; background: var(--soft); border-radius: 10px; padding: 3px; }
   .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px;
@@ -173,7 +174,7 @@
 <body>
 <main>
   <header>
-    <h1>症状と天気の記録</h1>
+    <h1>{LOGO}症状と天気の記録</h1>
     <div class="seg" role="group" aria-label="期間">
       <button data-period="month">今月</button>
       <button data-period="14">2週間</button>
