@@ -301,10 +301,13 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         return _html(text, csp=csp)
 
     def consent_html(error: str | None = None, status: int = 200) -> HTMLResponse:
-        text = signup.consent_page({}, error, action=CONSENT_PATH, button="同意してはじめる")
+        footer = (f'<p><small>同意しない場合は、ログアウトしてください。記録は作られません。</small></p>'
+                  f'<form method="post" action="{LOGOUT_PATH}"><button type="submit" class="sub">ログアウト</button></form>')
+        text = signup.consent_page({}, error, action=CONSENT_PATH, button="同意してはじめる",
+                                   title="利用規約への同意", footer=footer)
         return _html(text, status=status,
                      csp="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; "
-                         "form-action 'self'")
+                         f"form-action 'self' {s.login_domain}")  # ログアウトは Cognito へ転送する
 
     async def consent_get(request: Request) -> Response:
         go = await route_for(request)

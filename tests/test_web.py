@@ -206,7 +206,10 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn('action="/app/consent"', r.text)
         self.assertIn(signup.TERMS_VERSION, r.text)
-        self.assertIn("form-action 'self'", r.headers["content-security-policy"])
+        self.assertIn(f"form-action 'self' {DOMAIN}", r.headers["content-security-policy"])
+        self.assertIn("<h1>利用規約への同意</h1>", r.text)
+        self.assertIn('action="/app/logout"', r.text)
+        self.assertNotIn("何も登録されません", r.text)
         self.assertIn("frame-ancestors 'none'", r.headers["content-security-policy"])
 
     def consent_post(self, data, origin=ORIGIN):
@@ -252,6 +255,8 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r.status_code, 503)
         add.assert_not_called()
         conn.commit.assert_not_called()
+        self.assertEqual(r.headers["cache-control"], "no-store")
+        self.assertIn("frame-ancestors 'none'", r.headers["content-security-policy"])
 
     def test_db_down_is_503(self):
         self.consented_mock.side_effect = OSError("db down")
