@@ -192,7 +192,7 @@ class AccountStateTest(unittest.TestCase):
         delete.assert_called_once()
 
 
-class HttpTest(unittest.TestCase):
+class HttpBase(unittest.TestCase):
     def setUp(self):
         cs, self.d = settings()
         self.conn = FakeConn()
@@ -212,6 +212,12 @@ class HttpTest(unittest.TestCase):
                                          transport_security=transport_security(8766, cs.resource_url))
         self.c = TestClient(app, base_url=ORIGIN, follow_redirects=False)
 
+    def token(self, **form):
+        return self.c.post("/token", data={"grant_type": "authorization_code", "code": "c", "client_id": PUBLIC,
+                                           "redirect_uri": CALLBACK, "code_verifier": VERIFIER, **form})
+
+
+class HttpTest(HttpBase):
     def test_authorize_get(self):
         r = self.c.get("/authorize", params=PARAMS)
         self.assertEqual(r.status_code, 200)
@@ -266,10 +272,6 @@ class HttpTest(unittest.TestCase):
                                          headers={"origin": ORIGIN}).status_code, 400)  # check_authorize も効く
             add.assert_not_called()
         self.assertEqual(self.conn.commits, 0)
-
-    def token(self, **form):
-        return self.c.post("/token", data={"grant_type": "authorization_code", "code": "c", "client_id": PUBLIC,
-                                           "redirect_uri": CALLBACK, "code_verifier": VERIFIER, **form})
 
     def test_token_registers(self):
         with mock.patch.object(signup, "finish_login", return_value=signup.OK) as done:
@@ -364,6 +366,52 @@ class HttpTest(unittest.TestCase):
             r = self.c.get(path)
             self.assertEqual(r.status_code, 200)
             self.assertIn(signup.TERMS_VERSION, r.text)
+
+
+class ModeLoginFlowTest(HttpBase):
+    """mode=login の流れ：同意を飛ばして Cognito へ（pending なし）→ そのまま /token に来たときの3通り。"""
+
+    def run_flow(self, consented, registered_id):
+        """mode=login で /authorize → /token。本物の finish_login を通し、DB の層だけ偽物にする。"""
+        with mock.patch("allergy_log.repository.add_pending_consent") as add_pending, \
+             mock.patch("allergy_log.repository.take_pending_consent", return_value=None) as take, \
+             mock.patch("allergy_log.repository.consented_user_id", return_value=consented), \
+             mock.patch("allergy_log.repository.user_id_for_cognito_sub", return_value=registered_id), \
+             mock.patch("allergy_log.repository.ensure_user_for_sub") as ensure, \
+             mock.patch("allergy_log.repository.add_consent") as add_consent:
+            auth = self.c.post("/authorize", data={**PARAMS, "mode": "login"}, headers={"origin": ORIGIN})
+            self.assertEqual(auth.status_code, 303)
+            self.assertEqual(parse_qs(urlsplit(auth.headers["location"]).query)["identity_provider"], ["Google"])
+            add_pending.assert_not_called()  # pending_consents を書かない
+            r = self.token()
+        return r, take, ensure, add_consent
+
+    def assert_refused_without_writes(self, r, ensure, add_consent):
+        self.assertEqual((r.status_code, r.json()["error"]), (400, "invalid_grant"))
+        self.assertNotIn("AT", r.text)
+        ensure.assert_not_called()       # users を書かない
+        add_consent.assert_not_called()  # consents を書かない
+        self.assertEqual(self.conn.commits, 0)
+        self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/revoke")  # 渡さないトークンは取り消す
+
+    def test_unregistered_is_refused(self):
+        r, take, ensure, add_consent = self.run_flow(None, None)
+        self.assert_refused_without_writes(r, ensure, add_consent)
+        self.delete_login.assert_called_once_with("google_123")  # 同意していない人の Cognito のユーザーは消す
+
+    def test_old_version_only_is_refused(self):
+        r, take, ensure, add_consent = self.run_flow(None, 3)  # 前の版にだけ同意済み
+        self.assert_refused_without_writes(r, ensure, add_consent)
+        self.delete_login.assert_not_called()  # 登録済みの人のユーザーは消さない
+
+    def test_current_version_gets_token(self):
+        r, take, ensure, add_consent = self.run_flow(3, 3)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["access_token"], "AT")
+        ensure.assert_not_called()
+        add_consent.assert_not_called()
+        self.delete_login.assert_not_called()
+        self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/token")  # 取り消していない
 
 
 class ConsentGateTest(unittest.TestCase):

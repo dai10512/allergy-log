@@ -172,8 +172,8 @@
     <h2>はじめの一歩</h2>
     <p class="muted">症状は claude.ai で Claude に話して記録します。この画面は、記録を天気と並べて見るためのものです。</p>
     <ol>
-      <li>claude.ai の設定のコネクタで、カスタムコネクタを追加します。URL はこれです。
-        <div class="url"><code id="mcp-url"></code><button type="button" id="mcp-copy">コピー</button></div></li>
+      <li>claude.ai の設定のコネクタ（設定 → コネクタ）から、カスタムコネクタを追加します。URL はこれです。
+        <div class="url"><span>URL：</span><code id="mcp-url"></code><button type="button" id="mcp-copy" aria-label="接続用の URL をコピー">コピー</button><span id="mcp-copy-status" role="status" aria-live="polite"></span></div></li>
       <li>Claude に「住まいは〇〇市」と伝えます（天気を付けるため）。</li>
       <li>症状を話します。例：「目が少しかゆい、薬はまだ」</li>
     </ol>
@@ -541,15 +541,17 @@ async function load(period) {
 // はじめの一歩：コネクタの URL はこのサイトの origin から作る
 const mcpUrl = `${location.origin}/mcp`;
 document.getElementById("mcp-url").textContent = mcpUrl;
-document.getElementById("mcp-copy").addEventListener("click", async (ev) => {
-  const btn = ev.currentTarget;
+let copyTimer = null;
+document.getElementById("mcp-copy").addEventListener("click", async () => {
+  const status = document.getElementById("mcp-copy-status");
   try {
     await navigator.clipboard.writeText(mcpUrl);
-    btn.textContent = "コピーしました";
+    status.textContent = "コピーしました";
   } catch (e) {
-    btn.textContent = "コピーできません。長押しで選んでください";
+    status.textContent = "コピーできません。長押しで選んでください";
   }
-  setTimeout(() => { btn.textContent = "コピー"; }, 2500);
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { status.textContent = ""; }, 2500);
 });
 
 // AI に傾向を聞く（答えは textContent で入れる）
