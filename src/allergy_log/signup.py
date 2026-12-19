@@ -43,7 +43,7 @@ from .oauth_dcr import DcrSettings
 
 log = logging.getLogger(__name__)
 
-TERMS_VERSION = "2026-12-18"   # 利用規約・プライバシーポリシーの版。中身を変えたら上げる（全員にもう一度同意してもらう）
+TERMS_VERSION = "2026-12-19"   # 利用規約・プライバシーポリシーの版。中身を変えたら上げる（全員にもう一度同意してもらう）
 AUTHORIZE_PATH = "/authorize"
 TOKEN_PATH = "/token"
 TERMS_PATH = "/terms"
@@ -268,7 +268,7 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
 {hidden}<input type="hidden" name="mode" value="login">
 <button type="submit">Google でログイン</button>
 </form>
-<p><small>はじめての方は、下で同意してから進んでください（同意していないと、Claude での接続に失敗します）。</small></p></div>
+<p><small>はじめての方と、規約が新しくなったあとの方は、下で同意してから進んでください（同意していないと、Claude での接続に失敗します）。</small></p></div>
 <div class="section"><h2>はじめての方</h2>""" if login_section else ""
     end = "</div>" if login_section else ""
     return _page(title, f"""
@@ -278,6 +278,7 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
 <div class="box"><ul>
 <li>症状の記録（健康に関する情報）と、住まい・記録した場所の市区町村を預かります。</li>
 <li>記録は、あなたが使う Claude（claude.ai）から読み書きし、このサービスの記録のページでも見られます。Claude に渡った内容は Anthropic の規約に従って扱われます。</li>
+<li>記録のページで「AI に傾向を聞く」を押したときだけ、日ごとの集計を Amazon Bedrock（AWS）の Claude に渡します。</li>
 <li>ログインは Google アカウントだけです。メールアドレスとパスワードの登録はありません。</li>
 <li>記録はいつでも書き出し・削除でき、退会すると記録とアカウントを消します。</li>
 <li>医療の診断や助言ではありません。</li>
