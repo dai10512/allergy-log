@@ -11,10 +11,19 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from . import area as areas
-from . import repository, weather
+from . import pollen, repository, weather
 from .config import TZ, get_config, parse_jst
 
 MEDICATION_STATUSES = ("before", "after", "none", "unknown")
+RECORD_POLLEN_TIMEOUT_SEC = 8  # 記録のときの花粉の取得。claude.ai のツール呼び出しを長く待たせない
+_pollen_tried: set[tuple[int, object]] = set()  # 記録のときに取りに行った (area_id, 日)。空・失敗でも同じ日は1回だけ
+
+
+def _quiet_rollback(conn) -> None:
+    try:
+        conn.rollback()
+    except Exception:  # 接続が切れているなど。症状はコミット済みなので、ここで例外にしない
+        pass
 FUTURE_SLACK = timedelta(minutes=10)  # 時計のずれを見込んで、これくらい先までは「今」とみなす
 PAST_LIMIT = timedelta(days=365)      # これより古い時刻は、打ち間違い（年など）とみなして断る
 
@@ -95,6 +104,35 @@ def snapshot_for(latitude: float, longitude: float, recorded_at: datetime | None
     past = recorded_at is not None and (datetime.now(TZ) - recorded_at).total_seconds() > 1800
     return (weather.fetch_snapshot_at(latitude, longitude, recorded_at) if past
             else weather.fetch_snapshot(latitude, longitude))
+
+
+def pollen_for_record(conn, *, area_id: int | None, latitude: float | None, longitude: float | None,
+                      day, api_key: str | None, today=None) -> list[dict[str, Any]]:
+    """記録の場所・日の花粉（daily_pollen の行）。まだなく、その日が今日なら Google から取って貯める。
+
+    過去の日は API が返さないので、貯めてある分だけ。鍵がなければ取らない。
+    読み書き・取得に失敗しても例外にしない（症状はコミット済み。エラーを返すと、再送で記録が二重になる）。
+    """
+    if area_id is None:
+        return []
+    try:
+        have = repository.pollen_by_day(conn, [(area_id, day)]).get((area_id, day), [])
+    except Exception:  # 010 をまだ流していない DB など
+        _quiet_rollback(conn)
+        return []
+    if have or not api_key or latitude is None or longitude is None or day != (today or datetime.now(TZ).date()):
+        return have
+    if (area_id, day) in _pollen_tried:  # 取れなかった（対象外の地域・通信エラー）日に、記録のたびに待たせない
+        return []
+    _pollen_tried.add((area_id, day))
+    try:
+        rows = pollen.fetch_today(latitude, longitude, api_key, day, timeout=RECORD_POLLEN_TIMEOUT_SEC)
+        repository.upsert_daily_pollen(conn, area_id, rows)
+        conn.commit()
+    except Exception:  # 通信エラーなど。症状は残し、花粉だけあきらめる（夜の daily.py でもう一度取る）
+        _quiet_rollback(conn)
+        return []
+    return rows
 
 
 def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: float | None,

@@ -52,6 +52,17 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 3. 新しいイメージで `terraform apply`（ALB のルールも足される）
 4. claude.ai でつなぎ直し、同意画面で同意する（009 のあと、同意していない人は 401 になる。owner も1回だけ同意が要る）
 
+### 花粉（Google Pollen API）の鍵を渡す
+
+鍵は tfstate に残さないため、Secrets Manager の秘密を Terraform の外で作り、ARN だけを渡す。
+
+1. ✅ 秘密を作る（値は鍵の文字列そのまま）：`aws secretsmanager create-secret --name allergy-log/google-pollen-api-key --secret-string file://<鍵だけを書いたファイル>`（鍵をコマンドの履歴に残さない）
+2. `terraform.tfvars` に `pollen_api_key_secret_arn = "<1 の ARN>"` を書く
+3. ✅ 既存の DB に `010_daily_pollen.sql` を流す（上の「動いている DB に、あとから足した SQL を流す」と同じ手順。`--apply 010_daily_pollen.sql`）
+4. ✅ 新しいイメージで `terraform apply`（MCP サーバーと `job` のタスクに `GOOGLE_POLLEN_API_KEY` が渡り、実行ロールがこの秘密を読めるようになる）
+
+`pollen_api_key_secret_arn` が空なら、今までどおり花粉なし（天気だけ）。秘密を自分の KMS キーで暗号化するなら、実行ロールに `kms:Decrypt` も要る（既定のキーなら要らない）。
+
 ### 退会（`delete_my_account`）
 
 MCP サーバーのタスクには、タスクロール `<name>-ecs-task` を付ける。できるのは、このユーザープールの `cognito-idp:AdminDeleteUser` だけ（退会で、その人の Cognito のユーザーを消す。`src/allergy_log/account.py`）。新しいイメージ（`boto3` 入り）と一緒に `terraform apply` で足される。

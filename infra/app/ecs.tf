@@ -17,6 +17,11 @@ locals {
     { name = "POSTGRES_USER", valueFrom = "${local.db_secret}:username::" },
     { name = "POSTGRES_PASSWORD", valueFrom = "${local.db_secret}:password::" },
   ]
+  # 花粉（Google Pollen API）の鍵。秘密の ARN が空なら渡さない（アプリは花粉を取らず、天気だけ）
+  pollen_secrets = var.pollen_api_key_secret_arn == "" ? [] : [
+    { name = "GOOGLE_POLLEN_API_KEY", valueFrom = var.pollen_api_key_secret_arn },
+  ]
+  app_secrets = concat(local.db_secrets, local.pollen_secrets)
   log_configuration = {
     logDriver = "awslogs"
     options = {
@@ -66,7 +71,7 @@ resource "aws_iam_role_policy_attachment" "execution" {
 data "aws_iam_policy_document" "execution_secrets" {
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [local.db_secret]
+    resources = compact([local.db_secret, var.pollen_api_key_secret_arn])
   }
 }
 
@@ -134,7 +139,7 @@ resource "aws_ecs_task_definition" "mcp" {
       { name = "COGNITO_LOGIN_DOMAIN", value = var.cognito_login_domain },
       { name = "MCP_REDIRECT_URIS", value = join(",", var.redirect_uris) },
     ])
-    secrets          = local.db_secrets
+    secrets          = local.app_secrets
     logConfiguration = local.log_configuration
   }])
 }
@@ -190,7 +195,7 @@ resource "aws_ecs_task_definition" "job" {
     readonlyRootFilesystem = true
     command                = ["python", "-m", "allergy_log.daily"]
     environment            = local.db_environment
-    secrets                = local.db_secrets
+    secrets                = local.app_secrets
     logConfiguration       = local.log_configuration
   }])
 }

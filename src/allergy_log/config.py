@@ -49,6 +49,8 @@ class Config:
     # 記録を読み書きする人（users.id）。None なら、users が1人だけのときその人（repository.resolve_user_id）
     # 段階4（認証）からは、MCP の HTTP ではログインした人を使う。ここは CLI・ダッシュボード・stdio 用
     user_id: int | None = None
+    # Google Pollen API の鍵（GOOGLE_POLLEN_API_KEY）。None なら花粉は取らない（天気だけ）
+    pollen_api_key: str | None = None
 
 
 def parse_location(lat: str | None, lon: str | None) -> tuple[float | None, float | None]:
@@ -102,4 +104,5 @@ def get_config() -> Config:
         latitude=latitude,
         longitude=longitude,
         user_id=parse_user_id(os.environ.get("ALLERGY_LOG_USER_ID")),
+        pollen_api_key=(os.environ.get("GOOGLE_POLLEN_API_KEY") or "").strip() or None,
     )

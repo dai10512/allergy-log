@@ -104,7 +104,7 @@ ORDER BY d.day
 # day は日本時間の日付（画面で「今日の記録か」を見分けるのに使う）
 RECENT_SQL = """
 SELECT id, recorded_at, (recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, levels, max_level, medication_status, note,
-       place, weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5
+       place, area_id, weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5
 FROM symptom_with_weather
 WHERE user_id = %(user_id)s
 ORDER BY recorded_at DESC

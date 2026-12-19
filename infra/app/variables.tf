@@ -109,3 +109,14 @@ variable "log_retention_days" {
   type        = number
   default     = 30
 }
+
+variable "pollen_api_key_secret_arn" {
+  description = "Google Pollen API の鍵を入れた Secrets Manager の秘密の ARN（値は鍵の文字列そのまま）。空なら花粉を取らない。鍵を tfstate に残さないため、秘密は Terraform の外で作る"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.pollen_api_key_secret_arn == "" || can(regex("^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+-[A-Za-z0-9]{6}$", var.pollen_api_key_secret_arn))
+    error_message = "pollen_api_key_secret_arn は空か、Secrets Manager の秘密の完全な ARN（末尾に -xxxxxx が付く）にする"
+  }
+}
