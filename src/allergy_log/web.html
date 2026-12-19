@@ -304,7 +304,7 @@ function renderTrend() {
 }
 
 function renderTiles(sym) {
-  const recs = current.records.filter((r) => recLevel(r, sym) != null);
+  const recs = current.records.filter((r) => !sym || recLevel(r, sym) != null);  // 症状で絞らないときは、値なしだけの記録も数える
   const days = current.daily.filter((d) => dayLevel(d, sym) != null);
   const any = days.filter((d) => dayLevel(d, sym) >= 1).length;
   const severe = days.filter((d) => dayLevel(d, sym) === 2).length;
@@ -315,7 +315,7 @@ function renderTiles(sym) {
   document.getElementById("tiles").replaceChildren(
     tile("記録", recs.length, "件", `${current.days} 日のうち ${days.length} 日`),
     tile("症状が出た日", any, "日", days.length ? `記録した日の ${Math.round(any / days.length * 100)}%` : null),
-    tile("ひどかった日", severe, "日", days.length ? `記録した日の ${Math.round(severe / days.length * 100)}%` : null),
+    tile("つらかった日", severe, "日", days.length ? `記録した日の ${Math.round(severe / days.length * 100)}%` : null),
     tile("症状なしの日", days.length - any, "日", null));
 }
 
@@ -483,7 +483,7 @@ const PAGE = 30;
 let recShown = PAGE;
 function renderRecords() {
   const sym = document.getElementById("rec-sym").value, severe = document.getElementById("rec-severe").checked;
-  const rows = current.records.filter((r) => { const lv = recLevel(r, sym); return lv != null && (!severe || lv === 2); });
+  const rows = current.records.filter((r) => { const lv = recLevel(r, sym); return (!sym || lv != null) && (!severe || lv === 2); });
   document.getElementById("rec-count").textContent =
     `${rows.length} 件${current.records_truncated ? "（新しい 1000 件まで）" : ""}`;
   const out = [];

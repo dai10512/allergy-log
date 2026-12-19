@@ -354,7 +354,7 @@ function showPreview(p) {
     const faces = h("span", { className: "faces", role: "group", "aria-label": n });
     [...FACE, "—"].forEach((f, i) => {
       const lv = i < FACE.length ? i : NA;  // 最後の「—」は値なし（分からない・参考にしない）
-      const b = h("button", { type: "button", textContent: f, title: `${lv === NA ? NA_TEXT : LEVEL[lv]}（もう一度押すと外す）` });
+      const b = h("button", { type: "button", textContent: f, "aria-label": lv === NA ? NA_TEXT : LEVEL[lv], title: `${lv === NA ? NA_TEXT : LEVEL[lv]}（もう一度押すと外す）` });
       b.style.color = levelColor(lv === NA ? null : lv);
       b.setAttribute("aria-pressed", state[n] === lv);
       b.addEventListener("click", () => {
