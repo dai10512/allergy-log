@@ -125,6 +125,39 @@ class CompleteLoginTest(unittest.TestCase):
         ensure.assert_not_called()
 
 
+class AccountStateTest(unittest.TestCase):
+    def state(self, consented, user_id):
+        with mock.patch("allergy_log.repository.consented_user_id", return_value=consented), \
+             mock.patch("allergy_log.repository.user_id_for_cognito_sub", return_value=user_id):
+            return signup.account_state(FakeConn(), SUB)
+
+    def test_states(self):
+        self.assertEqual(self.state(3, 3), signup.OK)
+        self.assertEqual(self.state(None, 3), signup.RECONSENT)       # 前の版にしか同意していない
+        self.assertEqual(self.state(None, None), signup.UNREGISTERED)  # 未登録・退会済み
+
+    def test_finish_login(self):
+        conn = FakeConn()
+        with mock.patch.object(signup, "complete_login", return_value=True):
+            self.assertEqual(signup.finish_login(conn, SUB, CHALLENGE), signup.OK)
+        with mock.patch.object(signup, "complete_login", return_value=False), \
+             mock.patch.object(signup, "account_state", return_value=signup.UNREGISTERED) as state:
+            self.assertEqual(signup.finish_login(conn, SUB, None), signup.UNREGISTERED)
+        state.assert_called_once_with(conn, SUB, signup.TERMS_VERSION)
+
+    def test_delete_unregistered_login(self):
+        delete = mock.Mock()
+        signup.delete_unregistered_login(delete, {"username": "google_1", "sub": SUB})
+        delete.assert_called_once_with("google_1")
+        with self.assertLogs("allergy_log.signup", "WARNING") as logs:
+            signup.delete_unregistered_login(None, {"username": "google_1"})       # 消す仕組みがない
+            signup.delete_unregistered_login(delete, {"sub": SUB})                   # username がない
+            signup.delete_unregistered_login(mock.Mock(side_effect=OSError("x")), {"username": "google_1"})
+        self.assertEqual(len(logs.output), 3)
+        self.assertFalse(any("google_1" in line for line in logs.output))  # username はログに出さない
+        delete.assert_called_once()
+
+
 class HttpTest(unittest.TestCase):
     def setUp(self):
         cs, self.d = settings()
@@ -132,13 +165,15 @@ class HttpTest(unittest.TestCase):
         self.post = mock.Mock(return_value=(200, json.dumps({"access_token": "AT", "refresh_token": "RT",
                                                              "id_token": "IT"}).encode(), "application/json"))
         verifier = CognitoTokenVerifier(cs, lambda _: None, signing_key=lambda _: None)
-        verifier.decode = mock.Mock(return_value={"sub": SUB})
+        verifier.decode = mock.Mock(return_value={"sub": SUB, "username": "google_123"})
+        self.delete_login = mock.Mock()
         patches = [mock.patch("allergy_log.mcp_server._connect", return_value=self.conn),
                    mock.patch.object(signup, "post_cognito", self.post)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        server = create_server(auth=auth_settings(cs, self.d), token_verifier=verifier, dcr=self.d)
+        server = create_server(auth=auth_settings(cs, self.d), token_verifier=verifier, dcr=self.d,
+                               delete_login=self.delete_login)
         app = server.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
                                          transport_security=transport_security(8766, cs.resource_url))
         self.c = TestClient(app, base_url=ORIGIN, follow_redirects=False)
@@ -178,18 +213,19 @@ class HttpTest(unittest.TestCase):
                                            "redirect_uri": CALLBACK, "code_verifier": VERIFIER, **form})
 
     def test_token_registers(self):
-        with mock.patch.object(signup, "complete_login", return_value=True) as done:
+        with mock.patch.object(signup, "finish_login", return_value=signup.OK) as done:
             r = self.token()
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["access_token"], "AT")
         self.assertEqual(r.headers["cache-control"], "no-store")
         done.assert_called_once_with(self.conn, SUB, CHALLENGE)
+        self.delete_login.assert_not_called()
         url, body, _ = self.post.call_args.args
         self.assertEqual(url, f"{DOMAIN}/oauth2/token")
         self.assertIn(b"code_verifier=" + VERIFIER.encode(), body)  # 本文はそのまま渡す
 
     def test_token_refused_and_revoked(self):
-        with mock.patch.object(signup, "complete_login", return_value=False):
+        with mock.patch.object(signup, "finish_login", return_value=signup.RECONSENT):
             r = self.token()
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["error"], "invalid_grant")
@@ -197,6 +233,19 @@ class HttpTest(unittest.TestCase):
         url, body, _ = self.post.call_args.args
         self.assertEqual(url, f"{DOMAIN}/oauth2/revoke")
         self.assertEqual(parse_qs(body.decode()), {"token": ["RT"], "client_id": [PUBLIC]})
+        self.delete_login.assert_not_called()  # 登録済みの人の Cognito のユーザーは消さない
+
+    def test_token_unregistered_deletes_login(self):
+        with mock.patch.object(signup, "finish_login", return_value=signup.UNREGISTERED):
+            r = self.token()
+        self.assertEqual(r.json()["error"], "invalid_grant")
+        self.delete_login.assert_called_once_with("google_123")  # 同意していない人のメールを Cognito に残さない
+        self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/revoke")
+
+    def test_refresh_unregistered_keeps_login(self):
+        with mock.patch.object(signup, "account_state", return_value=signup.UNREGISTERED):
+            self.assertEqual(self.token(grant_type="refresh_token", refresh_token="RT").json()["error"], "invalid_grant")
+        self.delete_login.assert_not_called()  # 消すのは、ログインした直後（認可コード）だけ
 
     def test_token_broken_response(self):
         self.post.return_value = (200, b"not json", "application/json")
@@ -208,11 +257,11 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/token")  # 取り消すトークンがなければ revoke しない
 
     def test_refresh_checks_consent(self):
-        with mock.patch("allergy_log.repository.consented_user_id", return_value=3) as seen:
+        with mock.patch.object(signup, "account_state", return_value=signup.OK) as seen:
             self.assertEqual(self.token(grant_type="refresh_token", refresh_token="RT").status_code, 200)
-        seen.assert_called_once_with(self.conn, SUB, signup.TERMS_VERSION)
+        seen.assert_called_once_with(self.conn, SUB)
         self.post.return_value = (200, b'{"access_token":"AT","id_token":"IT"}', "application/json")
-        with mock.patch("allergy_log.repository.consented_user_id", return_value=None):
+        with mock.patch.object(signup, "account_state", return_value=signup.RECONSENT):
             r = self.token(grant_type="refresh_token", refresh_token="OLD")
         self.assertEqual((r.status_code, r.json()["error"]), (400, "invalid_grant"))
         url, body, _ = self.post.call_args.args
