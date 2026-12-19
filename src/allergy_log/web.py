@@ -77,7 +77,7 @@ LIMIT %(limit)s
 """
 
 # 期間に関係なく、記録が1件でもあるか
-ANY_RECORD_SQL = "SELECT EXISTS (SELECT 1 FROM symptom_with_weather WHERE user_id = %(user_id)s) AS found"
+ANY_RECORD_SQL = "SELECT EXISTS (SELECT 1 FROM symptom_logs WHERE user_id = %(user_id)s) AS found"
 
 
 @dataclass(frozen=True)
