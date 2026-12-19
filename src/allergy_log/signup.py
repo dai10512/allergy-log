@@ -151,7 +151,9 @@ a{{color:#0969da}}small{{color:#59636e}}
 </style></head><body><main>{body}</main></body></html>"""
 
 
-def consent_page(params: Mapping[str, str], error: str | None = None) -> str:
+def consent_page(params: Mapping[str, str], error: str | None = None, action: str = AUTHORIZE_PATH,
+                 button: str = "同意して Google でログイン") -> str:
+    """同意画面。claude.ai からの入口（POST /authorize）と、記録のページ（POST /app/consent）で使う。"""
     hidden = "".join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(v)}">' for k, v in params.items())
     err = f'<p class="err">{html.escape(error)}</p>' if error else ""
     return _page("allergy-log にログイン", f"""
@@ -167,10 +169,10 @@ def consent_page(params: Mapping[str, str], error: str | None = None) -> str:
 </ul></div>
 <p>くわしくは <a href="{TERMS_PATH}" target="_blank" rel="noopener">利用規約</a> と
 <a href="{PRIVACY_PATH}" target="_blank" rel="noopener">プライバシーポリシー</a>（{TERMS_VERSION} 版）をご覧ください。</p>
-<form method="post" action="{AUTHORIZE_PATH}">
+<form method="post" action="{html.escape(action)}">
 {hidden}<input type="hidden" name="terms_version" value="{TERMS_VERSION}">
 <label><input type="checkbox" name="agree" value="yes" required> 利用規約とプライバシーポリシーに同意し、健康に関する情報を預けることに同意します</label>
-<button type="submit">同意して Google でログイン</button>
+<button type="submit">{html.escape(button)}</button>
 </form>
 <p><small>同意しない場合は、この画面を閉じてください。何も登録されません。</small></p>""")
 

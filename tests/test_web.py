@@ -175,13 +175,77 @@ class HttpTest(unittest.TestCase):
         state = self.login_cookie()
         self.assertEqual(self.c.get("/app/callback", params={"code": "CODE", "state": state}).status_code, 502)
 
-    def test_callback_not_consented(self):
+    def test_callback_not_consented_goes_to_consent(self):
         self.consented_mock.return_value = None
         state = self.login_cookie()
         r = self.c.get("/app/callback", params={"code": "CODE", "state": state})
-        self.assertEqual(r.status_code, 403)
-        self.assertIn("まだ登録されていません", r.text)
-        self.assertFalse(any(c.startswith(web.SESSION_COOKIE + "=AT") for c in r.headers.get_list("set-cookie")))
+        self.assertEqual((r.status_code, r.headers["location"]), (303, "/app/consent"))
+        self.assertTrue(any(c.startswith(web.SESSION_COOKIE + "=AT") for c in r.headers.get_list("set-cookie")))
+
+    def test_callback_token_rejected(self):
+        self.post.return_value = (200, b'{"access_token": "other"}', "application/json")
+        state = self.login_cookie()
+        r = self.c.get("/app/callback", params={"code": "CODE", "state": state})
+        self.assertEqual(r.status_code, 502)
+        self.assertFalse(any(c.startswith(web.SESSION_COOKIE + "=") and "=\"\"" not in c
+                             for c in r.headers.get_list("set-cookie")))
+
+    def test_page_not_consented_goes_to_consent(self):
+        self.consented_mock.return_value = None
+        self.c.cookies.set(web.SESSION_COOKIE, "AT")
+        r = self.c.get("/app")
+        self.assertEqual((r.status_code, r.headers["location"]), (303, "/app/consent"))
+        self.assertEqual(self.c.get("/app/api/summary").status_code, 401)  # 同意するまで記録は見えない
+
+    def test_consent_get(self):
+        self.assertEqual(self.c.get("/app/consent").headers["location"], "/app/login")  # ログインがまだ
+        self.c.cookies.set(web.SESSION_COOKIE, "AT")
+        self.assertEqual(self.c.get("/app/consent").headers["location"], "/app")      # 同意済み
+        self.consented_mock.return_value = None
+        r = self.c.get("/app/consent")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('action="/app/consent"', r.text)
+        self.assertIn(signup.TERMS_VERSION, r.text)
+        self.assertIn("form-action 'self'", r.headers["content-security-policy"])
+        self.assertIn("frame-ancestors 'none'", r.headers["content-security-policy"])
+
+    def consent_post(self, data, origin=ORIGIN):
+        headers = {"Origin": origin} if origin else {}
+        return self.c.post("/app/consent", data=data, headers=headers)
+
+    def test_consent_post_saves(self):
+        self.consented_mock.return_value = None
+        self.c.cookies.set(web.SESSION_COOKIE, "AT")
+        conn = mock.MagicMock()
+        conn.__enter__.return_value = conn
+        self.connect.side_effect = lambda: conn
+        with mock.patch.object(web.repository, "ensure_user_for_sub", return_value=9) as ensure, \
+                mock.patch.object(web.repository, "add_consent") as add:
+            r = self.consent_post({"agree": "yes", "terms_version": signup.TERMS_VERSION})
+        self.assertEqual((r.status_code, r.headers["location"]), (303, "/app"))
+        ensure.assert_called_once_with(conn, SUB)
+        add.assert_called_once_with(conn, 9, signup.TERMS_VERSION)
+        conn.commit.assert_called_once()
+
+    def test_consent_post_refuses(self):
+        self.consented_mock.return_value = None
+        ok = {"agree": "yes", "terms_version": signup.TERMS_VERSION}
+        with mock.patch.object(web.repository, "add_consent") as add:
+            self.assertEqual(self.consent_post(ok).headers["location"], "/app/login")  # ログインがまだ
+            self.c.cookies.set(web.SESSION_COOKIE, "AT")
+            self.assertEqual(self.consent_post(ok, origin=None).status_code, 403)
+            self.assertEqual(self.consent_post(ok, origin="https://evil.example").status_code, 403)
+            self.assertEqual(self.consent_post({"terms_version": signup.TERMS_VERSION}).status_code, 400)
+            self.assertEqual(self.consent_post({"agree": "yes", "terms_version": "2000-01-01"}).status_code, 409)
+            self.assertEqual(self.consent_post({**ok, "x": "a" * 20000}).status_code, 400)
+        add.assert_not_called()
+
+    def test_consent_post_db_failure(self):
+        self.consented_mock.return_value = None
+        self.c.cookies.set(web.SESSION_COOKIE, "AT")
+        self.connect.side_effect = [FakeConn(), OSError("db down")]
+        r = self.consent_post({"agree": "yes", "terms_version": signup.TERMS_VERSION})
+        self.assertEqual(r.status_code, 503)
 
     def test_logout_checks_origin(self):
         self.assertEqual(self.c.post("/app/logout").status_code, 403)
