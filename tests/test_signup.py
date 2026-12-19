@@ -84,6 +84,24 @@ class PureTest(unittest.TestCase):
         self.assertNotIn('st<>"x', page)
         self.assertIn(signup.TERMS_VERSION, page)
 
+    def test_consent_page_two_sections_only_for_claude_entry(self):
+        two = signup.consent_page(PARAMS, login_section=True)
+        self.assertIn("登録済みの方", two)
+        self.assertIn("はじめての方", two)
+        self.assertIn('name="mode" value="login"', two)
+        self.assertEqual(two.count("<form"), 2)
+        self.assertIn("同意して Google でログイン", two)
+        self.assertLess(two.index("登録済みの方"), two.index("はじめての方"))
+        self.assertNotIn("style=", two.split("</style>", 1)[1])
+        self.assertNotIn("onclick", two)
+        # 記録のページ（/app/consent など）は、これまでどおり1つのフォームだけ
+        one = signup.consent_page({}, action="/app/consent", button="同意して続ける")
+        for text in ("登録済みの方", "はじめての方", 'name="mode"'):
+            self.assertNotIn(text, one)
+        self.assertEqual(one.count("<form"), 1)
+        self.assertIn('action="/app/consent"', one)
+        self.assertIn('name="agree"', one)
+
     def test_document_pages(self):
         for name in ("terms", "privacy"):
             page = signup.document_page(name)
@@ -224,6 +242,30 @@ class HttpTest(unittest.TestCase):
                 with self.subTest(over=over, headers=headers):
                     self.assertEqual(self.c.post("/authorize", data={**form, **over}, headers=headers).status_code, status)
             add.assert_not_called()
+
+    def test_authorize_get_has_two_sections(self):
+        r = self.c.get("/authorize", params=PARAMS)
+        self.assertIn("登録済みの方", r.text)
+        self.assertIn("はじめての方", r.text)
+        self.assertIn('name="mode" value="login"', r.text)
+
+    def test_authorize_post_login_mode(self):
+        form = {**PARAMS, "mode": "login"}  # agree・terms_version なし
+        with mock.patch("allergy_log.repository.add_pending_consent") as add:
+            r = self.c.post("/authorize", data=form, headers={"origin": ORIGIN})
+            self.assertEqual(r.status_code, 303)
+            q = parse_qs(urlsplit(r.headers["location"]).query)
+            self.assertEqual(q["identity_provider"], ["Google"])
+            self.assertEqual(q["state"], [PARAMS["state"]])
+            self.assertNotIn("mode", q)
+            for headers, status in (({"origin": "https://evil.example"}, 403), ({"origin": "null"}, 403),
+                                    ({"sec-fetch-site": "cross-site"}, 403)):
+                with self.subTest(headers=headers):
+                    self.assertEqual(self.c.post("/authorize", data=form, headers=headers).status_code, status)
+            self.assertEqual(self.c.post("/authorize", data={**form, "client_id": "x"},
+                                         headers={"origin": ORIGIN}).status_code, 400)  # check_authorize も効く
+            add.assert_not_called()
+        self.assertEqual(self.conn.commits, 0)
 
     def token(self, **form):
         return self.c.post("/token", data={"grant_type": "authorization_code", "code": "c", "client_id": PUBLIC,
