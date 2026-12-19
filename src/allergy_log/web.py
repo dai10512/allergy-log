@@ -204,7 +204,7 @@ def welcome_page() -> str:
 <div class="section"><h2>登録済みの方</h2>
 <form method="get" action="{LOGIN_PATH}"><button type="submit">Google でログイン</button></form></div>
 <div class="section"><h2>はじめての方</h2>
-<form method="get" action="{SIGNUP_PATH}"><button type="submit" class="sub">新規登録（利用規約の確認へ）</button></form>
+<form method="get" action="{SIGNUP_PATH}"><button type="submit" class="sub">新規登録</button></form>
 <p><small>Google でログインする前に、利用規約とプライバシーポリシーへの同意をお願いしています。
 登録していない Google アカウントでログインしても、登録はされません。</small></p></div>
 <p class="links"><small><a href="{signup.TERMS_PATH}">利用規約</a> ・ <a href="{signup.PRIVACY_PATH}">プライバシーポリシー</a></small></p>""", brand=True)
