@@ -374,6 +374,7 @@ Cognito は動的クライアント登録（DCR）に対応していないので
 | ✅ 今の版に同意済み | `/app` |
 | 🟡 登録済みで、前の版にしか同意していない | `/app/consent` |
 | ❌ 未登録（新規登録を通らずにログインした・退会済み） | できたばかりの Cognito のユーザーを消し、「まだ登録されていません」と新規登録へ案内（Cookie は入れない） |
+| ⚠️ DB に繋がらない | 503。Cognito のユーザーは消さない（claude.ai の `/token` も同じ） |
 
 - Cognito には Google での登録を前もって断る仕組みがないので、未登録の人のユーザーは、できた直後に消す（`cognito-idp:AdminDeleteUser`。退会と同じ権限）。claude.ai の `/token` でも、同意と結び付かない初めての人は同じく消す
 - アクセストークンは `__Host-al_session`（HttpOnly・Secure・SameSite=Lax）に入れる。サーバーには何も残さず、毎回 JWKS で確かめる。切れた・未登録になった（退会した）ら Cookie を消してログイン画面へ

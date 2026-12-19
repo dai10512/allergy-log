@@ -242,6 +242,12 @@ class HttpTest(unittest.TestCase):
         self.delete_login.assert_called_once_with("google_123")  # 同意していない人のメールを Cognito に残さない
         self.assertEqual(self.post.call_args.args[0], f"{DOMAIN}/oauth2/revoke")
 
+    def test_token_db_failure_does_not_delete(self):
+        with mock.patch.object(signup, "finish_login", side_effect=OSError("db down")):
+            r = self.token()
+        self.assertEqual(r.json()["error"], "invalid_grant")
+        self.delete_login.assert_not_called()  # DB が落ちても、消さない
+
     def test_refresh_unregistered_keeps_login(self):
         with mock.patch.object(signup, "account_state", return_value=signup.UNREGISTERED):
             self.assertEqual(self.token(grant_type="refresh_token", refresh_token="RT").json()["error"], "invalid_grant")

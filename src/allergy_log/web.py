@@ -326,7 +326,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         return _html(text, csp=csp)
 
     form_csp = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; "
-                f"form-action 'self' {s.login_domain}")  # 新規登録とログアウトは Cognito へ転送する
+                f"form-action 'self' {s.login_domain}")  # ログイン・新規登録・ログアウトは Cognito へ転送する
 
     async def welcome(request: Request) -> Response:
         if request.cookies.get(SESSION_COOKIE):  # ログイン済みなら、そのまま行き先へ
@@ -335,8 +335,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
                 return go
             if go != WELCOME_PATH:
                 return redirect(go or APP_PATH)
-        resp = _html(welcome_page(), csp="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
-                                         "base-uri 'none'; form-action 'self'")
+        resp = _html(welcome_page(), csp=form_csp)  # ログインは /app/login から Cognito へ転送する
         _clear_cookie(resp, SESSION_COOKIE)
         return resp
 

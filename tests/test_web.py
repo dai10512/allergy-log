@@ -162,7 +162,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn('action="/app/login"', r.text)
         self.assertIn('action="/app/signup"', r.text)
-        self.assertIn("form-action 'self'", r.headers["content-security-policy"])
+        self.assertIn(f"form-action 'self' {DOMAIN}", r.headers["content-security-policy"])  # 転送先の Cognito も許す
         self.connect.assert_not_called()  # Cookie がなければ DB を見ない
         self.c.cookies.set(web.SESSION_COOKIE, "AT")
         self.assertEqual(self.c.get("/app/welcome").headers["location"], "/app")  # ログイン済み
@@ -380,6 +380,14 @@ class HttpTest(unittest.TestCase):
         state = self.login_cookie()
         self.assertEqual(self.callback(state).status_code, 503)
         self.delete_login.assert_not_called()  # DB が落ちていても、消さない
+
+    def test_callback_db_failure_does_not_delete(self):
+        state = self.login_cookie()
+        self.take_mock.side_effect = OSError("db down")
+        r = self.callback(state)
+        self.assertEqual(r.status_code, 503)
+        self.assertFalse(self.session_set(r))
+        self.delete_login.assert_not_called()
 
     def test_consent_get_expired_token(self):
         self.c.cookies.set(web.SESSION_COOKIE, "expired")
