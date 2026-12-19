@@ -208,7 +208,7 @@ function renderToday(data) {
       chip.style.background = `color-mix(in srgb, ${levelColor(lv)} 16%, transparent)`;
       chips.append(chip);
     }
-    const tm = new Date(latest.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+    const tm = new Date(latest.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
     sym.append(chips, h("div", { className: "muted", textContent: [`${tm} の記録`, latest.place, MED[latest.medication_status]].filter(Boolean).join("・") }),
                latest.note ? h("div", { className: "note", textContent: latest.note }) : null);
   } else {
@@ -294,7 +294,7 @@ function renderRecent(data) {
   const rows = data.recent.filter((r) => r !== shownToday).slice(0, 3);  // 今日のカードと同じものは出さない
   document.getElementById("recent-card").hidden = rows.length === 0;
   document.getElementById("recent").replaceChildren(...rows.map((r) => {
-    const when = new Date(r.recorded_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const when = new Date(r.recorded_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
     const lv = Object.entries(r.levels || {}).map(([k, v]) => `${k}：${LEVEL[v]}`).join("　");
     const wx = [r.weather_text, r.wind_dir_16 && `${r.wind_dir_16}の風 ${fmt(r.wind_speed)}m/s`, r.humidity != null && `湿度${fmt(r.humidity, 0)}%`].filter(Boolean).join("・");
     return h("div", { className: "rec" },

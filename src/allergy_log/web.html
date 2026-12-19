@@ -497,7 +497,7 @@ const statusEl = document.getElementById("status");
 async function load(period) {
   currentPeriod = period;
   document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
-  statusEl.removeAttribute("role");
+  statusEl.setAttribute("aria-live", "polite");
   statusEl.textContent = "読み込み中…";
   try {
     const res = await fetch(`/app/api/summary?period=${encodeURIComponent(period)}`, { credentials: "same-origin" });
@@ -506,7 +506,7 @@ async function load(period) {
     if (!res.ok) throw new Error(data.error || res.statusText);
     current = data;
   } catch (e) {
-    statusEl.setAttribute("role", "alert");
+    statusEl.setAttribute("aria-live", "assertive");  // 失敗だけはすぐ読み上げる
     statusEl.textContent = "読み込めませんでした。時間をおいて開き直してください。";
     return;
   }

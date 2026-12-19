@@ -268,8 +268,8 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
 <li>記録はいつでも書き出し・削除でき、退会すると記録とアカウントを消します。</li>
 <li>医療の診断や助言ではありません。</li>
 </ul></div>
-<p>くわしくは <a href="{TERMS_PATH}" target="_blank" rel="noopener">利用規約</a><small>（別タブで開きます）</small> と
-<a href="{PRIVACY_PATH}" target="_blank" rel="noopener">プライバシーポリシー</a><small>（別タブで開きます）</small>（{TERMS_VERSION} 版）をご覧ください。</p>
+<p>くわしくは <a href="{TERMS_PATH}" target="_blank" rel="noopener">利用規約<small>（別タブで開きます）</small></a> と
+<a href="{PRIVACY_PATH}" target="_blank" rel="noopener">プライバシーポリシー<small>（別タブで開きます）</small></a>（{TERMS_VERSION} 版）をご覧ください。</p>
 <form method="post" action="{html.escape(action)}">
 {hidden}<input type="hidden" name="terms_version" value="{TERMS_VERSION}">
 <label><input type="checkbox" name="agree" value="yes" required> 利用規約とプライバシーポリシーに同意し、健康に関する情報を預けることに同意します</label>
