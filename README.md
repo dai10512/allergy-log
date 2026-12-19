@@ -193,6 +193,8 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回）。最後に `refetch.py` で天気のない記録も埋める | `weather.py`・`repository.py`・`refetch.py` |
 | `refetch.py` | 記録のときに天気が取れなかった記録を拾い、記録の時刻と場所で取り直す（90日前まで） | `record.py`・`repository.py` |
 | `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |
+| `web.py` / `web.html` | ブラウザで見る記録のページ（`/app`）。Cognito（Google）でログインした本人の、記録の一覧と傾向（下の「ブラウザで見る記録のページ」） | `dashboard.py`・`repository.py`・starlette |
+| `demo.py` | 画面の見本用に、作り物の記録・天気・花粉を手元の空の DB に入れる | `repository.py` |
 | `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `record.py`・`dashboard.py`・mcp |
 | `lambda_handler.py` | Lambda に載せるときの入り口の見本（今は使わない） | `record.py` |
 
@@ -347,6 +349,60 @@ Cognito は動的クライアント登録（DCR）に対応していないので
 | `MCP_REDIRECT_URIS` | `https://claude.ai/api/mcp/auth_callback` | 任意。受け付ける戻り先（カンマ区切り）。Cognito のアプリクライアントのコールバック URL と同じにする |
 
 - AWS・Google 側の用意（ユーザープール・Google の OAuth クライアントなど）は [`docs/TODO.md`](docs/TODO.md) の段階4にまとめている
+
+### ブラウザで見る記録のページ（`/app`。`src/allergy_log/web.py`）
+
+ブラウザで開き、Google でログインすると、自分の記録だけが見られる1枚のページ。中身は2つだけ（記録の入力・直し・削除は Claude から）。
+
+- 傾向：期間（今月・2週間・30日・90日）の記録の数、毎日の推移（症状・PM2.5・気温・湿度・風速・花粉を日付の軸をそろえて縦に並べ、指した日の値を1行に出す）、天気ごとの症状の重さ（低い・中くらい・高いの3つに分けた平均）
+- 記録の一覧：記録ごとに、症状と段階・薬・メモと、記録したときの天気（気温・湿度・風・PM2.5）と花粉。症状でしぼる・ひどいだけ
+
+ログイン（認可コード + PKCE。シークレットのない Web 用のアプリクライアント）:
+
+1. `GET /app/login` → Cognito（Google）→ `GET /app/callback` で state を確かめ、トークンを取る
+2. 今の版の規約に同意した人なら、アクセストークンを `__Host-al_session`（HttpOnly・Secure・SameSite=Lax）に入れる。サーバーには何も残さず、毎回 JWKS で確かめる。切れたらログインし直し
+3. 同意していない人（Claude からつないだことがない人）は 403。このページからは登録しない
+4. `POST /app/logout`（Origin を確かめる）→ Cognito のログアウト → `/app/signed-out`
+
+- Web 用のクライアントのスコープは `openid` だけ。`COGNITO_CLIENT_IDS` に入れないので、このトークンでは `/mcp` を使えない（ページの側も Web 用のクライアントのトークンしか受け付けない）
+- CSP は、ページの `<script>`・`<style>` のハッシュだけを許す（`web.html` の `<script>`・`<style>` は1つずつにし、`style=""` を使わない）
+
+| 名前 | 例 | 中身 |
+|---|---|---|
+| `COGNITO_WEB_CLIENT_ID` | `5e6f7a...` | Web 用のアプリクライアントの ID（`infra/cognito` の `cognito_web_client_id`。`web_origin` を入れると作る）。空なら `/app` を出さない。`COGNITO_PUBLIC_CLIENT_ID`・`COGNITO_LOGIN_DOMAIN` も要る |
+
+AWS 側（CloudFront のドメインは infra/app で決まるので、2回に分ける）:
+
+1. `infra/app` を `cognito_web_client_id` が空のまま apply し、CloudFront のドメインを確かめる
+2. `infra/cognito` に `web_origin`（例：`https://dxxxx.cloudfront.net`）を入れて apply し、`cognito_web_client_id` を出す
+3. その ID を `infra/app` の `cognito_web_client_id` に入れて apply する。ALB は `/app`・`/app/*` をコンテナに回す（`infra/app/alb.tf`）。`/app` が開けるのは、この手順のあと
+
+見本のデータで画面を見る（本物の記録を写さないため。手元の空の DB にだけ入る）:
+
+```sh
+DATABASE_URL=postgresql://...@127.0.0.1:5432/... PYTHONPATH=src .venv/bin/python -m allergy_log.demo --days 90
+```
+
+### 傾向の分析（Bedrock。`src/allergy_log/analysis.py`）
+
+`/app` の傾向の下の「傾向を聞く」を押すと、その期間の記録を Amazon Bedrock の Claude Haiku（`anthropic.claude-haiku-5-5`。bedrock-mantle の Messages API）が読み取り、400字くらいで返す。
+
+- 渡すのは日ごとの集計だけ（日付・症状ごとの段階・朝7時の天気・雨・花粉）。メモ・薬・場所・記録の id は渡さない。症状名は自由入力なので、30字を超えるものは渡さない
+- 頼んだ中身と答えはログに出さない（出すのは stop_reason とトークンの数だけ）
+- 記録のある日が3日より少ないと分析しない。1人あたり30秒に1回・24時間で20回まで（タスクのメモリで数えるので、配置し直すと数え直しになる。タスクが1つの前提）
+- `POST /app/api/analysis`（Origin を確かめる。費用がかかるので、ほかのサイトからは呼ばせない）
+- 認証は ECS のタスクロール（`bedrock-mantle:CreateInference`。`infra/app/ecs.tf` の `task_bedrock`）
+
+| 名前 | 例 | 中身 |
+|---|---|---|
+| `BEDROCK_MODEL_ID` | `anthropic.claude-haiku-5-5` | 空なら分析を出さない（ボタンも出ない） |
+| `BEDROCK_REGION` | `ap-northeast-1` | 省くと `AWS_REGION`、それもなければ `ap-northeast-1`（Terraform からは常に `bedrock_region` が入る） |
+
+使い始める手順（どれも AWS の変更なので、実行の前に確かめる）:
+
+1. Bedrock のコンソールで、ap-northeast-1 の Claude Haiku 5.5 を使えるようにする（モデルアクセス）
+2. `infra/app/terraform.tfvars` に `bedrock_model_id = "anthropic.claude-haiku-5-5"` を入れて `terraform apply`（IAM の許可と環境変数）
+3. イメージを作り直して配置する（`anthropic[bedrock]` を足したため）
 
 ## Lambda への移行の考え方
 

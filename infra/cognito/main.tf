@@ -124,3 +124,34 @@ resource "aws_cognito_user_pool_client" "public" {
 
   depends_on = [aws_cognito_resource_server.mcp]
 }
+
+# ブラウザで見る記録のページ（/app。src/allergy_log/web.py）のためのアプリクライアント。シークレットなし・PKCE。
+# スコープは openid だけ（MCP のスコープを持たないので、このトークンでは /mcp を使えない）。
+# web_origin が空なら作らない
+resource "aws_cognito_user_pool_client" "web" {
+  count        = var.web_origin == "" ? 0 : 1
+  name         = "${var.name}-web"
+  user_pool_id = aws_cognito_user_pool.this.id
+
+  generate_secret                      = false
+  allowed_oauth_flows_user_pool_client = true
+  allowed_oauth_flows                  = ["code"]
+  allowed_oauth_scopes                 = ["openid"]
+  supported_identity_providers         = [aws_cognito_identity_provider.google.provider_name]
+  callback_urls                        = ["${var.web_origin}/app/callback"]
+  logout_urls                          = ["${var.web_origin}/app/signed-out"]
+
+  explicit_auth_flows = ["ALLOW_REFRESH_TOKEN_AUTH"]
+
+  access_token_validity  = var.access_token_minutes
+  id_token_validity      = var.access_token_minutes
+  refresh_token_validity = 1
+  token_validity_units {
+    access_token  = "minutes"
+    id_token      = "minutes"
+    refresh_token = "days"
+  }
+
+  enable_token_revocation       = true
+  prevent_user_existence_errors = "ENABLED"
+}

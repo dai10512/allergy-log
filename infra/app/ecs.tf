@@ -46,7 +46,7 @@ resource "aws_cloudwatch_log_group" "this" {
   retention_in_days = var.log_retention_days
 }
 
-# ---- 実行ロール（ECS がイメージを取り、秘密情報を埋め、ログを書くため）。アプリ自身は AWS の API を使わないので、タスクロールは作らない ----
+# ---- 実行ロール（ECS がイメージを取り、秘密情報を埋め、ログを書くため） ----
 
 data "aws_iam_policy_document" "ecs_tasks_assume" {
   statement {
@@ -82,7 +82,8 @@ resource "aws_iam_role_policy" "execution_secrets" {
 }
 
 # ---- MCP サーバーのタスクロール（コンテナの中のアプリが AWS を呼ぶ権限） ----
-# 退会（src/allergy_log/account.py）で、その人の Cognito のユーザーを消す。この1つだけ
+# 退会（src/allergy_log/account.py）で、その人の Cognito のユーザーを消す。
+# bedrock_model_id があれば、/app の傾向の分析で Bedrock を呼ぶ（下の task_bedrock）
 
 data "aws_caller_identity" "current" {}
 
@@ -102,6 +103,23 @@ resource "aws_iam_role_policy" "task_cognito" {
   name   = "cognito-delete-user"
   role   = aws_iam_role.task.id
   policy = data.aws_iam_policy_document.task_cognito.json
+}
+
+# /app の「AI に傾向を聞く」（src/allergy_log/analysis.py）。Bedrock の Claude（bedrock-mantle の Messages API）を呼ぶだけ。
+# bedrock_model_id が空なら作らない。project/* は AWS の文書どおりの書き方（アプリはプロジェクトを指定せず、既定のプロジェクトを使う）
+data "aws_iam_policy_document" "task_bedrock" {
+  count = var.bedrock_model_id == "" ? 0 : 1
+  statement {
+    actions   = ["bedrock-mantle:CreateInference"]
+    resources = ["arn:aws:bedrock-mantle:${var.bedrock_region}:${data.aws_caller_identity.current.account_id}:project/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "task_bedrock" {
+  count  = var.bedrock_model_id == "" ? 0 : 1
+  name   = "bedrock-analysis"
+  role   = aws_iam_role.task.id
+  policy = data.aws_iam_policy_document.task_bedrock[0].json
 }
 
 # ---- MCP サーバー ----
@@ -137,6 +155,9 @@ resource "aws_ecs_task_definition" "mcp" {
       { name = "COGNITO_SCOPE", value = var.cognito_scope },
       { name = "COGNITO_PUBLIC_CLIENT_ID", value = var.cognito_public_client_id },
       { name = "COGNITO_LOGIN_DOMAIN", value = var.cognito_login_domain },
+      { name = "COGNITO_WEB_CLIENT_ID", value = var.cognito_web_client_id },
+      { name = "BEDROCK_MODEL_ID", value = var.bedrock_model_id },
+      { name = "BEDROCK_REGION", value = var.bedrock_region },
       { name = "MCP_REDIRECT_URIS", value = join(",", var.redirect_uris) },
     ])
     secrets          = local.app_secrets

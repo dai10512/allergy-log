@@ -69,3 +69,14 @@ variable "refresh_token_days" {
   type        = number
   default     = 30
 }
+
+variable "web_origin" {
+  description = "ブラウザで見る記録のページを出すサーバーの origin（https://<CloudFront のドメイン>。末尾の / なし）。空なら Web 用のアプリクライアントを作らない"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.web_origin == "" || can(regex("^https://[^/]+$", var.web_origin))
+    error_message = "https:// で始まり、末尾に / を付けない origin にする"
+  }
+}

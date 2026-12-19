@@ -45,3 +45,8 @@ output "cognito_public_client_id" {
   description = "シークレットのないアプリクライアント（infra/app の cognito_public_client_id。claude.ai に URL だけで繋ぐため）"
   value       = aws_cognito_user_pool_client.public.id
 }
+
+output "cognito_web_client_id" {
+  description = "ブラウザで見る記録のページ用のアプリクライアント（infra/app の cognito_web_client_id）。web_origin が空なら空"
+  value       = try(aws_cognito_user_pool_client.web[0].id, "") # coalesce は全部が空だとエラーになるので使わない
+}
