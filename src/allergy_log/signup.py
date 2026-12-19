@@ -146,33 +146,41 @@ main{{max-width:640px;margin:0 auto}}h1{{font-size:1.4rem}}h2{{font-size:1.1rem;
 .box{{border:1px solid #d0d7de;border-radius:8px;padding:12px 16px;background:#f6f8fa}}
 .err{{border:1px solid #cf222e;border-radius:8px;padding:8px 12px;color:#cf222e}}
 label{{display:block;margin:16px 0}}button{{font-size:1rem;padding:12px 20px;border-radius:8px;border:0;background:#1f6feb;color:#fff;width:100%}}
+button.sub{{background:transparent;color:inherit;border:1px solid #d0d7de;margin-top:8px}}
 a{{color:#0969da}}small{{color:#59636e}}
 @media (prefers-color-scheme: dark){{body{{background:#0d1117;color:#e6edf3}}.box{{background:#161b22;border-color:#30363d}}a{{color:#4493f8}}small{{color:#9198a1}}}}
 </style></head><body><main>{body}</main></body></html>"""
 
 
-def consent_page(params: Mapping[str, str], error: str | None = None) -> str:
+LOGIN_FOOTER = "<p><small>同意しない場合は、この画面を閉じてください。何も登録されません。</small></p>"
+
+
+def consent_page(params: Mapping[str, str], error: str | None = None, action: str = AUTHORIZE_PATH,
+                 button: str = "同意して Google でログイン", title: str = "allergy-log にログイン",
+                 footer: str = LOGIN_FOOTER) -> str:
+    """同意画面。claude.ai からの入口（POST /authorize）と、記録のページ（POST /app/consent）で使う。
+    footer は HTML のまま入れる（呼び出し側の決まった文だけを渡す）。"""
     hidden = "".join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(v)}">' for k, v in params.items())
     err = f'<p class="err">{html.escape(error)}</p>' if error else ""
-    return _page("allergy-log にログイン", f"""
-<h1>allergy-log にログイン</h1>
+    return _page(title, f"""
+<h1>{html.escape(title)}</h1>
 {err}
 <p>アレルギー・花粉の症状を記録し、天気と並べて見るためのサービスです。はじめに、次のことに同意してください。</p>
 <div class="box"><ul>
 <li>症状の記録（健康に関する情報）と、住まい・記録した場所の市区町村を預かります。</li>
-<li>記録は、あなたが使う Claude（claude.ai）から読み書きします。Claude に渡った内容は Anthropic の規約に従って扱われます。</li>
+<li>記録は、あなたが使う Claude（claude.ai）から読み書きし、このサービスの記録のページでも見られます。Claude に渡った内容は Anthropic の規約に従って扱われます。</li>
 <li>ログインは Google アカウントだけです。メールアドレスとパスワードの登録はありません。</li>
 <li>記録はいつでも書き出し・削除でき、退会すると記録とアカウントを消します。</li>
 <li>医療の診断や助言ではありません。</li>
 </ul></div>
 <p>くわしくは <a href="{TERMS_PATH}" target="_blank" rel="noopener">利用規約</a> と
 <a href="{PRIVACY_PATH}" target="_blank" rel="noopener">プライバシーポリシー</a>（{TERMS_VERSION} 版）をご覧ください。</p>
-<form method="post" action="{AUTHORIZE_PATH}">
+<form method="post" action="{html.escape(action)}">
 {hidden}<input type="hidden" name="terms_version" value="{TERMS_VERSION}">
 <label><input type="checkbox" name="agree" value="yes" required> 利用規約とプライバシーポリシーに同意し、健康に関する情報を預けることに同意します</label>
-<button type="submit">同意して Google でログイン</button>
+<button type="submit">{html.escape(button)}</button>
 </form>
-<p><small>同意しない場合は、この画面を閉じてください。何も登録されません。</small></p>""")
+{footer}""")
 
 
 def error_page(message: str) -> str:
