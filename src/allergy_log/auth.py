@@ -112,7 +112,7 @@ def check_claims(claims: Mapping, settings: CognitoSettings) -> str | None:
 
 
 class CognitoTokenVerifier:
-    """SDK の TokenVerifier。確かめられたら AccessToken（claims に users.id）、だめなら None（→ 401）。
+    """SDK の TokenVerifier。確かめられたら AccessToken（claims に users.id）、トークンがだめなら None（→ 401）、DB などの失敗は例外（→ 500）。
 
     find_user(sub) は、users.cognito_sub が sub の人の id（いなければ None）を返す関数。DB に繋ぐので、別スレッドで呼ぶ。
     signing_key(token) は、トークンの kid に合う公開鍵を返す関数（既定は JWKS を取って覚えておく PyJWKClient）。
@@ -143,12 +143,25 @@ class CognitoTokenVerifier:
         return claims
 
     async def verify_token(self, token: str) -> AccessToken | None:
+        """トークンが不正・期限切れ・未同意なら None（→ 401）。DB や公開鍵の取得の一時的な失敗は、例外のまま上げる。
+
+        BearerAuthBackend は verify_token の例外を捕まえず、Starlette の AuthenticationMiddleware も
+        AuthenticationError しか捕まえないので、そのまま 500 になる。401 にすると claude.ai が「認証切れ」と見て
+        繋ぎ直しを促すので、サーバー側の失敗は 5xx で返す。
+        """
         try:
             claims = await anyio.to_thread.run_sync(self.decode, token)
-            user_id = await anyio.to_thread.run_sync(self.find_user, claims["sub"])
-        except Exception as e:  # noqa: BLE001  どんな失敗でも 401 にする。トークンや例外の文はログに出さない
+        except jwt.PyJWKClientConnectionError as e:  # 公開鍵（JWKS）を取れない：トークンのせいではない
+            log.error("公開鍵を取得できませんでした（%s）", type(e).__name__)
+            raise
+        except Exception as e:  # noqa: BLE001  トークンが悪い。トークンや例外の文はログに出さない
             log.warning("アクセストークンを受け付けませんでした（%s）", type(e).__name__)
             return None
+        try:
+            user_id = await anyio.to_thread.run_sync(self.find_user, claims["sub"])
+        except Exception as e:  # noqa: BLE001  DB の失敗。401 にせず上げる（種類の名前だけログに出す）
+            log.error("トークンの持ち主を DB で引けませんでした（%s）", type(e).__name__)
+            raise
         if user_id is None:
             log.warning("登録していない人のトークンです（users.cognito_sub にない）")
             return None

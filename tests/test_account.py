@@ -41,26 +41,29 @@ class DeleteAccountTest(unittest.TestCase):
         conn.commit.assert_called_once()
         conn.rollback.assert_not_called()
 
-    def test_cognito_before_commit(self):
+    def test_commit_before_cognito(self):
         conn = mock.MagicMock()
-        login = mock.Mock(side_effect=lambda _: conn.commit.assert_not_called())
+        login = mock.Mock(side_effect=lambda _: conn.commit.assert_called_once())
         with mock.patch("allergy_log.repository.count_user_records", return_value=1), \
              mock.patch("allergy_log.repository.delete_user_records", return_value=1), \
              mock.patch("allergy_log.repository.delete_user", return_value=True):
-            account.delete_account(conn, user_id=7, sub=SUB, username=USERNAME, confirm=account.CONFIRM_PHRASE,
-                                   expected_count=1, delete_login=login)
+            out = account.delete_account(conn, user_id=7, sub=SUB, username=USERNAME, confirm=account.CONFIRM_PHRASE,
+                                         expected_count=1, delete_login=login)
         login.assert_called_once()
         conn.commit.assert_called_once()
+        self.assertTrue(out["login_deleted"])
 
-    def test_commit_failure_is_logged(self):
+    def test_commit_failure_keeps_cognito(self):
         conn = mock.MagicMock()
         conn.commit.side_effect = RuntimeError("lost")
         with mock.patch("allergy_log.repository.count_user_records", return_value=0), \
              mock.patch("allergy_log.repository.delete_user_records", return_value=0), \
              mock.patch("allergy_log.repository.delete_user", return_value=True), \
-             self.assertLogs("allergy_log.account", "ERROR"), self.assertRaises(RuntimeError):
+             self.assertRaises(RuntimeError):
+            login = mock.Mock()
             account.delete_account(conn, user_id=7, sub=SUB, username=USERNAME, confirm=account.CONFIRM_PHRASE,
-                                   expected_count=0, delete_login=mock.Mock())
+                                   expected_count=0, delete_login=login)
+        login.assert_not_called()  # DB が確定できなければ、Cognito は消さない
 
     def test_refuses_without_phrase_count_or_username(self):
         for kw in ({"confirm": "すべての記録を消す"}, {"expected": 2}, {"username": None}, {"username": ""}):
@@ -88,12 +91,17 @@ class DeleteAccountTest(unittest.TestCase):
         conn.rollback.assert_called_once()
         conn.commit.assert_not_called()
 
-    def test_cognito_failure_keeps_everything(self):
-        out, conn, _, _, _ = self.run_delete(delete_login=mock.Mock(side_effect=RuntimeError("AccessDenied")))
-        self.assertIsInstance(out, account.AccountError)
-        self.assertNotIn("AccessDenied", str(out))
-        conn.rollback.assert_called_once()
-        conn.commit.assert_not_called()
+    def test_cognito_failure_after_commit(self):
+        with self.assertLogs("allergy_log.account", "WARNING") as logs:
+            out, conn, _, _, _ = self.run_delete(delete_login=mock.Mock(side_effect=RuntimeError("AccessDenied")))
+        self.assertEqual(out["deleted_records"], 3)
+        self.assertFalse(out["login_deleted"])
+        self.assertIn("消せませんでした", out["result"])
+        self.assertNotIn("AccessDenied", out["result"])
+        self.assertTrue(any("RuntimeError" in line for line in logs.output))
+        self.assertFalse(any(SUB in line or USERNAME in line or "AccessDenied" in line for line in logs.output))
+        conn.commit.assert_called_once()
+        conn.rollback.assert_not_called()
 
 
 class CognitoDeleterTest(unittest.TestCase):
