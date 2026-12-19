@@ -108,7 +108,9 @@ class _HideQuery(logging.Filter):
 
 
 def hide_query_in_access_log() -> None:
-    logging.getLogger("uvicorn.access").addFilter(_HideQuery())
+    lg = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _HideQuery) for f in lg.filters):
+        lg.addFilter(_HideQuery())
 
 
 def page_data(conn, user_id: int, period: str) -> dict:

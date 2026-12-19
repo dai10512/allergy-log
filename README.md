@@ -375,7 +375,7 @@ AWS 側（CloudFront のドメインは infra/app で決まるので、2回に�
 
 1. `infra/app` を `cognito_web_client_id` が空のまま apply し、CloudFront のドメインを確かめる
 2. `infra/cognito` に `web_origin`（例：`https://dxxxx.cloudfront.net`）を入れて apply し、`cognito_web_client_id` を出す
-3. その ID を `infra/app` の `cognito_web_client_id` に入れて apply する。ALB は `/app`・`/app/*` をコンテナに回す（`infra/app/alb.tf`）
+3. その ID を `infra/app` の `cognito_web_client_id` に入れて apply する。ALB は `/app`・`/app/*` をコンテナに回す（`infra/app/alb.tf`）。`/app` が開けるのは、この手順のあと
 
 見本のデータで画面を見る（本物の記録を写さないため。手元の空の DB にだけ入る）:
 

@@ -91,6 +91,11 @@ class BuildInputTest(unittest.TestCase):
         self.assertEqual(p["days_with_records"], 1)
         self.assertEqual(p["days"][0]["levels"], {"くしゃみ": 1})
 
+    def test_symptom_name_at_limit_is_kept(self):
+        name = "あ" * analysis.MAX_SYMPTOM_NAME
+        p = analysis.build_input({"days": 1, "daily": [day(1, {name: 2})]})
+        self.assertEqual(p["days"][0]["levels"], {name: 2})
+
 
 class AnalyzerTest(unittest.TestCase):
     def setUp(self):
@@ -176,6 +181,32 @@ class AccessLogTest(unittest.TestCase):
         web._HideQuery().filter(rec)
         self.assertNotIn("SECRET", rec.getMessage())
         self.assertIn("/app/callback?", rec.getMessage())
+
+    def test_filter_survives_uvicorn_logging_config(self):
+        import io
+        import logging
+        import logging.config
+        from uvicorn.config import LOGGING_CONFIG
+        web.hide_query_in_access_log()
+        web.hide_query_in_access_log()  # 2回呼んでも重ならない
+        logging.config.dictConfig(LOGGING_CONFIG)
+        lg = logging.getLogger("uvicorn.access")
+        self.assertEqual(sum(isinstance(f, web._HideQuery) for f in lg.filters), 1)
+        buf = io.StringIO()
+        h = logging.StreamHandler(buf)
+        lg.addHandler(h)
+        try:
+            lg.info('%s - "%s %s HTTP/%s" %d', "1.2.3.4:5", "GET", "/app/callback?code=SECRET", "1.1", 303)
+        finally:
+            lg.removeHandler(h)
+        self.assertNotIn("SECRET", buf.getvalue())
+        self.assertIn("/app/callback?", buf.getvalue())
+
+    def test_short_args_pass_through(self):
+        import logging
+        rec = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "%s", ("x?y",), None)
+        self.assertTrue(web._HideQuery().filter(rec))
+        self.assertEqual(rec.getMessage(), "x?y")
 
 
 class HttpTest(unittest.TestCase):
