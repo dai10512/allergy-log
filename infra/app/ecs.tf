@@ -158,6 +158,8 @@ resource "aws_ecs_task_definition" "mcp" {
       { name = "COGNITO_WEB_CLIENT_ID", value = var.cognito_web_client_id },
       { name = "BEDROCK_MODEL_ID", value = var.bedrock_model_id },
       { name = "BEDROCK_REGION", value = var.bedrock_region },
+      { name = "BEDROCK_MAX_PER_DAY", value = tostring(var.bedrock_max_per_user_per_day) },
+      { name = "BEDROCK_MAX_TOTAL_PER_DAY", value = tostring(var.bedrock_max_total_per_day) },
       { name = "MCP_REDIRECT_URIS", value = join(",", var.redirect_uris) },
     ])
     secrets          = local.app_secrets

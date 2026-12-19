@@ -4,7 +4,7 @@
 - 渡すのは、日ごとの集計だけ：日付・症状ごとの段階（0〜2）・朝7時の天気（気温・湿度・風・PM2.5）・雨・花粉の指数。
   メモ・薬の名前・答えた場所・記録の id は渡さない
 - 頼んだ中身（プロンプト）と答えは、ログに出さない。ログに出すのは、誤りの種類と、使ったトークンの数だけ
-- 費用を抑えるため、1人あたりの回数を絞る（このプロセスの中だけで数える。タスクが1つの今はこれで足りる）
+- 費用を抑えるため、1人あたりと全員の合計の回数を絞る（このプロセスの中だけで数える。タスクが1つの今はこれで足りる）
 """
 from __future__ import annotations
 
@@ -22,7 +22,8 @@ MAX_TOKENS = 4000
 TIMEOUT_SECONDS = 25            # CloudFront がオリジンを待つ既定の30秒より短く（やり直しはしない）
 MAX_SYMPTOM_NAME = 30           # 症状名は自由入力なので、長いもの（メモのような文）は渡さない
 MIN_INTERVAL_SECONDS = 30       # 同じ人の続けての呼び出しの間
-MAX_PER_DAY = 20                # 同じ人の1日（24時間）の上限
+MAX_PER_DAY = 20                # 同じ人の1日（24時間）の上限（環境変数 BEDROCK_MAX_PER_DAY で変える）
+MAX_TOTAL_PER_DAY = 100         # 全員の合計の1日（24時間）の上限（環境変数 BEDROCK_MAX_TOTAL_PER_DAY で変える）
 MIN_DAYS_WITH_RECORDS = 3       # これより少ないと、分析しない（偶然の差しか出ない）
 
 SYSTEM = """あなたは、花粉症・アレルギーの症状の記録を、本人と一緒に見返す手伝いをします。
@@ -50,6 +51,23 @@ class AnalysisError(Exception):
 class AnalysisSettings:
     model_id: str
     region: str
+    max_per_day: int = MAX_PER_DAY
+    max_total_per_day: int = MAX_TOTAL_PER_DAY
+
+
+def _positive_int(env: Mapping[str, str], key: str, default: int) -> int:
+    """環境変数の正の整数。空・不正・0以下なら既定値（読めない値で、制限がなくなるのを避ける）。"""
+    raw = (env.get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 0
+    if n <= 0:
+        log.warning("%s の値が正の整数ではないので、既定の %d を使います", key, default)
+        return default
+    return n
 
 
 def parse_analysis_settings(env: Mapping[str, str]) -> AnalysisSettings | None:
@@ -60,7 +78,9 @@ def parse_analysis_settings(env: Mapping[str, str]) -> AnalysisSettings | None:
     if not (env.get("COGNITO_WEB_CLIENT_ID") or "").strip():
         log.warning("BEDROCK_MODEL_ID がありますが、COGNITO_WEB_CLIENT_ID がないので、分析は出しません")
     region = (env.get("BEDROCK_REGION") or env.get("AWS_REGION") or DEFAULT_REGION).strip()
-    return AnalysisSettings(model_id=model_id, region=region)
+    return AnalysisSettings(model_id=model_id, region=region,
+                            max_per_day=_positive_int(env, "BEDROCK_MAX_PER_DAY", MAX_PER_DAY),
+                            max_total_per_day=_positive_int(env, "BEDROCK_MAX_TOTAL_PER_DAY", MAX_TOTAL_PER_DAY))
 
 
 def build_input(data: Mapping) -> dict:
@@ -99,6 +119,7 @@ class Analyzer:
         self._clock = clock
         self._lock = threading.Lock()
         self._calls: dict[int, list[float]] = {}
+        self._total_calls: list[float] = []  # 全員の合計
 
     def _get_client(self):
         if self._client is None:
@@ -113,10 +134,16 @@ class Analyzer:
             calls = [t for t in self._calls.get(user_id, []) if now - t < 24 * 3600]
             if calls and now - calls[-1] < MIN_INTERVAL_SECONDS:
                 raise AnalysisError("少し時間をあけてから、もう一度押してください", 429)
-            if len(calls) >= MAX_PER_DAY:
+            if len(calls) >= self.s.max_per_day:
                 raise AnalysisError("今日はここまでです。明日また試してください", 429)
+            total = [t for t in self._total_calls if now - t < 24 * 3600]
+            if len(total) >= self.s.max_total_per_day:
+                log.warning("Bedrock の分析：全員の1日の上限に達しました")
+                raise AnalysisError("今日はこれ以上使えません。明日また試してください", 429)
             calls.append(now)
+            total.append(now)
             self._calls[user_id] = calls
+            self._total_calls = total
 
     def analyze(self, user_id: int, data: Mapping) -> str:
         payload = build_input(data)
@@ -126,6 +153,7 @@ class Analyzer:
 
         import anthropic  # 誤りの型のため
 
+        log.info("傾向の分析を頼みました")  # 回数を数えるための1行（中身・利用者は出さない）
         try:
             message = self._get_client().messages.create(
                 model=self.s.model_id,
