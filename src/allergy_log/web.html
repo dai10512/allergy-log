@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>症状と天気の記録</title>
+<link rel="icon" href="data:,">  <!-- favicon.ico を取りに来て 404 にならないように -->
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb; --soft: #eef0f3;
+    --lv0: #3fa66b; --lv1: #f0a020; --lv2: #d63939;            /* 症状の段階だけに使う（なし／ちょっと／ひどい） */
+    --wind: #4b5b7c; --rain: #4a90d9;  /* 天気だけに使う */
+    --accent: #3b6fd4;  /* 傾向のグラフ（1系列）に使う */
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131518; --card: #1d2024; --text: #e8eaed; --muted: #9aa1aa; --line: #2d3238; --soft: #272b30;
+      --lv0: #4cc283; --lv1: #f5b445; --lv2: #f06464;
+      --wind: #8a9cc0; --rain: #6aa8ec;
+      --accent: #7ea6f0;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 0 16px calc(40px + env(safe-area-inset-bottom)); }
+  header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent);
+           backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+           display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+           padding: calc(12px + env(safe-area-inset-top)) 0 12px; }
+  h1 { font-size: 19px; margin: 0; }
+  h2 { font-size: 15px; margin: 0; }
+  .seg { display: inline-flex; background: var(--soft); border-radius: 10px; padding: 3px; }
+  .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px;
+                padding: 6px 12px; border-radius: 8px; cursor: pointer; min-height: 32px; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 14px; }
+  @media (max-width: 559px) { .card { padding: 12px; } }
+  .muted { color: var(--muted); font-size: 12px; }
+
+  /* 今日：左に天気（原因）、右に症状（結果）。スマホでは天気が上 */
+  .today { display: grid; gap: 12px; }
+  @media (min-width: 720px) { .today { grid-template-columns: 1fr 1fr; } .today .sym { border-left: 1px solid var(--line); padding-left: 16px; } }
+  @media (max-width: 719px) { .today .sym { border-top: 1px solid var(--line); padding-top: 12px; } }
+  .big { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .mid { font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 5px 12px; font-size: 14px; font-weight: 600; }
+  .today .note { font-size: 13px; margin-top: 2px; }
+  @media (max-width: 559px) { .chip { padding: 5px 10px; font-size: 13px; } }
+
+  /* 毎日の表：日付が横に進む。行は上に天気（朝7時）、区切りの下に症状。同じ日は縦の1列にそろう */
+  .table-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .more { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; padding: 4px 0; }
+  .more:hover { color: var(--text); }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 2px; text-align: center; white-space: nowrap; min-width: 42px; }
+  /* 左端の項目名：固定 */
+  th.item { position: sticky; left: 0; z-index: 2; background: var(--card); text-align: left; padding: 6px 10px 6px 0;
+            font-weight: 600; font-size: 12px; min-width: 96px; }
+  tr.group th.item { color: var(--muted); font-size: 11px; padding-top: 10px; }
+  thead th { font-weight: 600; color: var(--muted); font-size: 11px; line-height: 1.2; border-bottom: 1px solid var(--line); }
+  thead th .dw { display: block; font-weight: 400; font-size: 10px; }
+  tr.sep th, tr.sep td { border-top: 2px solid var(--line); }
+  td.is-today, th.is-today { background: color-mix(in srgb, var(--rain) 8%, var(--card)); }
+  thead th.is-today { color: var(--text); }
+  .wx { font-size: 18px; line-height: 1; }
+  .arrow { display: block; margin: 0 auto 2px; width: 14px; color: var(--wind); font-weight: 700; }
+  .strong { font-weight: 700; color: var(--wind); }
+  .dir { display: block; font-size: 9px; color: var(--muted); letter-spacing: -0.5px; }
+  .strong-rain { font-weight: 700; color: var(--rain); }
+  td.fc, td.fc .strong, td.fc .strong-rain, td.fc .arrow { color: var(--muted); }  /* 予報の値（その日のうちに取ったもの） */
+  td.fc .wx { opacity: .55; }
+  .face { font-size: 18px; line-height: 1; }
+  td.symcell { border-radius: 6px; }
+  .blank { color: var(--line); font-weight: 700; }
+  @media (max-width: 559px) { th, td { min-width: 36px; } th.item { min-width: 90px; font-size: 11px; padding-right: 6px; } .pc { display: none; } }
+  @media (min-width: 560px) { .sp { display: none; } }
+
+  /* 話しかけて記録 */
+  #input-card { padding: 10px; }
+  .say { display: flex; gap: 8px; align-items: flex-end; }
+  .say-box { position: relative; flex: 1; display: flex; }
+  .say textarea { flex: 1; font: inherit; font-size: 15px; line-height: 1.4; padding: 11px 44px 11px 12px; border-radius: 10px;
+                  resize: none; overflow: hidden; min-height: 44px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .mic { position: absolute; right: 4px; bottom: 4px; width: 36px; height: 36px; border: 0; border-radius: 8px;
+         background: transparent; font-size: 18px; cursor: pointer; }
+  .mic.on { background: color-mix(in srgb, var(--lv2) 18%, transparent); }
+  #say-status { margin: 6px 2px 0; }
+  button.primary { border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer;
+                   background: var(--text); color: var(--card); min-height: 44px; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.ghost, button.primary.ghost { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer;
+                 background: transparent; color: var(--muted); min-height: 44px; }
+  .pv { margin-top: 10px; display: grid; gap: 10px; }
+  .pv-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .pv-row .name { font-weight: 600; }
+  .faces { display: inline-flex; gap: 4px; }
+  .faces button { border: 1px solid var(--line); background: transparent; border-radius: 10px; font-size: 22px;
+                  min-width: 46px; min-height: 42px; cursor: pointer; opacity: .55; }
+  .faces button[aria-pressed="true"] { opacity: 1; border-color: currentColor;
+                                       background: color-mix(in srgb, currentColor 16%, transparent); }
+  .pv select, .pv input { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+                          background: var(--bg); color: var(--text); }
+  .pv input[type=text] { flex: 1; min-width: 160px; }
+  .pv-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+  /* 記録の一覧 */
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .filters select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line);
+                    background: var(--bg); color: var(--text); min-height: 32px; }
+  .filters label { font-size: 13px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+  .list { display: grid; gap: 8px; margin-top: 8px; }
+  .dayhead { font-size: 12px; font-weight: 600; color: var(--muted); margin: 8px 2px 0; }
+  .rec { padding: 10px 12px; border-radius: 10px; background: var(--soft); display: grid; gap: 4px; }
+  @media (min-width: 720px) { .rec { grid-template-columns: 120px 1fr 1.2fr; align-items: start; column-gap: 14px; } }
+  .rec .when { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .rec .when .muted { display: block; font-weight: 400; }
+  .rec .chips { margin-top: 0; gap: 6px; }
+  .rec .chip { font-size: 13px; padding: 3px 9px; }
+  .rec .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .rec .wxline { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .rec .wxline b { font-weight: 600; }
+  .showmore { margin-top: 10px; width: 100%; }
+
+  /* 傾向 */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 10px; }
+  .tile { background: var(--soft); border-radius: 10px; padding: 10px 12px; }
+  .tile .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .tile .v small { font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 2px; }
+  .sub { font-size: 13px; font-weight: 600; margin: 18px 0 2px; }
+  .factors { display: grid; gap: 14px; margin-top: 8px; }
+  @media (min-width: 720px) { .factors { grid-template-columns: 1fr 1fr; column-gap: 28px; } }
+  .factor .fname { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
+  .factor .fname .muted { font-weight: 400; }
+  .bin { display: grid; grid-template-columns: 128px 1fr 58px; align-items: center; gap: 8px; font-size: 12px; margin-top: 4px;
+         font-variant-numeric: tabular-nums; }
+  .bin .track { height: 14px; background: var(--soft); border-radius: 4px; overflow: hidden; }
+  .bin .bar { height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
+  .bin .lab { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bin .val { text-align: right; }
+  .insight { grid-column: 1 / -1; font-size: 13px; margin: 0; padding: 8px 10px; border-radius: 8px;
+             background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .readout { font-size: 12px; min-height: 1.6em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  #charts { display: grid; gap: 2px; }
+  .chart { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .chart .axis { fill: var(--muted); font-size: 10px; }
+  .chart .ttl { fill: var(--text); font-size: 11px; font-weight: 600; }
+  .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+  .chart .guide { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+  .chart .b0 { fill: var(--lv0); } .chart .b1 { fill: var(--lv1); } .chart .b2 { fill: var(--lv2); }
+  .legend { font-size: 11px; margin: 8px 0 0; }
+  .empty { color: var(--muted); padding: 12px 0; text-align: center; font-size: 13px; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 18px; text-align: center; }
+  :focus-visible { outline: 2px solid var(--rain); outline-offset: 2px; }
+  .who { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .who form { margin: 0; }
+  .who button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line);
+                background: var(--card); color: var(--text); cursor: pointer; min-height: 32px; }
+  .ai { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+  .ai button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
+               background: var(--soft); color: var(--text); cursor: pointer; min-height: 40px; }
+  .ai button:disabled { opacity: .6; cursor: progress; }
+  .ai-out { white-space: pre-wrap; line-height: 1.7; margin: 10px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>症状と天気の記録</h1>
+    <div class="seg" role="group" aria-label="期間">
+      <button data-period="month">今月</button>
+      <button data-period="14">2週間</button>
+      <button data-period="30">30日</button>
+      <button data-period="90">90日</button>
+    </div>
+    <div class="who"><form method="post" action="/app/logout"><button type="submit">ログアウト</button></form></div>
+  </header>
+  <p class="muted" id="status" aria-live="polite"></p>
+  <section class="card" id="trend-card">
+    <div class="table-head">
+      <h2>傾向</h2>
+      <div class="filters"><label>症状 <select id="trend-sym" aria-label="傾向を見る症状"></select></label></div>
+    </div>
+    <div class="tiles" id="tiles"></div>
+    <div class="sub">毎日の推移</div>
+    <div class="readout" id="readout" aria-live="polite"></div>
+    <div id="charts"></div>
+    <div class="sub">天気ごとの症状の重さ</div>
+    <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（0＝なし・1＝ちょっと・2＝ひどい。かっこは件数）。</p>
+    <div class="factors" id="factors"></div>
+    <p class="muted legend">記録が少ないうちは偶然の差が大きく出ます。原因を決めるものではなく、当たりをつけるための目安です。</p>
+    <div class="ai" id="ai" hidden>
+      <div class="sub">AI に傾向を聞く</div>
+      <p class="muted">この期間の日ごとの集計（症状の段階・天気・花粉）だけを Amazon Bedrock の Claude に渡して、読み取ってもらいます。メモ・薬・場所は渡しません。</p>
+      <button type="button" id="ai-run">傾向を聞く</button>
+      <p class="ai-out" id="ai-out" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <section class="card" id="records-card">
+    <div class="table-head">
+      <h2>記録の一覧 <span class="muted" id="rec-count"></span></h2>
+      <div class="filters">
+        <select id="rec-sym" aria-label="症状でしぼる"></select>
+        <label><input type="checkbox" id="rec-severe"> ひどいだけ</label>
+      </div>
+    </div>
+    <div class="list" id="records"></div>
+    <button class="ghost showmore" id="rec-more" type="button" hidden>もっと見る</button>
+  </section>
+
+  <footer>自分の記録を見返すためのものです。医療の助言ではありません。<span id="pollen-src"></span></footer>
+</main>
+
+<script>
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+// HTML 要素。文字は必ず textContent で入れる（症状名・メモは自由入力なので XSS を防ぐ）
+const h = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
+  return e;
+};
+const fmt = (v, d = 1) => (v === null || v === undefined) ? "—" : Number(v).toFixed(d);
+const LEVEL = ["なし", "ちょっと", "ひどい"];
+const FACE = ["🙂", "😣", "😫"];  // 症状の段階を顔で
+// 症状の名前 → スマホの見出しに使うアイコン
+const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /くしゃみ/.test(n) ? "🤧" : /喉|のど|咳|せき/.test(n) ? "😷" : /肌|皮膚/.test(n) ? "🖐️" : n.slice(0, 1);
+// WMO の天気コード → 天気のアイコン
+const wxIcon = (c) => c == null ? "" : c === 0 ? "☀️" : c === 1 ? "🌤️" : c === 2 ? "⛅" : c === 3 ? "☁️"
+  : c <= 48 ? "☁️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "❄️" : c <= 82 ? "🌦️" : c <= 86 ? "🌨️" : "⛈️";
+const levelColor = (lv) => css(`--lv${Math.max(0, Math.min(2, Math.round(lv ?? 0)))}`);
+const MED = { before: "薬を飲む前", after: "薬を飲んだ後", none: "薬なし", unknown: null };
+const DIRS16 = ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"];
+const dir16 = (deg) => deg == null ? "—" : DIRS16[Math.round(deg / 22.5) % 16];
+const BEAUFORT = ["静穏","至軽風","軽風","軟風","和風","疾風","雄風","強風","疾強風","大強風","全強風","暴風","颶風"];
+const md = (day) => `${+day.slice(5, 7)}/${+day.slice(8, 10)}`;
+const dow = (day) => "日月火水木金土"[new Date(day + "T00:00:00+09:00").getDay()];
+const windText = (d) => d.at7_wind_speed == null ? "風 —"
+  : `${dir16(d.at7_wind_direction)}の風 ${fmt(d.at7_wind_speed)} m/s（風力${d.at7_beaufort}・${BEAUFORT[d.at7_beaufort] ?? ""}）`;
+
+let current = null;
+
+// ---------- 共通（傾向と記録の一覧） ----------
+// 花粉：{types, plants} → いちばん高い指数（0〜5）。種類（イネ科・樹木）を先に見る
+const pollenMax = (p) => {
+  if (!p) return null;
+  const vs = Object.values(p.types || {}).length ? Object.values(p.types) : Object.values(p.plants || {});
+  return vs.length ? Math.max(...vs) : null;
+};
+const pollenText = (p) => {
+  if (!p) return null;
+  const src = Object.keys(p.plants || {}).length ? p.plants : (p.types || {});
+  return Object.entries(src).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "ほぼなし";
+};
+// sym が空なら、いちばん重い症状の段階
+const dayLevel = (d, sym) => {
+  if (!d.levels) return null;
+  if (sym) return d.levels[sym] ?? null;
+  const v = Object.values(d.levels);
+  return v.length ? Math.max(...v) : null;
+};
+const recLevel = (r, sym) => sym ? (r.levels?.[sym] ?? null) : r.max_level;
+const SVGNS = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs = {}) => {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+};
+
+function fillSymSelects() {
+  for (const [id, all] of [["trend-sym", "どれか（いちばん重いもの）"], ["rec-sym", "すべての症状"]]) {
+    const el = document.getElementById(id), keep = el.value;
+    el.replaceChildren(h("option", { value: "", textContent: all }),
+                       ...current.symptoms.map((n) => h("option", { value: n, textContent: n })));
+    el.value = current.symptoms.includes(keep) ? keep : "";
+  }
+}
+
+function renderAll() {
+  fillSymSelects();
+  renderTrend();
+  renderRecords();
+  document.getElementById("pollen-src").textContent = current.pollen_source ? `　花粉：${current.pollen_source}` : "";
+}
+
+// ---------- 傾向 ----------
+function renderTrend() {
+  const sym = document.getElementById("trend-sym").value;
+  renderTiles(sym);
+  renderCharts(sym);
+  renderFactors(sym);
+}
+
+function renderTiles(sym) {
+  const recs = current.records.filter((r) => recLevel(r, sym) != null);
+  const days = current.daily.filter((d) => dayLevel(d, sym) != null);
+  const any = days.filter((d) => dayLevel(d, sym) >= 1).length;
+  const severe = days.filter((d) => dayLevel(d, sym) === 2).length;
+  const tile = (label, v, unit, note) => h("div", { className: "tile" },
+    h("div", { className: "muted", textContent: label }),
+    h("div", { className: "v" }, String(v), h("small", { textContent: unit })),
+    note ? h("div", { className: "muted", textContent: note }) : null);
+  document.getElementById("tiles").replaceChildren(
+    tile("記録", recs.length, "件", `${current.days} 日のうち ${days.length} 日`),
+    tile("症状が出た日", any, "日", days.length ? `記録した日の ${Math.round(any / days.length * 100)}%` : null),
+    tile("ひどかった日", severe, "日", days.length ? `記録した日の ${Math.round(severe / days.length * 100)}%` : null),
+    tile("症状なしの日", days.length - any, "日", null));
+}
+
+// 毎日の推移：同じ横軸（日付）の小さなグラフを縦に並べる。縦軸はグラフごと（2つの目盛りを1つに重ねない）
+let charts = [], chartDays = [], hoverIndex = null;
+function renderCharts(sym) {
+  const days = current.daily;
+  const metrics = [
+    { title: sym ? `${sym}（その日いちばん重い）` : "症状（その日いちばん重い）", val: (d) => dayLevel(d, sym), bar: true, lo: 0, hi: 2 },
+    { title: "PM2.5（朝7時・μg/m³）", val: (d) => d.at7_pm2_5, digits: 0 },
+    { title: "気温（朝7時・℃）", val: (d) => d.at7_temperature, digits: 0 },
+    { title: "湿度（朝7時・%）", val: (d) => d.at7_humidity, digits: 0 },
+    { title: "風速（朝7時・m/s）", val: (d) => d.at7_wind_speed, digits: 0 },
+    { title: "花粉（いちばん高い指数・0〜5）", val: (d) => pollenMax(d.pollen), lo: 0, hi: 5 },
+  ].filter((m, i) => i === 0 || days.some((d) => m.val(d) != null));
+  const box = document.getElementById("charts");
+  const W = Math.max(280, Math.round(box.clientWidth || 600));
+  const padL = 34, padR = 8, plotH = 52, top = 18;
+  const step = (W - padL - padR) / days.length;
+  const x = (i) => padL + (i + 0.5) * step;
+  chartDays = days;
+  charts = metrics.map((m, mi) => {
+    const last = mi === metrics.length - 1;
+    const H = top + plotH + (last ? 18 : 8);
+    const vals = days.map(m.val);
+    const got = vals.filter((v) => v != null);
+    let lo = m.lo ?? Math.floor(Math.min(...got)), hi = m.hi ?? Math.ceil(Math.max(...got));
+    if (!got.length) { lo = 0; hi = 1; }
+    if (hi === lo) hi = lo + 1;
+    const y = (v) => top + plotH - (v - lo) / (hi - lo) * plotH;
+    const svg = svgEl("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": m.title });
+    svg.append(svgEl("text", { class: "ttl", x: 0, y: 11 }));
+    svg.lastChild.textContent = m.title;
+    for (const v of [lo, hi]) {
+      svg.append(svgEl("line", { class: "grid", x1: padL, x2: W - padR, y1: y(v), y2: y(v) }));
+      const t = svgEl("text", { class: "axis", x: padL - 6, y: y(v) + 3.5, "text-anchor": "end" });
+      t.textContent = m.bar ? FACE[v] : v;
+      svg.append(t);
+    }
+    if (m.bar) {
+      const bw = Math.max(2, Math.min(14, step * 0.6));
+      vals.forEach((v, i) => {
+        if (v == null) return;
+        const hh = Math.max(3, y(lo) - y(v));  // 「なし」も細い棒で見せる
+        svg.append(svgEl("rect", { class: `b${v}`, x: x(i) - bw / 2, y: y(lo) - hh, width: bw, height: hh, rx: Math.min(3, bw / 2) }));
+      });
+    } else {
+      let d = "", pen = false;
+      vals.forEach((v, i) => {
+        if (v == null) { pen = false; return; }
+        d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+        const alone = (i === 0 || vals[i - 1] == null) && (i === vals.length - 1 || vals[i + 1] == null);
+        if (alone) svg.append(svgEl("circle", { class: "dot", cx: x(i), cy: y(v), r: 4 }));
+        pen = true;
+      });
+      if (d) svg.prepend(svgEl("path", { class: "line", d }));
+    }
+    if (last) {  // 日付は一番下のグラフにだけ（最初・真ん中・最後）
+      for (const i of [...new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])]) {
+        const t = svgEl("text", { class: "axis", x: x(i), y: H - 3, "text-anchor": i === 0 ? "start" : i === days.length - 1 ? "end" : "middle" });
+        t.textContent = md(days[i].day);
+        svg.append(t);
+      }
+    }
+    const guide = svgEl("line", { class: "guide", x1: 0, x2: 0, y1: top - 2, y2: top + plotH, visibility: "hidden" });
+    svg.append(guide);
+    const hit = svgEl("rect", { x: padL, y: 0, width: W - padL - padR, height: H, fill: "transparent" });
+    const at = (ev) => {
+      const r = svg.getBoundingClientRect();
+      return Math.max(0, Math.min(days.length - 1, Math.floor(((ev.clientX - r.left) * W / r.width - padL) / step)));
+    };
+    hit.addEventListener("pointermove", (ev) => setHover(at(ev)));
+    hit.addEventListener("pointerdown", (ev) => setHover(at(ev)));
+    hit.addEventListener("pointerleave", () => setHover(null));
+    svg.append(hit);
+    return { svg, guide, x, m };
+  });
+  box.replaceChildren(...charts.map((c) => c.svg));
+  box.dataset.w = W;
+  setHover(hoverIndex);
+}
+
+// 指した日の値を、すべてのグラフの縦線と、上の1行に出す（指していなければ今日）
+function setHover(i) {
+  hoverIndex = i;
+  const idx = i ?? chartDays.length - 1;
+  const d = chartDays[idx];
+  if (!d) return;
+  for (const c of charts) {
+    c.guide.setAttribute("x1", c.x(idx));
+    c.guide.setAttribute("x2", c.x(idx));
+    c.guide.setAttribute("visibility", i == null ? "hidden" : "visible");
+  }
+  const parts = charts.map((c, ci) => {
+    const v = c.m.val(d);
+    if (ci === 0) return v == null ? "症状 記録なし" : `症状 ${FACE[v]} ${LEVEL[v]}`;
+    return `${c.m.title.split("（")[0]} ${v == null ? "—" : fmt(v, c.m.digits ?? 1)}`;
+  });
+  document.getElementById("readout").textContent = `${md(d.day)}（${dow(d.day)}）　${parts.join("　")}`;
+}
+
+new ResizeObserver(() => {
+  const box = document.getElementById("charts");
+  if (current && Math.abs((+box.dataset.w || 0) - box.clientWidth) > 4) renderCharts(document.getElementById("trend-sym").value);
+}).observe(document.getElementById("charts"));
+
+// 天気ごとの症状の重さ：記録したときの値で3つに分け、症状の段階の平均を比べる
+const FACTORS = [
+  { name: "🌡️ 気温", val: (r) => r.temperature, unit: "℃", digits: 1 },
+  { name: "💧 湿度", val: (r) => r.humidity, unit: "%", digits: 0 },
+  { name: "💨 風速", val: (r) => r.wind_speed, unit: "m/s", digits: 1 },
+  { name: "😷 PM2.5", val: (r) => r.pm2_5, unit: "", digits: 1 },
+  { name: "🌲 花粉", val: (r) => pollenMax(r.pollen), unit: "", digits: 0 },
+];
+const MIN_POINTS = 9;  // これより少ないと3つに分けても1つ2件ほどで、比べる意味がない
+
+function factorBins(f, sym) {
+  const pts = current.records.map((r) => [f.val(r), recLevel(r, sym)]).filter(([v, lv]) => v != null && lv != null);
+  if (pts.length < MIN_POINTS) return { n: pts.length, bins: null };
+  pts.sort((a, b) => a[0] - b[0]);
+  const q = (p) => pts[Math.floor(p * (pts.length - 1))][0];
+  const c1 = q(1 / 3), c2 = q(2 / 3);
+  const groups = [["低い", pts.filter(([v]) => v <= c1)], ["中くらい", pts.filter(([v]) => v > c1 && v <= c2)], ["高い", pts.filter(([v]) => v > c2)]];
+  const bins = groups.filter(([, g]) => g.length).map(([label, g]) => ({
+    label, n: g.length, lo: g[0][0], hi: g[g.length - 1][0],
+    avg: g.reduce((a, [, lv]) => a + lv, 0) / g.length,
+    severe: g.filter(([, lv]) => lv === 2).length / g.length,
+  }));
+  return { n: pts.length, bins };
+}
+
+function renderFactors(sym) {
+  const results = FACTORS.map((f) => ({ f, ...factorBins(f, sym) }));
+  const cards = results.map(({ f, n, bins }) => {
+    const head = h("div", { className: "fname" }, f.name, h("span", { className: "muted", textContent: `${n} 件` }));
+    if (!bins) return h("div", { className: "factor" }, head,
+      h("div", { className: "muted", textContent: n ? `記録があと ${MIN_POINTS - n} 件たまると出ます` : "この期間の値がありません" }));
+    return h("div", { className: "factor" }, head, ...bins.map((b) => {
+      const range = b.lo === b.hi ? `${fmt(b.lo, f.digits)}` : `${fmt(b.lo, f.digits)}〜${fmt(b.hi, f.digits)}`;
+      const bar = h("div", { className: "bar" });
+      bar.style.width = `${b.avg / 2 * 100}%`;
+      return h("div", { className: "bin", title: `${b.label}（${range}${f.unit}）：${b.n} 件・平均 ${b.avg.toFixed(2)}・ひどい ${Math.round(b.severe * 100)}%` },
+        h("span", { className: "lab", textContent: `${b.label} ${range}${f.unit}` }),
+        h("div", { className: "track" }, bar),
+        h("span", { className: "val", textContent: `${b.avg.toFixed(1)}（${b.n}）` }));
+    }));
+  });
+  // いちばん差の大きい天気を1行で（低いときと高いときの平均の差が 0.3 以上）
+  const spreads = results.filter((r) => r.bins && r.bins.length >= 2)
+    .map((r) => ({ ...r, diff: r.bins[r.bins.length - 1].avg - r.bins[0].avg }))
+    .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+  const top = spreads[0];
+  let text;
+  if (!spreads.length) text = "記録がたまると、どの天気で症状が重くなりやすいかが出ます。";
+  else if (Math.abs(top.diff) < 0.3) text = "今の記録では、天気による大きな差は見えません。";
+  else {
+    const lo = top.bins[0], hi = top.bins[top.bins.length - 1], name = top.f.name.split(" ")[1];
+    text = `${name}が${top.diff > 0 ? "高い" : "低い"}ときほど、症状が重い傾向です（低いとき ${lo.avg.toFixed(1)} → 高いとき ${hi.avg.toFixed(1)}）。`;
+  }
+  document.getElementById("factors").replaceChildren(h("p", { className: "insight", textContent: text }), ...cards);
+}
+
+// ---------- 記録の一覧 ----------
+const PAGE = 30;
+let recShown = PAGE;
+function renderRecords() {
+  const sym = document.getElementById("rec-sym").value, severe = document.getElementById("rec-severe").checked;
+  const rows = current.records.filter((r) => { const lv = recLevel(r, sym); return lv != null && (!severe || lv === 2); });
+  document.getElementById("rec-count").textContent =
+    `${rows.length} 件${current.records_truncated ? "（新しい 1000 件まで）" : ""}`;
+  const out = [];
+  let lastDay = null;
+  for (const r of rows.slice(0, recShown)) {
+    if (r.day !== lastDay) { out.push(h("div", { className: "dayhead", textContent: `${md(r.day)}（${dow(r.day)}）` })); lastDay = r.day; }
+    const tm = new Date(r.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+    const chips = h("div", { className: "chips" });
+    for (const [name, lv] of Object.entries(r.levels || {})) {
+      const chip = h("span", { className: "chip" }, h("span", { className: "face", textContent: FACE[lv] }), `${name}：${LEVEL[lv]}`);
+      chip.style.background = `color-mix(in srgb, ${levelColor(lv)} 16%, transparent)`;
+      chips.append(chip);
+    }
+    const hasWx = r.temperature != null || r.humidity != null || r.wind_speed != null || r.pm2_5 != null;
+    const wx = hasWx ? h("div", { className: "wxline" },
+      `${wxIcon(r.weather_code)} ${r.weather_text ?? ""}　`,
+      h("b", { textContent: `${fmt(r.temperature)}℃` }), `　💧${fmt(r.humidity, 0)}%`,
+      `　💨${r.wind_dir_16 ? r.wind_dir_16 + " " : ""}${fmt(r.wind_speed)}m/s`, `　😷PM2.5 ${fmt(r.pm2_5)}`)
+      : h("div", { className: "meta", textContent: "天気なし（取れなかった）" });
+    const pl = pollenText(r.pollen);
+    out.push(h("div", { className: "rec" },
+      h("div", { className: "when" }, tm, r.place ? h("span", { className: "muted", textContent: r.place }) : null),
+      h("div", {}, chips,
+        r.note || MED[r.medication_status] ? h("div", { className: "meta", textContent: [MED[r.medication_status], r.note].filter(Boolean).join("・") }) : null),
+      h("div", {}, wx, pl ? h("div", { className: "meta", textContent: `🌲 花粉 ${pl}` }) : null)));
+  }
+  if (!rows.length) out.push(h("p", { className: "empty", textContent: current.records.length ? "しぼり込みに合う記録がありません" : "この期間の記録はまだありません" }));
+  document.getElementById("records").replaceChildren(...out);
+  const more = document.getElementById("rec-more");
+  more.hidden = rows.length <= recShown;
+  more.textContent = `もっと見る（残り ${Math.max(0, rows.length - recShown)} 件）`;
+}
+document.getElementById("trend-sym").addEventListener("change", renderTrend);
+for (const id of ["rec-sym", "rec-severe"])
+  document.getElementById(id).addEventListener("change", () => { recShown = PAGE; renderRecords(); });
+document.getElementById("rec-more").addEventListener("click", () => { recShown += PAGE; renderRecords(); });
+
+let currentPeriod = "month";
+const statusEl = document.getElementById("status");
+async function load(period) {
+  currentPeriod = period;
+  document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
+  statusEl.textContent = "読み込み中…";
+  try {
+    const res = await fetch(`/app/api/summary?period=${encodeURIComponent(period)}`, { credentials: "same-origin" });
+    if (res.status === 401) { location.assign("/app/login"); return; }  // ログインが切れた
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    current = data;
+  } catch (e) {
+    statusEl.textContent = `読み込めませんでした：${e.message}`;
+    return;
+  }
+  statusEl.textContent = current.home_area ? `住まい：${current.home_area}` : "";
+  document.getElementById("ai").hidden = !current.analysis_enabled;
+  document.getElementById("ai-out").textContent = "";  // 期間が変わったら、前の答えは消す
+  recShown = PAGE;
+  renderAll();
+}
+
+// AI に傾向を聞く（答えは textContent で入れる）
+document.getElementById("ai-run").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget, out = document.getElementById("ai-out"), period = currentPeriod;
+  btn.disabled = true;
+  out.textContent = "読み取っています…（数十秒かかることがあります）";
+  try {
+    const res = await fetch(`/app/api/analysis?period=${encodeURIComponent(period)}`, { method: "POST", credentials: "same-origin" });
+    if (res.status === 401) { location.assign("/app/login"); return; }
+    const data = await res.json();
+    if (period !== currentPeriod) return;  // 待っている間に期間を変えた
+    out.textContent = res.ok ? data.text : (data.error || "分析できませんでした");
+  } catch (e) {
+    out.textContent = "分析できませんでした。しばらくしてから、もう一度押してください";
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// 段階の色は CSS の変数から取るので、ライト・ダークが切り替わったら描き直す
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (current) renderAll(); });
+document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => load(b.dataset.period)));
+load("month");
+</script>
+</body>
+</html>

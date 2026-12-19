@@ -83,3 +83,20 @@ resource "aws_lb_listener_rule" "signup" {
     }
   }
 }
+
+# ブラウザで見る記録のページ（src/allergy_log/web.py）。ログイン・戻り先・ログアウト・データの API もこの下
+resource "aws_lb_listener_rule" "web" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 12
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.mcp.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/app", "/app/*"]
+    }
+  }
+}

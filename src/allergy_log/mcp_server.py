@@ -40,7 +40,7 @@ from starlette.responses import PlainTextResponse
 from . import area as areas
 from . import pollen, repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
-from . import account, oauth_dcr, signup
+from . import account, analysis, oauth_dcr, signup, web
 from .oauth_dcr import DcrSettings, parse_dcr_settings
 from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
@@ -679,7 +679,8 @@ def _no_decode(token: str):
 
 
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None,
-                  dcr: DcrSettings | None = None, delete_login: Callable[[str], None] | None = None) -> MCPServer:
+                  dcr: DcrSettings | None = None, delete_login: Callable[[str], None] | None = None,
+                  page_routes: list | None = None) -> MCPServer:
     """道具8つ（退会の道具を載せると9つ）を載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
 
     delete_login（Cognito のユーザーを消す関数。account.cognito_deleter）を渡すと、退会の道具 delete_my_account も載せる。
@@ -730,6 +731,10 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
         decode = token_verifier.decode if token_verifier else _no_decode
         for path, methods, handler in signup.routes(dcr, decode, _connect):
             server.custom_route(path, methods=methods, include_in_schema=False)(handler)
+
+    # ブラウザで見る記録のページ（/app。web.py）。COGNITO_WEB_CLIENT_ID があるときだけ
+    for path, methods, handler in page_routes or []:
+        server.custom_route(path, methods=methods, include_in_schema=False)(handler)
 
     return server
 
@@ -840,7 +845,8 @@ def auth_settings(cs: CognitoSettings, dcr: DcrSettings | None = None) -> AuthSe
     )
 
 
-def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSettings | None = None) -> None:
+def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSettings | None = None,
+             page: web.WebSettings | None = None, analysis_settings: analysis.AnalysisSettings | None = None) -> None:
     # stateless_http=True：要求ごとに完結させ、セッションをサーバーに持たない（道具は1回の呼び出しで終わるものだけなので要らない）。
     #   再起動しても繋ぎ直しが要らず、段階5以降にトンネルの先や Lambda などで複数台・使い捨てで動かしても、そのまま通る。
     # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
@@ -853,7 +859,9 @@ def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSett
     if delete_login is None:
         print("発行者が本番の Cognito の形でないので、退会の道具（delete_my_account）は載せません", file=sys.stderr)
     server = create_server(auth=auth_settings(cs, dcr), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub), dcr=dcr,
-                           delete_login=delete_login)
+                           delete_login=delete_login, page_routes=web.routes(
+                               page, cs, _connect,
+                               analyzer=analysis.Analyzer(analysis_settings) if analysis_settings else None) if page else None)
     print(f"MCP（Streamable HTTP・Cognito の認証あり{'・DCR の窓口あり' if dcr else ''}）: http://{host}:{port}{HTTP_PATH}",
           file=sys.stderr)
     server.run("streamable-http", host=host, port=port, streamable_http_path=HTTP_PATH,
@@ -865,7 +873,9 @@ def main() -> None:
     if use_http(sys.argv[1:], os.environ):
         port = parse_port(os.environ.get("MCP_PORT"))
         cs = parse_settings(os.environ, port)
-        run_http(port, cs, parse_bind_host(os.environ.get("MCP_HOST")), parse_dcr_settings(os.environ, cs))
+        dcr = parse_dcr_settings(os.environ, cs)
+        run_http(port, cs, parse_bind_host(os.environ.get("MCP_HOST")), dcr, web.parse_web_settings(os.environ, dcr),
+                 analysis.parse_analysis_settings(os.environ))
     else:
         mcp.run("stdio")
 

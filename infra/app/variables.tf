@@ -60,6 +60,17 @@ variable "redirect_uris" {
   }
 }
 
+variable "cognito_web_client_id" {
+  description = "infra/cognito の cognito_web_client_id。空ならブラウザで見る記録のページ（/app）を出さない。使うときは cognito_public_client_id・cognito_login_domain も要る"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.cognito_web_client_id == "" || var.cognito_public_client_id != ""
+    error_message = "cognito_web_client_id を使うときは cognito_public_client_id と cognito_login_domain も入れる"
+  }
+}
+
 variable "cognito_scope" {
   description = "infra/cognito の cognito_scope"
   type        = string
@@ -119,4 +130,21 @@ variable "pollen_api_key_secret_arn" {
     condition     = var.pollen_api_key_secret_arn == "" || can(regex("^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+-[A-Za-z0-9]{6}$", var.pollen_api_key_secret_arn))
     error_message = "pollen_api_key_secret_arn は空か、Secrets Manager の秘密の完全な ARN（末尾に -xxxxxx が付く）にする"
   }
+}
+
+variable "bedrock_model_id" {
+  description = "/app の「AI に傾向を聞く」で使う Bedrock のモデル（例：anthropic.claude-haiku-5-5）。空なら分析を出さず、IAM の許可も作らない。使う前に、Bedrock のコンソールでモデルを使えるようにしておく"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.bedrock_model_id == "" || var.cognito_web_client_id != ""
+    error_message = "bedrock_model_id を使うときは cognito_web_client_id（/app のページ）も要る"
+  }
+}
+
+variable "bedrock_region" {
+  description = "Bedrock を呼ぶリージョン（bedrock-mantle）"
+  type        = string
+  default     = "ap-northeast-1"
 }

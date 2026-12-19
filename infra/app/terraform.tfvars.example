@@ -12,3 +12,7 @@ cognito_client_ids   = "xxxxxxxxxxxxxxxxxxxxxxxxxx"
 
 # 花粉（Google Pollen API）の鍵を入れた Secrets Manager の秘密の ARN。空なら花粉を取らない（README の「花粉」）
 # pollen_api_key_secret_arn = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:allergy-log/google-pollen-api-key-AbCdEf"
+
+# /app の「AI に傾向を聞く」で使う Bedrock のモデル。空なら分析を出さない（README の「傾向の分析（Bedrock）」）
+# bedrock_model_id = "anthropic.claude-haiku-5-5"
+# bedrock_region   = "ap-northeast-1"

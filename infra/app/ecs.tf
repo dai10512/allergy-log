@@ -104,6 +104,23 @@ resource "aws_iam_role_policy" "task_cognito" {
   policy = data.aws_iam_policy_document.task_cognito.json
 }
 
+# /app の「AI に傾向を聞く」（src/allergy_log/analysis.py）。Bedrock の Claude（bedrock-mantle の Messages API）を呼ぶだけ。
+# bedrock_model_id が空なら作らない
+data "aws_iam_policy_document" "task_bedrock" {
+  count = var.bedrock_model_id == "" ? 0 : 1
+  statement {
+    actions   = ["bedrock-mantle:CreateInference"]
+    resources = ["arn:aws:bedrock-mantle:${var.bedrock_region}:${data.aws_caller_identity.current.account_id}:project/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "task_bedrock" {
+  count  = var.bedrock_model_id == "" ? 0 : 1
+  name   = "bedrock-analysis"
+  role   = aws_iam_role.task.id
+  policy = data.aws_iam_policy_document.task_bedrock[0].json
+}
+
 # ---- MCP サーバー ----
 
 resource "aws_ecs_task_definition" "mcp" {
@@ -137,6 +154,9 @@ resource "aws_ecs_task_definition" "mcp" {
       { name = "COGNITO_SCOPE", value = var.cognito_scope },
       { name = "COGNITO_PUBLIC_CLIENT_ID", value = var.cognito_public_client_id },
       { name = "COGNITO_LOGIN_DOMAIN", value = var.cognito_login_domain },
+      { name = "COGNITO_WEB_CLIENT_ID", value = var.cognito_web_client_id },
+      { name = "BEDROCK_MODEL_ID", value = var.bedrock_model_id },
+      { name = "BEDROCK_REGION", value = var.bedrock_region },
       { name = "MCP_REDIRECT_URIS", value = join(",", var.redirect_uris) },
     ])
     secrets          = local.app_secrets
