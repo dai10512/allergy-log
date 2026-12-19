@@ -60,13 +60,13 @@ class UserIsolationTest(unittest.TestCase):
         from allergy_log.record import record_symptom
         from allergy_log.repository import known_symptoms, resolve_user_id
 
-        a = record_symptom(self.conn, user_id=self.owner, items={"目のかゆみ": 2},
+        a = record_symptom(self.conn, user_id=self.owner, items={"目のかゆみ": "severe"},
                            latitude=0.0, longitude=0.0)["symptom_log_id"]
         b = mcp_server.do_record(self.conn, self.cfg, user_id=self.other,
-                                 items={"くしゃみ": 1, "ほかの人だけの症状": 2})
+                                 items={"くしゃみ": "少しある", "ほかの人だけの症状": "つらい"})
         self.assertEqual(b["weather_error"], "NoHomeArea")  # 2人目は住まいが未登録 → 天気を取らない
         self.assertIn("set_home_area", b["hint"])
-        owner_rec = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": 1})
+        owner_rec = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": "少しある"})
         self.assertEqual(owner_rec["weather_error"], "OSError")  # owner は既定の地点（.env）で取りにいく
         self.conn.execute("DELETE FROM symptom_logs WHERE id = %s", (owner_rec["id"],))
         self.conn.commit()
@@ -82,14 +82,14 @@ class UserIsolationTest(unittest.TestCase):
 
         # ダッシュボードの summary：日ごとの段階・最近の記録・症状名に、ほかの人の分が入らない
         s = summary(self.conn, self.owner, "7")
-        self.assertEqual(s["daily"][-1]["levels"], {"目のかゆみ": 2})
+        self.assertEqual(s["daily"][-1]["levels"], {"目のかゆみ": "つらい"})
         self.assertEqual([r["id"] for r in s["recent"]], [a])
         self.assertEqual(s["symptoms"], ["目のかゆみ"])
         self.assertEqual(len(s["daily"]), 7)  # 天気の行（日付）は人に関係なく同じだけある
 
         # get_records に当たるもの
         r = mcp_server.records(self.conn, self.other, 7)
-        self.assertEqual(r["daily"][-1]["levels"], {"くしゃみ": 1, "ほかの人だけの症状": 2})
+        self.assertEqual(r["daily"][-1]["levels"], {"くしゃみ": "少しある", "ほかの人だけの症状": "つらい"})
         self.assertEqual([x["id"] for x in r["recent"]], [b["id"]])
         self.assertEqual(r["symptoms"], ["くしゃみ", "ほかの人だけの症状"])
 
@@ -111,29 +111,29 @@ class UserIsolationTest(unittest.TestCase):
     def test_update_and_delete_one_record(self):
         from allergy_log import mcp_server
 
-        mine = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 2, "鼻水": 1},
+        mine = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": "つらい", "鼻水": "少しある"},
                                     note="直す前")
-        keep = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻水": 2})
-        theirs = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": 2})
+        keep = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻水": "つらい"})
+        theirs = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": "つらい"})
 
         # 直す：段階は丸ごと入れ替え、薬とメモも。渡さない項目は変わらない
         out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"],
-                                          items={"くしゃみ": 1}, medication_status="after")
-        self.assertEqual(out["levels"], {"くしゃみ": 1})
+                                          items={"くしゃみ": "少しある"}, medication_status="after")
+        self.assertEqual(out["levels"], {"くしゃみ": "少しある"})
         self.assertEqual(out["medication_status"], "after")
         self.assertEqual(out["note"], "直す前")
         self.assertEqual(self.conn.execute("SELECT symptoms FROM symptom_logs WHERE id = %s",
                                            (mine["id"],)).fetchone()[0], ["くしゃみ"])
         self.assertEqual(self.conn.execute("SELECT symptom FROM symptom_items WHERE symptom_log_id = %s",
                                            (mine["id"],)).fetchall(), [("くしゃみ",)])  # 鼻水は消えた
-        out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], items={"くしゃみ": 0})
-        self.assertEqual(out["levels"], {"くしゃみ": 0})
+        out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], items={"くしゃみ": "なし"})
+        self.assertEqual(out["levels"], {"くしゃみ": "なし"})
         self.assertEqual(self.conn.execute("SELECT symptoms FROM symptom_logs WHERE id = %s",
                                            (mine["id"],)).fetchone()[0], [])
-        mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], items={"くしゃみ": 1})
+        mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], items={"くしゃみ": "少しある"})
         out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"], note="")
         self.assertNotIn("note", out)
-        self.assertEqual(out["levels"], {"くしゃみ": 1})
+        self.assertEqual(out["levels"], {"くしゃみ": "少しある"})
 
         # ほかの人の記録は直せない・消せない（見つからない扱い）
         with self.assertRaisesRegex(ValueError, "見つかりません"):
@@ -141,7 +141,7 @@ class UserIsolationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "見つかりません"):
             mcp_server.do_delete_record(self.conn, user_id=self.other, record_id=theirs["id"],
                                         expected_recorded_at=theirs["recorded_at"])
-        self.assertEqual(mcp_server.export_data(self.conn, self.owner)["records"][0]["levels"], {"目のかゆみ": 2})
+        self.assertEqual(mcp_server.export_data(self.conn, self.owner)["records"][0]["levels"], {"目のかゆみ": "つらい"})
 
         # 消す：時刻が違えば消さない。合えば1件だけ消える
         with self.assertRaisesRegex(ValueError, "消していません"):
@@ -161,15 +161,15 @@ class UserIsolationTest(unittest.TestCase):
         from allergy_log import mcp_server
         from allergy_log.config import TZ
 
-        mine = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 1}, note="書き出しの試験")
-        mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻水": 2})
-        theirs = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": 2})
+        mine = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": "少しある"}, note="書き出しの試験")
+        mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻水": "つらい"})
+        theirs = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": "つらい"})
 
         # 書き出し：自分の分だけ、古い順
         out = mcp_server.export_data(self.conn, self.other)
         self.assertEqual(out["count"], 2)
         self.assertEqual(out["records"][0]["id"], mine["id"])
-        self.assertEqual(out["records"][0]["levels"], {"くしゃみ": 1})
+        self.assertEqual(out["records"][0]["levels"], {"くしゃみ": "少しある"})
         self.assertEqual(out["records"][0]["note"], "書き出しの試験")
         self.assertNotIn(theirs["id"], [r["id"] for r in out["records"]])
 
@@ -255,17 +255,17 @@ class UserIsolationTest(unittest.TestCase):
 
         # 記録すると、住まいの座標で天気を取りにいく
         with mock.patch("allergy_log.weather.fetch_snapshot", side_effect=OSError) as fetch:
-            mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 1})
+            mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": "少しある"})
         fetch.assert_called_once_with(35.519, 139.633)
 
         # 出先の場所を言えば、その場所の座標で天気を取り、記録に場所が付く（住まいは変わらない）
         with mock.patch("allergy_log.weather.fetch_snapshot", side_effect=OSError) as fetch:
-            out = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻づまり": 2},  # pii:allow（試験の作り物）
+            out = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻づまり": "つらい"},  # pii:allow（試験の作り物）
                                        place="町田市", coordinates=lambda m: (35.546, 139.438))  # pii:allow（試験の作り物）
         fetch.assert_called_once_with(35.546, 139.438)
         self.assertEqual(out["place"], "東京都町田市")  # pii:allow（試験の作り物）
         with self.assertRaises(area.AreaError):  # 決まらない場所では記録しない
-            mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻づまり": 1}, place="府中市")  # pii:allow（試験の作り物）
+            mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻づまり": "少しある"}, place="府中市")  # pii:allow（試験の作り物）
         r = mcp_server.records(self.conn, self.other, 7)
         self.assertEqual(r["home_area"], "神奈川県横浜市港北区")  # pii:allow（試験の作り物）
         self.assertEqual([x.get("place") for x in r["recent"][:2]], ["東京都町田市", "神奈川県横浜市港北区"])  # pii:allow（試験の作り物）
@@ -273,9 +273,9 @@ class UserIsolationTest(unittest.TestCase):
     def test_refetch_fills_missing_weather(self):
         from allergy_log import mcp_server, refetch
         # 住まいのない人の記録は、天気を取る地点がないので対象外
-        mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": 1})
+        mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"くしゃみ": "少しある"})
         # owner の住まいは既定の地点（座標なし）なので、天気は .env の座標（試験では 0, 0）で取る
-        out = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"くしゃみ": 1})
+        out = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"くしゃみ": "少しある"})
         self.assertIn("weather_error", out)  # 記録のときは天気が取れない
         snap = {"observed_at": "2026-12-18T08:00:00+09:00", "latitude": 0.0, "longitude": 0.0,
                 "weather_text": "晴れ", "weather_code": 0, "temperature": 8.0, "humidity": 50,

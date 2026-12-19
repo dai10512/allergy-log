@@ -1,7 +1,7 @@
 """「症状を記録する」処理。CLI・Lambda・将来の MCP サーバーから、同じ record_symptom を呼ぶ。
 
 使い方（ローカル）:
-    PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=ひどい,鼻づまり=ちょっと" --medication before
+    PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=つらい,鼻づまり=少しある" --medication before
 """
 from __future__ import annotations
 
@@ -28,34 +28,30 @@ FUTURE_SLACK = timedelta(minutes=10)  # 時計のずれを見込んで、これ�
 PAST_LIMIT = timedelta(days=365)      # これより古い時刻は、打ち間違い（年など）とみなして断る
 
 
-def parse_items(text: str) -> dict[str, int]:
-    """「目のかゆみ=ひどい,鼻づまり=ちょっと」→ {"目のかゆみ": 2, "鼻づまり": 1}。数字 0〜2 でもよい。"""
-    items: dict[str, int] = {}
+def parse_items(text: str) -> dict[str, str | None]:
+    """「目のかゆみ=つらい,鼻づまり=少しある」→ {"目のかゆみ": "severe", "鼻づまり": "mild"}（DB の値）。
+
+    段階は なし/少しある/つらい（分からないときは null）。数字（0〜2）は受け付けない。
+    """
+    items: dict[str, str | None] = {}
     for part in text.split(","):
         if not part.strip():
             continue
         name, sep, lv = part.partition("=")
         name, lv = name.strip(), lv.strip()
         if not sep or not name:
-            raise ValueError(f"「症状=段階」の形で書く（例: 目のかゆみ=ひどい）: {part.strip()}")
-        if lv in repository.LEVELS:
-            level = repository.LEVELS[lv]
-        elif lv in ("0", "1", "2"):
-            level = int(lv)
-        else:
-            raise ValueError(f"段階は なし/ちょっと/ひどい か 0〜2: {part.strip()}")
-        items[name] = level
+            raise ValueError(f"「症状=段階」の形で書く（例: 目のかゆみ=つらい）: {part.strip()}")
+        items[name] = repository.level_from_word(None if lv == "null" else lv)
     return items
 
 
-def validate(items: dict[str, int] | None, medication_status: str) -> None:
-    """DB の CHECK に当たる前に、入力を確かめる（Lambda で 400 相当を返すため）。"""
+def validate(items: dict[str, str | None] | None, medication_status: str) -> None:
+    """DB の型（symptom_level）に当たる前に、入力（DB の値 none/mild/severe か None）を確かめる（Lambda で 400 相当を返すため）。"""
     if medication_status not in MEDICATION_STATUSES:
         raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
     for name, level in (items or {}).items():
-        # True/False は int の仲間なので、型で弾く（True が 1 として通らないように）
-        if not str(name).strip() or type(level) is not int or level not in (0, 1, 2):
-            raise ValueError(f"症状の段階は 0〜2: {name}={level}")
+        if not str(name).strip() or (level is not None and level not in repository.LEVEL_NAMES):
+            raise ValueError(f"症状の段階は {repository.LEVEL_HELP}: {name}")
 
 
 def check_recorded_at(recorded_at: datetime | None, now: datetime | None = None) -> None:
@@ -136,7 +132,7 @@ def pollen_for_record(conn, *, area_id: int | None, latitude: float | None, long
 
 
 def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: float | None,
-                   items: dict[str, int] | None = None,
+                   items: dict[str, str | None] | None = None,
                    symptoms: list[str] | None = None, severity: int | None = None,
                    note: str | None = None,
                    recorded_at: datetime | None = None,
@@ -148,13 +144,13 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
 
     症状は先にコミットするので、気象の取得が失敗・時間切れになっても症状は残る。
     latitude・longitude が None（住まいが未登録）なら、天気は取らずに weather_error=NoHomeArea を返す。
-    items は症状ごとの3段階（0=なし 1=ちょっと 2=ひどい）。symptoms は省略すると、items のうち 1 以上の名前になる。
+    items は症状ごとの段階（DB の値 none/mild/severe。None は値なし）。symptoms は省略すると、items のうち少しある・つらいの名前になる。
     """
     items = items or {}
     validate(items, medication_status)
     check_recorded_at(recorded_at)
     if symptoms is None:
-        symptoms = [k for k, v in items.items() if v > 0]
+        symptoms = [k for k, v in items.items() if v in ("mild", "severe")]
     log_id = repository.insert_symptom(
         conn, user_id=user_id, symptoms=symptoms, severity=severity, note=note, recorded_at=recorded_at,
         medication_status=medication_status, medicine_name=medicine_name,
@@ -179,8 +175,8 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
 
 def main() -> None:
     p = argparse.ArgumentParser(description="症状を記録する")
-    p.add_argument("--items", help="症状ごとの3段階。例: 目のかゆみ=ひどい,鼻づまり=ちょっと（なし/ちょっと/ひどい か 0〜2）")
-    p.add_argument("--symptoms", help="カンマ区切り。省略時は --items の 1 以上のもの")
+    p.add_argument("--items", help="症状ごとの段階。例: 目のかゆみ=つらい,鼻づまり=少しある（なし/少しある/つらい。分からないものは null）")
+    p.add_argument("--symptoms", help="カンマ区切り。省略時は --items の少しある・つらいもの")
     p.add_argument("--severity", type=int, choices=range(1, 6), help="全体の重さ（任意・旧方式）")
     p.add_argument("--note")
     p.add_argument("--place", help="答えた場所の市区町村（政令市は区）。省略時は住まい。例: 那覇市")

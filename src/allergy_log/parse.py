@@ -19,6 +19,7 @@ from typing import Any
 
 from .config import load_dotenv
 from .area import MAX_QUERY
+from . import repository
 from .record import MEDICATION_STATUSES
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
@@ -45,7 +46,7 @@ SCHEMA = {
                 "type": "object",
                 "properties": {
                     "symptom": {"type": "string"},
-                    "level": {"type": "integer", "enum": [0, 1, 2]},
+                    "level": {"type": ["string", "null"], "enum": ["なし", "少しある", "つらい", None]},
                 },
                 "required": ["symptom", "level"],
             },
@@ -63,11 +64,13 @@ def _prompt(known: list[str]) -> str:
     names = "、".join(known) if known else "目のかゆみ、鼻づまり"
     return f"""あなたは、花粉症・アレルギーの症状の記録を手伝う係です。ユーザーの話から、次を読み取って JSON で返してください。
 
-- items: 症状ごとの段階。段階は 0=なし、1=ちょっと（少し・やや・軽い）、2=ひどい（すごく・かなり・とても）
-  段階は言葉から読み取る。話の中の数字（例：「目は2」）はこの段階と数え方が違うことがある。言葉が添えてあれば、数字はそのまま使わず、数字と合っていても言葉で決める（例：「1、問題なし」→ 0、「2、ちょっと悪い」→ 1）。言葉がなく数字だけなら、数字を level に入れてよい（保存の前に画面で直せる）
+- items: 症状ごとの段階。level は「なし」「少しある」「つらい」のどれか（言葉で返す。数字は使わない）
+  - なし：その症状が出ていない。少しある：気になるが普段どおり過ごせる（少し・やや・軽い）。つらい：日常に差し支える（すごく・かなり・とても）
+  - 薬のあとなどで、その症状が分からない・参考にならないと話したときは、level を null にする（「なし」とは別物）
+  - 話の中の数字（例：「目は2」）はこの段階と数え方が違うことがある。数字はそのまま使わず、添えてある言葉で決める（例：「1、問題なし」→「なし」、「2、ちょっと悪い」→「少しある」）。言葉がなく数字だけなら、「少しある」を入れてよい（保存の前に画面で直せる）
   - 症状の名前は、できるだけ既存の名前にそろえる：{names}
   - 既存にない症状（くしゃみ、鼻水、喉の痛み、肌のかゆみなど）は、短い名前で新しく作ってよい
-  - 話に出てこない症状は入れない。「〜はない」「〜は大丈夫」と言われたものは 0 で入れる
+  - 話に出てこない症状は入れない。「〜はない」「〜は大丈夫」と言われたものは「なし」で入れる
 - medication_status: 薬を飲む前なら before、飲んだ後なら after、飲んでいない・飲まないなら none、話に出なければ before（飲んだと言われたときだけ after）
   - 「薬はまだ」「これから飲む」は before
 - note: 症状の段階や薬で表せない補足があれば短く。なければ null
@@ -78,15 +81,15 @@ def _prompt(known: list[str]) -> str:
 推測で症状を足さないこと。
 
 例：「目は大丈夫だけど鼻水がちょっと出てる。薬はまだ」
-→ {{"items": [{{"symptom": "目のかゆみ", "level": 0}}, {{"symptom": "鼻水", "level": 1}}], "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}}
-（「目は大丈夫」は、目の症状が「なし」なので level 0 で入れる）
+→ {{"items": [{{"symptom": "目のかゆみ", "level": "なし"}}, {{"symptom": "鼻水", "level": "少しある"}}], "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}}
+（「目は大丈夫」は、目の症状が「なし」）
 
 例：「那覇に来てるけど、くしゃみがひどい。薬は飲んだ」
-→ {{"items": [{{"symptom": "くしゃみ", "level": 2}}], "medication_status": "after", "note": null, "minutes_ago": 0, "place": "那覇市"}}
+→ {{"items": [{{"symptom": "くしゃみ", "level": "つらい"}}], "medication_status": "after", "note": null, "minutes_ago": 0, "place": "那覇市"}}
 
 例：「目は1で問題なし、鼻づまりは2でちょっと悪い」
-→ {{"items": [{{"symptom": "目のかゆみ", "level": 0}}, {{"symptom": "鼻づまり", "level": 1}}], "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}}
-（話の中の数字は使わず、「問題なし」→ 0、「ちょっと悪い」→ 1 と言葉で決める）"""
+→ {{"items": [{{"symptom": "目のかゆみ", "level": "なし"}}, {{"symptom": "鼻づまり", "level": "少しある"}}], "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}}
+（話の中の数字は使わず、「問題なし」→「なし」、「ちょっと悪い」→「少しある」と言葉で決める）"""
 
 
 NOT_PLACES = {"家", "自宅", "住まい", "会社", "職場", "null", "none", "なし"}
@@ -110,14 +113,13 @@ def normalize_parsed(raw: Any) -> dict[str, Any]:
     raw_items = raw.get("items") or []
     if not isinstance(raw_items, list):
         raise ValueError("LLM の出力の items が配列ではありません")
-    items: dict[str, int] = {}
+    items: dict[str, str | None] = {}  # 言葉（なし／少しある／つらい）か None（値なし）。画面に返す形
     for it in raw_items:
         if not isinstance(it, dict):
             continue
         name = str(it.get("symptom") or "").strip()[:30]
         level = it.get("level")
-        # True/False は int の仲間なので、型で弾く
-        if name and type(level) is int and level in (0, 1, 2):
+        if name and "level" in it and (level is None or (isinstance(level, str) and level in repository.LEVELS)):
             items[name] = level
     med = raw.get("medication_status")
     note = raw.get("note")

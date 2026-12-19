@@ -15,12 +15,25 @@ SELECT id, 0.000, 0.000, '2026-12-17 09:00+09', '晴れ', 1, 21.4, 68, 4.2, 30, 
        '{"grass": 1, "tree": 0, "weed": 0}', 'test'
 FROM s;
 
+-- 段階は ENUM（none < mild < severe）。NULL は値なし（max は NULL を除く）
 INSERT INTO symptom_items (symptom_log_id, symptom, level)
-SELECT id, '目のかゆみ', 2 FROM symptom_logs WHERE note = 'テスト用';
+SELECT id, s, l::symptom_level
+FROM symptom_logs, (VALUES ('目のかゆみ', 'severe'), ('鼻水', 'mild'), ('くしゃみ', NULL)) AS t(s, l)
+WHERE note = 'テスト用';
 
 SELECT id, user_id, recorded_at, levels, max_level, medication_status, weather_text, humidity,
        wind_speed, wind_direction, wind_dir_16, pm2_5, pollen
 FROM symptom_with_weather;
+
+-- 最大は severe、levels に値なし（null）が入ること
+DO $$
+DECLARE r record;
+BEGIN
+    SELECT levels, max_level INTO r FROM symptom_with_weather WHERE note = 'テスト用';
+    IF r.max_level IS DISTINCT FROM 'severe' OR NOT (r.levels ? 'くしゃみ') OR r.levels->'くしゃみ' <> 'null'::jsonb THEN
+        RAISE EXCEPTION 'level の ENUM・値なし・max_level がずれています: %', r;
+    END IF;
+END $$;
 
 ROLLBACK;
 

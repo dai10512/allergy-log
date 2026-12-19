@@ -9,7 +9,7 @@
 <style>
   :root {
     --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb; --soft: #eef0f3;
-    --lv0: #3fa66b; --lv1: #f0a020; --lv2: #d63939;            /* 症状の段階だけに使う（なし／ちょっと／ひどい） */
+    --lv0: #3fa66b; --lv1: #f0a020; --lv2: #d63939;            /* 症状の段階だけに使う（なし／少しある／つらい） */
     --wind: #4b5b7c; --rain: #4a90d9;  /* 天気だけに使う */
   }
   @media (prefers-color-scheme: dark) {
@@ -152,7 +152,7 @@
       <button class="more" id="more" aria-pressed="false">＋ PM2.5・気温</button>
     </div>
     <div class="table-wrap"><table id="days"></table></div>
-    <p class="muted legend">日付は右へ進み、同じ日は縦の1列。🧭 の矢印は風が流れていく向き（↓ は北から吹く風）。太字は強い風（6 m/s 以上）・多い雨（5 mm 以上）。薄い字は予報（その日のうちに取った値。翌日以降に取り直すと確定値になる）。顔は 🙂 なし・😣 ちょっと・😫 ひどい</p>
+    <p class="muted legend">日付は右へ進み、同じ日は縦の1列。🧭 の矢印は風が流れていく向き（↓ は北から吹く風）。太字は強い風（6 m/s 以上）・多い雨（5 mm 以上）。薄い字は予報（その日のうちに取った値。翌日以降に取り直すと確定値になる）。顔は 🙂 なし・😣 少しある・😫 つらい</p>
   </section>
 
   <section class="card" id="recent-card" hidden>
@@ -172,14 +172,18 @@ const h = (tag, props = {}, ...kids) => {
   return e;
 };
 const fmt = (v, d = 1) => (v === null || v === undefined) ? "—" : Number(v).toFixed(d);
-const LEVEL = ["なし", "ちょっと", "ひどい"];
+const LEVEL = ["なし", "少しある", "つらい"];  // API の段階の言葉（null は値なし）。グラフ・色は lvNum の数（0〜2）で扱う
+const NA_TEXT = "—（参考にしない）";  // 値なし：分からない・参考にならない（「なし」とは別物。集計・グラフに数えない）
+const lvNum = (w) => { const i = LEVEL.indexOf(w); return i < 0 ? null : i; };  // 言葉 → 表示用の数（なし=0, 少しある=1, つらい=2）。値なしは null（点を打たない）
+const lvText = (w) => lvNum(w) === null ? NA_TEXT : w;
+const lvFace = (w) => lvNum(w) === null ? "—" : FACE[lvNum(w)];
 const FACE = ["🙂", "😣", "😫"];  // 症状の段階を顔で
 // 症状の名前 → スマホの見出しに使うアイコン
 const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /くしゃみ/.test(n) ? "🤧" : /喉|のど|咳|せき/.test(n) ? "😷" : /肌|皮膚/.test(n) ? "🖐️" : n.slice(0, 1);
 // WMO の天気コード → 天気のアイコン
 const wxIcon = (c) => c == null ? "" : c === 0 ? "☀️" : c === 1 ? "🌤️" : c === 2 ? "⛅" : c === 3 ? "☁️"
   : c <= 48 ? "☁️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "❄️" : c <= 82 ? "🌦️" : c <= 86 ? "🌨️" : "⛈️";
-const levelColor = (lv) => css(`--lv${Math.max(0, Math.min(2, Math.round(lv ?? 0)))}`);
+const levelColor = (lv) => lv == null ? css("--muted") : css(`--lv${Math.max(0, Math.min(2, Math.round(lv)))}`);
 const MED = { before: "薬を飲む前", after: "薬を飲んだ後", none: "薬なし", unknown: null };
 const DIRS16 = ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"];
 const dir16 = (deg) => deg == null ? "—" : DIRS16[Math.round(deg / 22.5) % 16];
@@ -204,8 +208,8 @@ function renderToday(data) {
   if (latest) {
     const chips = h("div", { className: "chips" });
     for (const [name, lv] of Object.entries(latest.levels || {})) {
-      const chip = h("span", { className: "chip" }, h("span", { className: "face", textContent: FACE[lv] }), `${name}：${LEVEL[lv]}`);
-      chip.style.background = `color-mix(in srgb, ${levelColor(lv)} 16%, transparent)`;
+      const chip = h("span", { className: "chip" }, h("span", { className: "face", textContent: lvFace(lv) }), `${name}：${lvText(lv)}`);
+      chip.style.background = `color-mix(in srgb, ${levelColor(lvNum(lv))} 16%, transparent)`;
       chips.append(chip);
     }
     const tm = new Date(latest.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
@@ -274,9 +278,9 @@ function renderTable(data) {
         const lv = d.levels ? d.levels[n] : undefined;
         const td = h("td", { className: `symcell ${cls(d)}` });
         if (lv === undefined) { td.append(h("span", { className: "blank", textContent: "·" })); return td; }
-        td.title = `${md(d.day)} ${n}：${LEVEL[lv]}`;
-        td.style.background = `color-mix(in srgb, ${levelColor(lv)} 18%, transparent)`;
-        td.append(h("span", { className: "face", textContent: FACE[lv] }));
+        td.title = `${md(d.day)} ${n}：${lvText(lv)}`;
+        td.style.background = `color-mix(in srgb, ${levelColor(lvNum(lv))} 18%, transparent)`;
+        td.append(h("span", { className: "face", textContent: lvFace(lv) }));
         return td;
       })));
   }
@@ -295,7 +299,7 @@ function renderRecent(data) {
   document.getElementById("recent-card").hidden = rows.length === 0;
   document.getElementById("recent").replaceChildren(...rows.map((r) => {
     const when = new Date(r.recorded_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
-    const lv = Object.entries(r.levels || {}).map(([k, v]) => `${k}：${LEVEL[v]}`).join("　");
+    const lv = Object.entries(r.levels || {}).map(([k, v]) => `${k}：${lvText(v)}`).join("　");
     const wx = [r.weather_text, r.wind_dir_16 && `${r.wind_dir_16}の風 ${fmt(r.wind_speed)}m/s`, r.humidity != null && `湿度${fmt(r.humidity, 0)}%`].filter(Boolean).join("・");
     return h("div", { className: "rec" },
       h("div", { className: "when", textContent: when }),
@@ -343,16 +347,19 @@ const toLocalInput = (iso) => {  // ISO → <input type=datetime-local> の値�
 function showPreview(p) {
   // 読み取った症状に加えて、これまでの症状も並べる（言わなかったものは未選択のまま）
   const names = [...new Set([...Object.keys(p.items), ...(current?.symptoms || [])])];
-  const state = { ...p.items };
+  // 画面の中の段階は数（0〜2。値なしは NA）。送るときに言葉（null は値なし）に戻す
+  const NA = -1;
+  const state = Object.fromEntries(Object.entries(p.items).map(([k, w]) => [k, lvNum(w) ?? NA]));
   const rows = names.map((n) => {
     const faces = h("span", { className: "faces", role: "group", "aria-label": n });
-    FACE.forEach((f, lv) => {
-      const b = h("button", { type: "button", textContent: f, title: `${LEVEL[lv]}（もう一度押すと外す）` });
-      b.style.color = levelColor(lv);
+    [...FACE, "—"].forEach((f, i) => {
+      const lv = i < FACE.length ? i : NA;  // 最後の「—」は値なし（分からない・参考にしない）
+      const b = h("button", { type: "button", textContent: f, "aria-label": lv === NA ? NA_TEXT : LEVEL[lv], title: `${lv === NA ? NA_TEXT : LEVEL[lv]}（もう一度押すと外す）` });
+      b.style.color = levelColor(lv === NA ? null : lv);
       b.setAttribute("aria-pressed", state[n] === lv);
       b.addEventListener("click", () => {
         if (state[n] === lv) delete state[n]; else state[n] = lv;  // もう一度押すと外す
-        faces.querySelectorAll("button").forEach((x, i) => x.setAttribute("aria-pressed", state[n] === i));
+        faces.querySelectorAll("button").forEach((x, j) => x.setAttribute("aria-pressed", state[n] === (j < FACE.length ? j : NA)));
       });
       faces.append(b);
     });
@@ -373,7 +380,7 @@ function showPreview(p) {
     if (!when.value) { setStatus("時刻を入れてください"); when.focus(); return; }
     setBusy(true); setStatus("記録しています…（天気も取得します）");
     try {
-      const r = await post("/api/record", { items: state, medication_status: med.value, note: note.value,
+      const r = await post("/api/record", { items: Object.fromEntries(Object.entries(state).map(([k, v]) => [k, v === NA ? null : LEVEL[v]])), medication_status: med.value, note: note.value,
                                             place: place.value, recorded_at: `${when.value}:00+09:00` });
       const tm = when.value.slice(11, 16);
       closePreview(); sayEl.value = ""; grow();

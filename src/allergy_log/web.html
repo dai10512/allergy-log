@@ -9,7 +9,7 @@
 <style>
   :root {
     --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #5b6470; --line: #e5e7eb; --soft: #eef0f3;
-    --lv0: #3fa66b; --lv1: #f0a020; --lv2: #d63939;            /* 症状の段階だけに使う（なし／ちょっと／ひどい） */
+    --lv0: #3fa66b; --lv1: #f0a020; --lv2: #d63939;            /* 症状の段階だけに使う（なし／少しある／つらい） */
     --wind: #4b5b7c; --rain: #4a90d9;  /* 天気だけに使う */
     --accent: #3b6fd4;  /* 傾向のグラフ（1系列）に使う */
   }
@@ -188,7 +188,7 @@
     <div class="readout" id="readout" aria-live="polite"></div>
     <div id="charts"></div>
     <div class="sub">天気ごとの症状の重さ</div>
-    <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（0＝なし・1＝ちょっと・2＝ひどい。かっこは件数）。</p>
+    <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（なし＝0・少しある＝1・つらい＝2 として平均。値なしは数えない。かっこは件数）。</p>
     <div class="factors" id="factors"></div>
     <p class="muted legend">記録が少ないうちは偶然の差が大きく出ます。原因を決めるものではなく、当たりをつけるための目安です。</p>
     <div class="ai" id="ai" hidden>
@@ -204,7 +204,7 @@
       <h2>記録の一覧 <span class="muted" id="rec-count"></span></h2>
       <div class="filters">
         <select id="rec-sym" aria-label="症状でしぼる"></select>
-        <label><input type="checkbox" id="rec-severe"> ひどいだけ</label>
+        <label><input type="checkbox" id="rec-severe"> つらいだけ</label>
       </div>
     </div>
     <div class="list" id="records"></div>
@@ -223,14 +223,18 @@ const h = (tag, props = {}, ...kids) => {
   return e;
 };
 const fmt = (v, d = 1) => (v === null || v === undefined) ? "—" : Number(v).toFixed(d);
-const LEVEL = ["なし", "ちょっと", "ひどい"];
+const LEVEL = ["なし", "少しある", "つらい"];  // API の段階の言葉（null は値なし）。グラフ・色は lvNum の数（0〜2）で扱う
+const NA_TEXT = "—（参考にしない）";  // 値なし：分からない・参考にならない（「なし」とは別物。集計・グラフに数えない）
+const lvNum = (w) => { const i = LEVEL.indexOf(w); return i < 0 ? null : i; };  // 言葉 → 表示用の数（なし=0, 少しある=1, つらい=2）。値なしは null（点を打たない）
+const lvText = (w) => lvNum(w) === null ? NA_TEXT : w;
+const lvFace = (w) => lvNum(w) === null ? "—" : FACE[lvNum(w)];
 const FACE = ["🙂", "😣", "😫"];  // 症状の段階を顔で
 // 症状の名前 → スマホの見出しに使うアイコン
 const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /くしゃみ/.test(n) ? "🤧" : /喉|のど|咳|せき/.test(n) ? "😷" : /肌|皮膚/.test(n) ? "🖐️" : n.slice(0, 1);
 // WMO の天気コード → 天気のアイコン
 const wxIcon = (c) => c == null ? "" : c === 0 ? "☀️" : c === 1 ? "🌤️" : c === 2 ? "⛅" : c === 3 ? "☁️"
   : c <= 48 ? "☁️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "❄️" : c <= 82 ? "🌦️" : c <= 86 ? "🌨️" : "⛈️";
-const levelColor = (lv) => css(`--lv${Math.max(0, Math.min(2, Math.round(lv ?? 0)))}`);
+const levelColor = (lv) => lv == null ? css("--muted") : css(`--lv${Math.max(0, Math.min(2, Math.round(lv)))}`);
 const MED = { before: "薬を飲む前", after: "薬を飲んだ後", none: "薬なし", unknown: null };
 const DIRS16 = ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"];
 const dir16 = (deg) => deg == null ? "—" : DIRS16[Math.round(deg / 22.5) % 16];
@@ -257,11 +261,11 @@ const pollenText = (p) => {
 // sym が空なら、いちばん重い症状の段階
 const dayLevel = (d, sym) => {
   if (!d.levels) return null;
-  if (sym) return d.levels[sym] ?? null;
-  const v = Object.values(d.levels);
+  if (sym) return lvNum(d.levels[sym] ?? null);
+  const v = Object.values(d.levels).map(lvNum).filter((x) => x !== null);  // 値なしは数えない
   return v.length ? Math.max(...v) : null;
 };
-const recLevel = (r, sym) => sym ? (r.levels?.[sym] ?? null) : r.max_level;
+const recLevel = (r, sym) => lvNum(sym ? (r.levels?.[sym] ?? null) : r.max_level);
 const SVGNS = "http://www.w3.org/2000/svg";
 const svgEl = (tag, attrs = {}) => {
   const e = document.createElementNS(SVGNS, tag);
@@ -294,7 +298,7 @@ function renderTrend() {
 }
 
 function renderTiles(sym) {
-  const recs = current.records.filter((r) => recLevel(r, sym) != null);
+  const recs = current.records.filter((r) => !sym || recLevel(r, sym) != null);  // 症状で絞らないときは、値なしだけの記録も数える
   const days = current.daily.filter((d) => dayLevel(d, sym) != null);
   const any = days.filter((d) => dayLevel(d, sym) >= 1).length;
   const severe = days.filter((d) => dayLevel(d, sym) === 2).length;
@@ -305,7 +309,7 @@ function renderTiles(sym) {
   document.getElementById("tiles").replaceChildren(
     tile("記録", recs.length, "件", `${current.days} 日のうち ${days.length} 日`),
     tile("症状が出た日", any, "日", days.length ? `記録した日の ${Math.round(any / days.length * 100)}%` : null),
-    tile("ひどかった日", severe, "日", days.length ? `記録した日の ${Math.round(severe / days.length * 100)}%` : null),
+    tile("つらかった日", severe, "日", days.length ? `記録した日の ${Math.round(severe / days.length * 100)}%` : null),
     tile("症状なしの日", days.length - any, "日", null));
 }
 
@@ -447,7 +451,7 @@ function renderFactors(sym) {
       const range = b.lo === b.hi ? `${fmt(b.lo, f.digits)}` : `${fmt(b.lo, f.digits)}〜${fmt(b.hi, f.digits)}`;
       const bar = h("div", { className: "bar" });
       bar.style.width = `${b.avg / 2 * 100}%`;
-      return h("div", { className: "bin", title: `${b.label}（${range}${f.unit}）：${b.n} 件・平均 ${b.avg.toFixed(2)}・ひどい ${Math.round(b.severe * 100)}%` },
+      return h("div", { className: "bin", title: `${b.label}（${range}${f.unit}）：${b.n} 件・平均 ${b.avg.toFixed(2)}・つらい ${Math.round(b.severe * 100)}%` },
         h("span", { className: "lab", textContent: `${b.label} ${range}${f.unit}` }),
         h("div", { className: "track" }, bar),
         h("span", { className: "val", textContent: `${b.avg.toFixed(1)}（${b.n}）` }));
@@ -473,7 +477,7 @@ const PAGE = 30;
 let recShown = PAGE;
 function renderRecords() {
   const sym = document.getElementById("rec-sym").value, severe = document.getElementById("rec-severe").checked;
-  const rows = current.records.filter((r) => { const lv = recLevel(r, sym); return lv != null && (!severe || lv === 2); });
+  const rows = current.records.filter((r) => { const lv = recLevel(r, sym); return (!sym || lv != null) && (!severe || lv === 2); });
   document.getElementById("rec-count").textContent =
     `${rows.length} 件${current.records_truncated ? "（新しい 1000 件まで）" : ""}`;
   const out = [];
@@ -483,8 +487,8 @@ function renderRecords() {
     const tm = new Date(r.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
     const chips = h("div", { className: "chips" });
     for (const [name, lv] of Object.entries(r.levels || {})) {
-      const chip = h("span", { className: "chip" }, h("span", { className: "face", textContent: FACE[lv] }), `${name}：${LEVEL[lv]}`);
-      chip.style.background = `color-mix(in srgb, ${levelColor(lv)} 16%, transparent)`;
+      const chip = h("span", { className: "chip" }, h("span", { className: "face", textContent: lvFace(lv) }), `${name}：${lvText(lv)}`);
+      chip.style.background = `color-mix(in srgb, ${levelColor(lvNum(lv))} 16%, transparent)`;
       chips.append(chip);
     }
     const hasWx = r.temperature != null || r.humidity != null || r.wind_speed != null || r.pm2_5 != null;

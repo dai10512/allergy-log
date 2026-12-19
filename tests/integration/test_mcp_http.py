@@ -130,7 +130,7 @@ class McpHttpTest(unittest.TestCase):
             has_col = conn.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' "
                                    "AND column_name = 'cognito_sub'").fetchone()
             if not has_col:
-                self.fail("allergy_log_test に db/init/006_users_cognito.sql を流してください")
+                self.fail("allergy_log_test に db/init/0*.sql をすべて流してください")
             n = conn.execute("UPDATE users SET cognito_sub = %s WHERE name = 'owner'", (SUB,)).rowcount
             self.assertEqual(n, 1, "allergy_log_test に owner がいません")
         self.addCleanup(self._unlink_owner)
@@ -225,15 +225,15 @@ class McpHttpTest(unittest.TestCase):
                 self.assertIsInstance(r.structured_content["symptoms"], list)
 
                 r = await c.call_tool("record_symptom", {
-                    "items": {"くしゃみ": 1}, "medication_status": "none", "note": "HTTP の試験"})
+                    "items": {"くしゃみ": "少しある"}, "medication_status": "none", "note": "HTTP の試験"})
                 self.assertFalse(r.is_error, r.content)
                 saved = r.structured_content
                 saved_id = saved["id"]
                 self.addCleanup(self._delete, saved_id)  # 失敗しても、入れた記録は残さない
-                self.assertEqual(saved["levels"], {"くしゃみ": "1（ちょっと）"})
+                self.assertEqual(saved["levels"], {"くしゃみ": "少しある"})
                 self.assertTrue("weather" in saved or "weather_error" in saved)
 
-                r = await c.call_tool("record_symptom", {"items": {"くしゃみ": 3}})
+                r = await c.call_tool("record_symptom", {"items": {"くしゃみ": 1}})
                 self.assertTrue(r.is_error)
 
                 r = await c.call_tool("list_symptoms", {})
@@ -243,7 +243,7 @@ class McpHttpTest(unittest.TestCase):
                 self.assertFalse(r.is_error, r.content)
                 data = r.structured_content
                 self.assertEqual(len(data["daily"]), 7)
-                self.assertEqual(data["daily"][-1]["levels"].get("くしゃみ"), 1)
+                self.assertEqual(data["daily"][-1]["levels"].get("くしゃみ"), "少しある")
                 self.assertIn(saved_id, [x["id"] for x in data["recent"]])
                 print("\n", saved, file=sys.stderr)
         except BaseException:

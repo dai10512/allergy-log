@@ -101,14 +101,20 @@ class BuildInputTest(unittest.TestCase):
 
     def test_long_symptom_name_is_dropped(self):
         long_name = "あ" * (analysis.MAX_SYMPTOM_NAME + 1)
-        p = analysis.build_input({"days": 1, "daily": [day(1, {long_name: 2, "くしゃみ": 1}), day(2, {long_name: 1})]})
+        p = analysis.build_input({"days": 1, "daily": [day(1, {long_name: "つらい", "くしゃみ": "少しある"}), day(2, {long_name: "少しある"})]})
         self.assertEqual(p["days_with_records"], 1)
-        self.assertEqual(p["days"][0]["levels"], {"くしゃみ": 1})
+        self.assertEqual(p["days"][0]["levels"], {"くしゃみ": "少しある"})
+
+    def test_null_levels_are_not_passed(self):
+        # 値なし（None）は渡さない。全部 None の日は日ごと落とす（「なし」にも置き換えない）
+        p = analysis.build_input({"days": 2, "daily": [day(1, {"目": None, "鼻": "なし"}), day(2, {"目": None})]})
+        self.assertEqual(p["days_with_records"], 1)
+        self.assertEqual(p["days"][0]["levels"], {"鼻": "なし"})
 
     def test_symptom_name_at_limit_is_kept(self):
         name = "あ" * analysis.MAX_SYMPTOM_NAME
-        p = analysis.build_input({"days": 1, "daily": [day(1, {name: 2})]})
-        self.assertEqual(p["days"][0]["levels"], {name: 2})
+        p = analysis.build_input({"days": 1, "daily": [day(1, {name: "つらい"})]})
+        self.assertEqual(p["days"][0]["levels"], {name: "つらい"})
 
 
 class AnalyzerTest(unittest.TestCase):

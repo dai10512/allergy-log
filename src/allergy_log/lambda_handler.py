@@ -1,6 +1,6 @@
 """将来 AWS Lambda に載せるときの入り口（まだ使わない。形の見本）。
 
-event の例: {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": "朝から", "place": "那覇市"}（place は省くと住まい）
+event の例: {"items": {"目のかゆみ": "つらい", "鼻づまり": "少しある"}, "medication_status": "before", "note": "朝から", "place": "那覇市"}（place は省くと住まい）
 環境変数: DATABASE_URL（または POSTGRES_*）, LOCATION_LAT・LOCATION_LON（既定の地点。任意）, ALLERGY_LOG_USER_ID（users が2人以上なら必須）
 人は今は環境変数から決める。Function URL に認証を付けるとき（docs/TODO.md の (9)）に、ログインした人に替える
 タイムアウトは、天気の取得（最大30秒×2）を見込んで長めにする。症状は天気より先にコミットされる。
@@ -53,7 +53,9 @@ def handler(event, context):
             raise ValueError("event は JSON のオブジェクトで渡してください")
         items = event.get("items")
         if items is not None and not isinstance(items, dict):
-            raise ValueError("items は {症状: 段階} の形で渡してください")  # 例: {"目のかゆみ": 2, "鼻づまり": 1}
+            raise ValueError("items は {症状: 段階の言葉} の形で渡してください")  # 例: {"目のかゆみ": "つらい", "鼻づまり": "少しある"}（値なしは null）
+        if items:  # 言葉（なし／少しある／つらい。null は値なし）を DB の値にする。数字は ValueError
+            items = {k: repository.level_from_word(v) for k, v in items.items()}
         medication_status = event.get("medication_status", "before")
         if not items and not event.get("symptoms"):
             raise ValueError("items（症状と段階）か symptoms のどちらかが要ります")

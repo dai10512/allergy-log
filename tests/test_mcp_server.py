@@ -33,11 +33,20 @@ class Dir16Test(unittest.TestCase):
 
 class CleanItemsTest(unittest.TestCase):
     def test_strips_names(self):
-        self.assertEqual(clean_items({" 目のかゆみ ": 2, "鼻水": 0}), {"目のかゆみ": 2, "鼻水": 0})
+        self.assertEqual(clean_items({" 目のかゆみ ": "つらい", "鼻水": "なし", "鼻": "少しある", "くしゃみ": None}),
+                         {"目のかゆみ": "severe", "鼻水": "none", "鼻": "mild", "くしゃみ": None})
+
+    def test_null_is_kept_as_not_applicable(self):
+        self.assertEqual(clean_items({"鼻": None}), {"鼻": None})
+
+    def test_numbers_are_rejected_with_a_hint(self):
+        for bad in (0, 1, 2, "2", True, 1.5):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "言葉で渡す"):
+                clean_items({"目のかゆみ": bad})
 
     def test_rejects_bad_shapes(self):
-        for bad in ({}, [], "目のかゆみ=2", {"": 1}, {"目のかゆみ": 3}, {"目のかゆみ": True},
-                    {"目のかゆみ": "2"}, {"あ" * 31: 1}):
+        for bad in ({}, [], "目のかゆみ=2", {"": "なし"}, {"目のかゆみ": "ひどい"}, {"目のかゆみ": "ちょっと"},
+                    {"あ" * 31: "なし"}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 clean_items(bad)
 
@@ -234,7 +243,7 @@ class ExportDeleteTest(unittest.TestCase):
         from allergy_log.mcp_server import do_update_record
         conn = mock.MagicMock()
         with mock.patch("allergy_log.repository.update_symptom_log") as u:
-            for kwargs in ({}, {"items": {}}, {"items": {"目": 3}}, {"medication_status": "later"},
+            for kwargs in ({}, {"items": {}}, {"items": {"目": 3}}, {"items": {"目": "ひどい"}}, {"medication_status": "later"},
                            {"note": "あ" * 201}):
                 with self.assertRaises(ValueError):
                     do_update_record(conn, user_id=1, record_id=5, **kwargs)
@@ -313,3 +322,23 @@ class ExportDeleteTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class LevelDescriptionTest(unittest.TestCase):
+    """道具の説明に、段階の定義と値なし（null）の扱いがあること。"""
+
+    def test_record_description_has_definitions(self):
+        from allergy_log.mcp_server import RECORD_DESCRIPTION
+        for word in ("少しある", "つらい", "開けるのもつらい", "鼻水が止まらない", "null", "「なし」とは別物"):
+            self.assertIn(word, RECORD_DESCRIPTION)
+        self.assertNotIn("ひどい", RECORD_DESCRIPTION)
+
+    def test_schema_takes_words(self):
+        import asyncio
+
+        from allergy_log.mcp_server import mcp
+        tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+        for name in ("record_symptom", "update_record"):
+            items = tools[name].input_schema["properties"]["items"]
+            self.assertEqual(items["additionalProperties"]["enum"], ["なし", "少しある", "つらい", None])
+        self.assertIn("つらい", tools["get_records"].description)

@@ -80,9 +80,9 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
   - 精度：天気（Open-Meteo の日本は気象庁 MSM）の格子が約5km、PM2.5 は約45km なので、市区町村より細かくしても値はほぼ変わらない
   - 天気は住まいの地域ごとに1本なので、引っ越して登録し直すと、画面や `get_records` の過去の日も新しい地域の天気と並ぶ（症状の記録時点の天気 `weather_snapshots` はそのまま）
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）と、薬を飲む前か後か（`medication_status` = before / after / none / unknown、任意で `medicine_name`・`medicine_taken_at`）
-- `symptom_items`：症状ごとの3段階（`level` 0=なし 1=ちょっと 2=ひどい）。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
+- `symptom_items`：症状ごとの3段階（`level` は ENUM `symptom_level`：none=なし < mild=少しある < severe=つらい。NULL=値なし（分からない・参考にならない。「なし」とは別物で、集計・グラフ・分析では数えない）。011 を既存の DB に流すには、バックアップのあと、アプリを止めて `db_init --apply 011_symptom_level_enum.sql` を流し、それから新しいアプリを動かす（古いアプリは数字を書き、新しいアプリは ENUM を要るので、順を逆にすると記録が失敗する））。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
   - 既存の DB には `db/init/002_symptom_items.sql` を1回流す（上の「既存の DB にあとから足すとき」）
-  - 記録の例：`PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=ひどい,鼻づまり=ちょっと" --medication before --recorded-at 2026-12-17T08:00+09:00`（過去の時刻なら、その時刻の天気を取る）
+  - 記録の例：`PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=つらい,鼻づまり=少しある,くしゃみ=null" --medication before --recorded-at 2026-12-17T08:00+09:00`（過去の時刻なら、その時刻の天気を取る）
   - `area_id`（`008`）：答えた場所（`areas`）。出先なら `--place 町田市` のように市区町村で渡し、省略すると住まい。天気（`weather_snapshots`）は、この場所の役所の位置と記録の時刻で取る
 - `hourly_weather`：1時間ごとの天気（0〜24時をそのまま。雨・湿度・風・気圧・PM2.5 など）。日ごとの集計や「何時から何時まで」の区切りは、ここから後で決め直せる。`daily.py` が日ごとの天気と一緒に貯める。既存の DB には `db/init/004_hourly_weather.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather` の朝7時の値（`at7_*`）：症状は7時半ごろに出ることが多いので、画面の天気は朝7時を基準にする（雨だけ1日の合計）。風力は `beaufort(m/s)` で求める。既存の DB には `db/init/003_daily_at7.sql` を1回流す（上の「既存の DB にあとから足すとき」）
@@ -107,27 +107,28 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 
 下の例は全員の分をまとめて見る。人が2人以上になったら、`WHERE user_id = 1` のように絞る（`symptom_with_weather` にも `user_id` がある）。
 
-症状ごとに、段階（なし／ちょっと／ひどい）別の気象の平均を見る：
+症状ごとに、段階（なし／少しある／つらい）別の気象の平均を見る：
 
 ```sql
 SELECT i.symptom,
-       (ARRAY['なし','ちょっと','ひどい'])[i.level + 1] AS 段階,
+       i.level                        AS 段階,  -- none / mild / severe（値なしは除く）
        count(*)                       AS 回数,
        round(avg(w.humidity), 0)      AS 平均湿度,
        round(avg(w.wind_speed), 1)    AS 平均風速,
        round(avg(w.pm2_5), 1)         AS 平均PM25
 FROM symptom_items i
 JOIN symptom_with_weather w ON w.id = i.symptom_log_id
+WHERE i.level IS NOT NULL
 GROUP BY i.symptom, i.level
 ORDER BY i.symptom, i.level;
 ```
 
-風向き別に、症状の回数といちばん重い段階の平均（0〜2）を見る（特定の方角の風で悪化するか）：
+風向き別に、症状の回数といちばん重い段階の平均（なし＝0・少しある＝1・つらい＝2。値なしは数えない）を見る（特定の方角の風で悪化するか）：
 
 ```sql
 SELECT wind_dir_16,
        count(*)                  AS 回数,
-       round(avg(max_level), 1)  AS 平均の段階
+       round(avg(CASE max_level WHEN 'none' THEN 0 WHEN 'mild' THEN 1 WHEN 'severe' THEN 2 END), 1) AS 平均の段階
 FROM symptom_with_weather
 WHERE wind_dir_16 IS NOT NULL
 GROUP BY wind_dir_16
@@ -177,7 +178,7 @@ GROUP BY 1;
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=ひどい,鼻づまり=ちょっと" --medication before --note "朝から"
+PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=つらい,鼻づまり=少しある,くしゃみ=null" --medication before --note "朝から"
 ```
 
 `src/allergy_log/` の分け方：
@@ -222,7 +223,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.dashboard   # http://127.0.0.1:87
 - **話しかけて記録**：欄に書くか 🎤 で話す（例：「目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ」）→「読み取る」で、ローカル LLM が症状ごとの段階・薬・時刻・メモに読み取る → 画面で確かめて直し、「記録する」で保存する。読み取っただけでは保存しない
   - キー操作：Enter で読み取る（Shift+Enter で改行）、確認中は Cmd/Ctrl+Enter で記録、Esc でやめる。未来の時刻（10分より先）は記録できない
 - **今日**：朝7時の天気（天気・気温・風・湿度・PM2.5・1日の雨）と、今日の最新の記録の症状
-- **毎日の天気と症状**：日付が右へ進む表。上に天気（朝7時）、区切りの下に症状（🙂 なし・😣 ちょっと・😫 ひどい）。同じ日は縦の1列。右端が今日で、開くと右端を見せる。「＋ PM2.5・気温」で行を足せる
+- **毎日の天気と症状**：日付が右へ進む表。上に天気（朝7時）、区切りの下に症状（🙂 なし・😣 少しある・😫 つらい）。同じ日は縦の1列。右端が今日で、開くと右端を見せる。「＋ PM2.5・気温」で行を足せる
   - 薄い字は予報の値。その日のうちに取った雨（1日）と、7時より前に取った朝7時の値は予報なので、今日のカードにも「予報」と書き添える。翌日以降に `daily.py` を流すと確定値に置き換わる
 - **最近の記録**：今日のカードに出したもの以外の、直近の記録
 - 期間は 今月（既定）・2週間・30日・90日 を切り替えられる。ライト・ダークの両方に対応
@@ -253,7 +254,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 
 | 道具 | すること |
 |---|---|
-| `record_symptom` | 症状ごとの段階（`items`：0=なし 1=ちょっと 2=ひどい）・薬の前後（`medication_status`）・メモ・時刻（`recorded_at`、ISO 8601。時差なしは日本時間、省略は今）を1件記録し、その時刻の天気も保存する。保存した id・時刻・段階と天気の要約（取れなければ `weather_error`）を返す |
+| `record_symptom` | 症状ごとの段階（`items`：「なし」「少しある」「つらい」、分からないときは null）・薬の前後（`medication_status`）・メモ・時刻（`recorded_at`、ISO 8601。時差なしは日本時間、省略は今）を1件記録し、その時刻の天気も保存する。保存した id・時刻・段階と天気の要約（取れなければ `weather_error`）を返す |
 | `list_symptoms` | これまでの症状名（よく使う順）。表記ゆれで別の症状にならないよう、記録の前に見る |
 | `get_records` | 直近 `days` 日（7〜365、既定14）の、日ごとの朝7時の天気（天気・気温・湿度・風速・16方位・風力・PM2.5）・1日の雨・症状ごとのいちばん重い段階・予報の印と、最近の記録 |
 | `set_home_area` | 住まいの市区町村を登録する（天気はその役所の位置で取る） |
@@ -265,7 +266,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 
 道具は、今の人（`ALLERGY_LOG_USER_ID`、なければ `users` の1人だけの人）の分だけを読み書きする。HTTP では、ログインした人（下の「認証（Cognito）」）。
 
-入力の確かめ（段階 0〜2、未来・1年より前の時刻を弾く、症状名30文字・メモ200文字まで）は画面と同じ。DB のエラーは種類の名前だけを返す。
+入力の確かめ（段階は言葉（数字は弾く）、未来・1年より前の時刻を弾く、症状名30文字・メモ200文字まで）は画面と同じ。DB のエラーは種類の名前だけを返す。
 
 試験の動かし方：
 
@@ -278,7 +279,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server  # stdio で起動（s
 
 ```sh
 docker compose exec -T db createdb -U allergy allergy_log_test
-for f in db/init/00*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
+for f in db/init/0*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
 ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_stdio -v
 ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_users -v   # 2人の記録が混ざらないこと（天気は取らない）
 docker compose exec -T db dropdb -U allergy allergy_log_test
@@ -362,7 +363,7 @@ Cognito は動的クライアント登録（DCR）に対応していないので
 ブラウザで開き、Google でログインすると、自分の記録だけが見られる1枚のページ。中身は2つだけ（記録の入力・直し・削除は Claude から）。
 
 - 傾向：期間（今月・2週間・30日・90日）の記録の数、毎日の推移（症状・PM2.5・気温・湿度・風速・花粉を日付の軸をそろえて縦に並べ、指した日の値を1行に出す）、天気ごとの症状の重さ（低い・中くらい・高いの3つに分けた平均）
-- 記録の一覧：記録ごとに、症状と段階・薬・メモと、記録したときの天気（気温・湿度・風・PM2.5）と花粉。症状でしぼる・ひどいだけ
+- 記録の一覧：記録ごとに、症状と段階・薬・メモと、記録したときの天気（気温・湿度・風・PM2.5）と花粉。症状でしぼる・つらいだけ
 
 画面と役目（認可コード + PKCE。シークレットのない Web 用のアプリクライアント）:
 

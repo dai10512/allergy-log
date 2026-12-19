@@ -4,7 +4,7 @@
 ALLERGY_LOG_MCP_IT=1 のときだけ動く（ふだんの unittest では飛ばす）。天気の取得で Open-Meteo に繋がる。
 
     docker compose exec -T db createdb -U allergy allergy_log_test
-    for f in db/init/00*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
+    for f in db/init/0*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
     ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_stdio -v
     docker compose exec -T db dropdb -U allergy allergy_log_test
 """
@@ -55,16 +55,16 @@ class McpStdioTest(unittest.TestCase):
             self.assertEqual(r.structured_content, {"symptoms": []})  # 空の DB から始める
 
             r = await c.call_tool("record_symptom", {
-                "items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": "試験"})
+                "items": {"目のかゆみ": "つらい", "鼻づまり": "少しある"}, "medication_status": "before", "note": "試験"})
             self.assertFalse(r.is_error, r.content)
             saved = r.structured_content
-            self.assertEqual(saved["levels"], {"目のかゆみ": "2（ひどい）", "鼻づまり": "1（ちょっと）"})
+            self.assertEqual(saved["levels"], {"目のかゆみ": "つらい", "鼻づまり": "少しある"})
             self.assertTrue("weather" in saved or "weather_error" in saved)
 
             # 入力の誤りは、道具のエラー（is_error）として返り、記録されない
-            for bad in ({"items": {}}, {"items": {"目のかゆみ": 3}}, {"items": {"目のかゆみ": True}},
-                        {"items": {"目のかゆみ": 1}, "recorded_at": "2999-01-01T00:00"},
-                        {"items": {"目のかゆみ": 1}, "medication_status": "later"}):
+            for bad in ({"items": {}}, {"items": {"目のかゆみ": 2}}, {"items": {"目のかゆみ": True}},
+                        {"items": {"目のかゆみ": "少しある"}, "recorded_at": "2999-01-01T00:00"},
+                        {"items": {"目のかゆみ": "少しある"}, "medication_status": "later"}):
                 r = await c.call_tool("record_symptom", bad)
                 self.assertTrue(r.is_error, bad)
 
@@ -75,7 +75,7 @@ class McpStdioTest(unittest.TestCase):
             self.assertFalse(r.is_error, r.content)
             data = r.structured_content
             self.assertEqual(len(data["daily"]), 7)
-            self.assertEqual(data["daily"][-1]["levels"], {"目のかゆみ": 2, "鼻づまり": 1})
+            self.assertEqual(data["daily"][-1]["levels"], {"目のかゆみ": "つらい", "鼻づまり": "少しある"})
             self.assertEqual([x["id"] for x in data["recent"]], [saved["id"]])
             print("\n", saved, "\n", data["daily"][-1], file=sys.stderr)
 
