@@ -38,7 +38,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
 from . import area as areas
-from . import repository
+from . import pollen, repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
 from . import account, oauth_dcr, signup
 from .oauth_dcr import DcrSettings, parse_dcr_settings
@@ -46,7 +46,8 @@ from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
 from .dashboard import summary
 from .daily import RECENT_DAYS, collect_daily_weather
-from .record import MEDICATION_STATUSES, NO_AREA, check_recorded_at, record_place, record_symptom, validate
+from .record import (MEDICATION_STATUSES, NO_AREA, check_recorded_at, pollen_for_record, record_place,
+                     record_symptom, validate)
 
 MAX_NAME = 30    # 症状名の長さの上限（画面と同じ）
 MAX_NOTE = 200   # メモの長さの上限（画面と同じ）
@@ -155,6 +156,12 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status:
         out["weather_error"] = result.get("weather_error")
         if out["weather_error"] == NO_AREA:
             out["hint"] = NO_AREA_HINT
+    p = pollen.compact(pollen_for_record(conn, area_id=area.id if area else None,
+                                         latitude=loc[0] if loc else None, longitude=loc[1] if loc else None,
+                                         day=saved_at.astimezone(TZ).date(), api_key=cfg.pollen_api_key))
+    if p:
+        out["pollen"] = p
+        out["pollen_source"] = pollen.ATTRIBUTION
     return out
 
 
@@ -358,16 +365,34 @@ def records(conn, user_id: int, days: int = 14) -> dict[str, Any]:
     s = summary(conn, user_id, str(days))
     daily = [compact_day(r) for r in s["daily"]]
     home = repository.user_area(conn, user_id)
+    recent = [compact_record(r) for r in s["recent"]]
+    # 花粉：日ごとは住まいの分、最近の記録は答えた場所の分（どちらもその日の daily_pollen）
+    pairs = [(home.id, date.fromisoformat(d["date"])) for d in daily] if home else []
+    pairs += [(r.get("area_id"), r.get("day")) for r in s["recent"]]
+    by_day = repository.pollen_by_day(conn, pairs)
+    if home:
+        for d in daily:
+            p = pollen.compact(by_day.get((home.id, date.fromisoformat(d["date"])), []))
+            if p:
+                d["pollen"] = p
+    for rec, row in zip(recent, s["recent"]):
+        p = pollen.compact(by_day.get((row.get("area_id"), row.get("day")), []))
+        if p:
+            rec["pollen"] = p
+    has_pollen = any("pollen" in x for x in daily + recent)
     return {
         "home_area": home.name if home else None,  # None なら未登録（天気が入らない。set_home_area で登録する）
         "from": daily[0]["date"] if daily else None,
         "to": daily[-1]["date"] if daily else None,
         "legend": ("levels は症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）。記録のない日は levels なし。"
                    "at7 は朝7時の天気（風向は吹いてくる方角・beaufort は風力 0〜12）、rain_day_mm は1日の雨量。"
-                   "forecast に入っている項目は予報の値"),
+                   "forecast に入っている項目は予報の値。"
+                   "pollen はその日の花粉指数（0=なし 1=とても低い 2=低い 3=中くらい 4=高い 5=とても高い）。"
+                   "types は花粉の種類（イネ科・樹木）、plants は植物（スギなど）。花粉を取っていない日は pollen なし"),
         "daily": daily,
-        "recent": [compact_record(r) for r in s["recent"]],
+        "recent": recent,
         "symptoms": s["symptoms"],
+        **({"pollen_source": pollen.ATTRIBUTION} if has_pollen else {}),  # 花粉の値を見せるときは出典を添える（Google の規約）
     }
 
 
@@ -503,11 +528,12 @@ def set_home_area(
 
 
 GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ごとの天気（朝7時の天気・気温・湿度・風速・16方位の風向・風力・PM2.5、"
-                           "1日の雨量）と、症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）、最近の記録数件を返す。"
-                           "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5 など）を分析したり、最近の様子をまとめたりするときに使う。"
+                           "1日の雨量、花粉指数）と、症状ごとのその日いちばん重い段階（0=なし 1=ちょっと 2=ひどい）、最近の記録数件を返す。"
+                           "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5・花粉 など）を分析したり、最近の様子をまとめたりするときに使う。"
                            "forecast に入っている値は予報で、あとで確定値に置き換わる。"
                            "日ごとの天気は住まいの分。最近の記録の place は答えた場所で、その天気はその場所で取ったもの。"
-                           "home_area は天気を取っている住まいの市区町村（null なら未登録）。")
+                           "home_area は天気を取っている住まいの市区町村（null なら未登録）。"
+                           "花粉の値をユーザーに見せるときは pollen_source（出典）も添える。")
 
 
 def get_records(

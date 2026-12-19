@@ -9,3 +9,6 @@ cognito_client_ids   = "xxxxxxxxxxxxxxxxxxxxxxxxxx"
 # claude.ai に URL を貼るだけで繋ぐとき（空なら Client ID とシークレットを手で入れる）
 # cognito_public_client_id = "yyyyyyyyyyyyyyyyyyyyyyyyyy"
 # cognito_login_domain     = "https://<名前>.auth.ap-northeast-1.amazoncognito.com"
+
+# 花粉（Google Pollen API）の鍵を入れた Secrets Manager の秘密の ARN。空なら花粉を取らない（README の「花粉」）
+# pollen_api_key_secret_arn = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:allergy-log/google-pollen-api-key-AbCdEf"

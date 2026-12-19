@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from . import area as areas
-from . import repository, weather
+from . import pollen, repository, weather
 from .config import TZ, get_config, parse_jst
 
 MEDICATION_STATUSES = ("before", "after", "none", "unknown")
@@ -95,6 +95,27 @@ def snapshot_for(latitude: float, longitude: float, recorded_at: datetime | None
     past = recorded_at is not None and (datetime.now(TZ) - recorded_at).total_seconds() > 1800
     return (weather.fetch_snapshot_at(latitude, longitude, recorded_at) if past
             else weather.fetch_snapshot(latitude, longitude))
+
+
+def pollen_for_record(conn, *, area_id: int | None, latitude: float | None, longitude: float | None,
+                      day, api_key: str | None, today=None) -> list[dict[str, Any]]:
+    """記録の場所・日の花粉（daily_pollen の行）。まだなく、その日が今日なら Google から取って貯める。
+
+    過去の日は API が返さないので、貯めてある分だけ。鍵がなければ取らない。取得に失敗しても例外にしない（記録は残す）。
+    """
+    if area_id is None:
+        return []
+    have = repository.pollen_by_day(conn, [(area_id, day)]).get((area_id, day), [])
+    if have or not api_key or latitude is None or longitude is None or day != (today or datetime.now(TZ).date()):
+        return have
+    try:
+        rows = pollen.fetch_today(latitude, longitude, api_key, day)
+        repository.upsert_daily_pollen(conn, area_id, rows)
+        conn.commit()
+    except Exception:  # 通信エラーなど。例外の文には鍵入りの URL が入りうるので出さない
+        conn.rollback()
+        return []
+    return rows
 
 
 def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: float | None,

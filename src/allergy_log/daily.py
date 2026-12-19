@@ -6,6 +6,7 @@
     PYTHONPATH=src .venv/bin/python -m allergy_log.daily                     # 直近3日
     PYTHONPATH=src .venv/bin/python -m allergy_log.daily --past-days 92      # 直近92日まで
     PYTHONPATH=src .venv/bin/python -m allergy_log.daily --since 2025-12-01  # それより前は過去データの API で埋める
+花粉（Google Pollen API）も、鍵（GOOGLE_POLLEN_API_KEY）があれば今日の分を取り、365日を過ぎた分を消す（pollen.py）。
 最後に、記録のときに天気が取れなかった記録の天気も埋める（refetch.py。失敗しても終了コードは変えない）。
 Lambda なら EventBridge Scheduler で毎日1回、collect_daily_weather を呼ぶ。
 """
@@ -14,11 +15,12 @@ from __future__ import annotations
 import argparse
 from datetime import date, timedelta
 
-from . import repository, weather
+from . import pollen, repository, weather
 from .refetch import refetch_missing, summary_text
 from .config import get_config, today_jst
 
 RECENT_DAYS = 92  # これより前は archive API（数日遅れで確定する過去データ）から取る
+POLLEN_KEEP_DAYS = 365  # 花粉（当日の予報の値）を残す日数（Google の規約）
 
 
 def collect_daily_weather(conn, area_id: int, latitude: float, longitude: float, past_days: int = 3,
@@ -37,6 +39,22 @@ def collect_daily_weather(conn, area_id: int, latitude: float, longitude: float,
     except Exception as e:  # 通信エラーなど。日ごとの分は残し、1時間ごとだけあきらめる
         conn.rollback()
         log(f"  ⚠️ hourly_weather: 取得・保存に失敗しました（{type(e).__name__}）")  # 例外の文には座標入りの URL が入りうる
+    return n
+
+
+def collect_daily_pollen(conn, area_id: int, latitude: float, longitude: float, api_key: str,
+                         today: date | None = None) -> int:
+    """その地域の今日の花粉を daily_pollen に入れる（過去の分は API が返さないので、今日の分だけ）。"""
+    rows = pollen.fetch_today(latitude, longitude, api_key, today or today_jst())
+    n = repository.upsert_daily_pollen(conn, area_id, rows)
+    conn.commit()
+    return n
+
+
+def purge_old_pollen(conn, today: date | None = None) -> int:
+    """365日を過ぎた花粉を消す（Google の規約）。"""
+    n = repository.delete_old_pollen(conn, (today or today_jst()) - timedelta(days=POLLEN_KEEP_DAYS - 1))
+    conn.commit()
     return n
 
 
@@ -83,6 +101,19 @@ def main() -> None:
                 print(f"  ⚠️ 取得・保存に失敗しました（{type(e).__name__}）")
                 continue
             print(f"  daily_weather: {n} 日分を保存")
+            if cfg.pollen_api_key:
+                try:  # 花粉が失敗しても、天気の成否（終了コード）は変えない
+                    print(f"  daily_pollen: {collect_daily_pollen(conn, area.id, *loc, cfg.pollen_api_key)} 件を保存")
+                except Exception as e:
+                    conn.rollback()
+                    print(f"  ⚠️ daily_pollen: 取得・保存に失敗しました（{type(e).__name__}）")  # 例外の文には鍵入りの URL が入りうる
+        if cfg.pollen_api_key is None:
+            print("花粉: GOOGLE_POLLEN_API_KEY がないので取りません")
+        try:
+            print(f"花粉: 365日を過ぎた {purge_old_pollen(conn)} 件を消しました")
+        except Exception as e:
+            conn.rollback()
+            print(f"⚠️ 古い花粉の削除に失敗しました（{type(e).__name__}）")
         # 記録のときに天気が取れなかった分も、ついでに埋める（直近 past_days 日。最低3日。--since なら取れる範囲まで）。
         # ここが失敗しても、日ごとの天気の成否（終了コード）は変えない
         try:

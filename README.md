@@ -90,7 +90,18 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 - `weather_snapshots`：記録時点の気象（症状1件に1件）。天気コード（WMO）・気温・湿度・風速（m/s）・風向（度）・気圧・PM2.5・PM10・花粉（jsonb）・API の応答そのもの（`raw`）
 - `symptom_with_weather`：上の2つを結合したビュー。風向を16方位に丸めた `wind_dir_16`・記録の場所の名前 `place` 付き
 
-データの取り先：天気・PM2.5 は Open-Meteo（キー不要。Forecast API と Air Quality API）。花粉は Google Pollen API（キーと課金が必要）なので、今は列だけ用意している。
+- `daily_pollen`：日ごとの花粉（`010`）。地域（`area_id`）・日・種類ごとに1行。`kind` は `type`（イネ科・樹木の大きな分け方）か `plant`（スギ・ヒノキなどの植物）、`upi` は花粉指数 0〜5（0=なし 1=とても低い 2=低い 3=中くらい 4=高い 5=とても高い。季節外などで値がなければ NULL）。`daily.py` が毎日その日の分を取り、記録のときにその日の分がなければそこでも取る。`get_records` は日ごと（住まい）と最近の記録（答えた場所）に `pollen` を付ける
+  - 既存の DB には `db/init/010_daily_pollen.sql` を1回流す（上の「既存の DB にあとから足すとき」。RDS は `infra/app/README.md`）
+
+データの取り先：天気・PM2.5 は Open-Meteo（キー不要。Forecast API と Air Quality API）。花粉は Google Pollen API（下の「花粉」）。`weather_snapshots.pollen` は使わない（花粉は `daily_pollen` に地域・日ごとに貯め、読むときに結ぶ）。
+
+### 花粉（Google Pollen API）
+
+- 鍵：Google Cloud で Pollen API を有効にし、API キーを作る（課金の設定が要る。月5,000回までは無料、そのあと1,000回ごとに約10ドル）。キーは Pollen API だけに絞る。手元は `.env` の `GOOGLE_POLLEN_API_KEY`、AWS は Secrets Manager（`infra/app` の `pollen_api_key_secret_arn`）。キーがなければ花粉は取らず、天気だけ記録する
+- 取れるもの：日本はイネ科（GRASS）と樹木（TREE。スギ・ヒノキなど）。雑草（WEED）は返らない。沖縄はスギ・ヒノキがほぼないので、樹木の値は出ないか低いことが多い
+- 過去の分は取れない（今日から先の予報だけ）。毎日その日の分を貯めるので、使い始める前の日の花粉はない
+- 規約：保存してよいのは「当日の予報の値」だけで、365日まで。`daily.py` が365日を過ぎた行を毎日消す。翌日以降の予報は保存しない。花粉の値を見せるときは「Includes pollen data from Google」を添える（`get_records` の `pollen_source`）
+- 回数の目安：地域ごとに1日1回（`daily.py`）と、記録のときにその日の分がまだないときだけ
 
 ## 集計 SQL の例
 

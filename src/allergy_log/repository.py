@@ -339,6 +339,56 @@ def upsert_daily_weather(conn, area_id: int, rows: list[dict[str, Any]]) -> int:
     return len(rows)
 
 
+def upsert_daily_pollen(conn, area_id: int, rows: list[dict[str, Any]]) -> int:
+    """日ごとの花粉（その日の分だけ）を、その地域の分として入れる。同じ日・種類があれば上書きする。"""
+    for r in rows:
+        conn.execute(
+            """
+            INSERT INTO daily_pollen (area_id, date, kind, code, display_name, upi, category, in_season)
+            VALUES (%(area_id)s, %(date)s, %(kind)s, %(code)s, %(display_name)s, %(upi)s, %(category)s,
+                    %(in_season)s)
+            ON CONFLICT (area_id, date, kind, code) DO UPDATE SET
+                display_name = EXCLUDED.display_name, upi = EXCLUDED.upi, category = EXCLUDED.category,
+                in_season = EXCLUDED.in_season, fetched_at = now()
+            """,
+            {**r, "area_id": area_id},
+        )
+    return len(rows)
+
+
+def has_pollen(conn, area_id: int, day) -> bool:
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM daily_pollen WHERE area_id = %s AND date = %s)",
+                        (area_id, day)).fetchone()[0]
+
+
+def delete_old_pollen(conn, before) -> int:
+    """before より前の日の花粉を消す（Google の規約で、当日の予報の値は365日まで）。"""
+    return conn.execute("DELETE FROM daily_pollen WHERE date < %s", (before,)).rowcount
+
+
+def pollen_by_day(conn, pairs) -> dict[tuple[int, Any], list[dict[str, Any]]]:
+    """(area_id, date) の組ごとの花粉の行。pairs が空なら空。"""
+    pairs = sorted({(a, d) for a, d in pairs if a is not None and d is not None})
+    if not pairs:
+        return {}
+    out: dict[tuple[int, Any], list[dict[str, Any]]] = {}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT p.area_id, p.date, p.kind, p.code, p.display_name, p.upi, p.category, p.in_season
+            FROM daily_pollen p
+            JOIN unnest(%s::bigint[], %s::date[]) AS q(area_id, date) USING (area_id, date)
+            ORDER BY p.area_id, p.date, p.kind DESC, p.code
+            """,
+            ([a for a, _ in pairs], [d for _, d in pairs]),
+        )
+        for area_id, day, kind, code, name, upi, category, in_season in cur.fetchall():
+            out.setdefault((area_id, day), []).append({
+                "kind": kind, "code": code, "display_name": name, "upi": upi,
+                "category": category, "in_season": in_season})
+    return out
+
+
 def logs_without_weather(conn, since, settled_minutes: int = 5) -> list[tuple[int, Any, Area]]:
     """since より後の記録のうち、天気がまだないもの（記録の id・時刻・場所）。古い順。
 

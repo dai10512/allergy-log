@@ -109,3 +109,9 @@ variable "log_retention_days" {
   type        = number
   default     = 30
 }
+
+variable "pollen_api_key_secret_arn" {
+  description = "Google Pollen API の鍵を入れた Secrets Manager の秘密の ARN（値は鍵の文字列そのまま）。空なら花粉を取らない。鍵を tfstate に残さないため、秘密は Terraform の外で作る"
+  type        = string
+  default     = ""
+}
