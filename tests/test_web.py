@@ -243,9 +243,39 @@ class HttpTest(unittest.TestCase):
     def test_consent_post_db_failure(self):
         self.consented_mock.return_value = None
         self.c.cookies.set(web.SESSION_COOKIE, "AT")
-        self.connect.side_effect = [FakeConn(), OSError("db down")]
-        r = self.consent_post({"agree": "yes", "terms_version": signup.TERMS_VERSION})
+        conn = mock.MagicMock()
+        conn.__enter__.return_value = conn
+        self.connect.side_effect = lambda: conn
+        with mock.patch.object(web.repository, "ensure_user_for_sub", side_effect=OSError("db down")), \
+                mock.patch.object(web.repository, "add_consent") as add:
+            r = self.consent_post({"agree": "yes", "terms_version": signup.TERMS_VERSION})
         self.assertEqual(r.status_code, 503)
+        add.assert_not_called()
+        conn.commit.assert_not_called()
+
+    def test_db_down_is_503(self):
+        self.consented_mock.side_effect = OSError("db down")
+        self.c.cookies.set(web.SESSION_COOKIE, "AT")
+        self.assertEqual(self.c.get("/app").status_code, 503)
+        self.assertEqual(self.c.get("/app/consent").status_code, 503)
+        self.c.cookies.clear()
+        state = self.login_cookie()
+        r = self.c.get("/app/callback", params={"code": "CODE", "state": state})
+        self.assertEqual(r.status_code, 503)
+
+    def test_consent_get_expired_token(self):
+        self.c.cookies.set(web.SESSION_COOKIE, "expired")
+        self.assertEqual(self.c.get("/app/consent").headers["location"], "/app/login")
+
+    def test_consent_post_when_already_consented(self):
+        self.c.cookies.set(web.SESSION_COOKIE, "AT")
+        conn = mock.MagicMock()
+        conn.__enter__.return_value = conn
+        self.connect.side_effect = lambda: conn
+        with mock.patch.object(web.repository, "ensure_user_for_sub", return_value=7), \
+                mock.patch.object(web.repository, "add_consent"):
+            r = self.consent_post({"agree": "yes", "terms_version": signup.TERMS_VERSION})
+        self.assertEqual((r.status_code, r.headers["location"]), (303, "/app"))  # 2回押しても同じ（ON CONFLICT DO NOTHING）
 
     def test_logout_checks_origin(self):
         self.assertEqual(self.c.post("/app/logout").status_code, 403)

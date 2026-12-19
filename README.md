@@ -361,7 +361,7 @@ Cognito は動的クライアント登録（DCR）に対応していないので
 
 1. `GET /app/login` → Cognito（Google）→ `GET /app/callback` で state を確かめ、トークンを取る
 2. アクセストークンを `__Host-al_session`（HttpOnly・Secure・SameSite=Lax）に入れる。サーバーには何も残さず、毎回 JWKS で確かめる。切れたらログインし直し
-3. 今の版の規約にまだ同意していない人は `/app/consent` の同意画面へ（claude.ai の入口と同じ文面）。`POST /app/consent`（Origin を確かめる）で、初めての人は users を作り、consents に今の版を書いて `/app` へ。同意するまで記録は見えない。claude.ai のコネクタから先に同意した人は、ここを飛ばす
+3. 今の版の規約にまだ同意していない人は `/app/consent` の同意画面へ（claude.ai の入口と同じ文面）。`POST /app/consent`（Origin を確かめる）で、初めての人は users を作り、consents に今の版を書いて `/app` へ。同意するまで記録は見えない。claude.ai のコネクタから先に同意した人は、ここを飛ばす。退会した人がもう一度同意すると、空のアカウントで登録し直す（記録は戻らない）
 4. `POST /app/logout`（Origin を確かめる）→ Cognito のログアウト → `/app/signed-out`
 
 - Web 用のクライアントのスコープは `openid` だけ。`COGNITO_CLIENT_IDS` に入れないので、このトークンでは `/mcp` を使えない（ページの側も Web 用のクライアントのトークンしか受け付けない）

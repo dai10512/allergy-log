@@ -272,16 +272,29 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         sub = sub_for(token)
         return consented(sub) if sub else None
 
-    def where_to(token: str | None) -> tuple[str | None, int | None]:
-        """(行き先, 同意した人の id)。ログインがだめなら LOGIN_PATH、同意がまだなら CONSENT_PATH、よければ (None, id)。"""
+    def where_to(token: str | None) -> str | None:
+        """行き先。ログインがだめなら LOGIN_PATH、同意がまだなら CONSENT_PATH、よければ None。DB が落ちていれば例外。"""
         sub = sub_for(token)
         if sub is None:
-            return LOGIN_PATH, None
-        user_id = consented(sub)
-        return (CONSENT_PATH, None) if user_id is None else (None, user_id)
+            return LOGIN_PATH
+        return CONSENT_PATH if consented(sub) is None else None
+
+    def unavailable() -> HTMLResponse:
+        return _html(message_page("開けませんでした", "しばらくしてから、もう一度開いてください。", (APP_PATH, "開き直す")),
+                     status=503)
+
+    async def route_for(request: Request) -> str | None | HTMLResponse:
+        """where_to を呼ぶ。DB が落ちていれば、503 の画面を返す。"""
+        try:
+            return await anyio.to_thread.run_sync(where_to, request.cookies.get(SESSION_COOKIE))
+        except Exception as e:  # noqa: BLE001
+            log.warning("同意を確かめられませんでした（%s）", type(e).__name__)
+            return unavailable()
 
     async def app_page(request: Request) -> Response:
-        go, _ = await anyio.to_thread.run_sync(where_to, request.cookies.get(SESSION_COOKIE))
+        go = await route_for(request)
+        if isinstance(go, Response):
+            return go
         if go:
             return RedirectResponse(go, status_code=303, headers=NO_STORE)
         text, csp = page(s)
@@ -294,7 +307,9 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
                          "form-action 'self'")
 
     async def consent_get(request: Request) -> Response:
-        go, _ = await anyio.to_thread.run_sync(where_to, request.cookies.get(SESSION_COOKIE))
+        go = await route_for(request)
+        if isinstance(go, Response):
+            return go
         if go != CONSENT_PATH:  # ログインがまだならログインへ、同意済みなら記録のページへ
             return RedirectResponse(go or APP_PATH, status_code=303, headers=NO_STORE)
         return consent_html()
@@ -346,11 +361,16 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         try:
             tokens = await anyio.to_thread.run_sync(exchange_code, s, code, saved[1], post)
             token = tokens["access_token"]
-            go, _ = await anyio.to_thread.run_sync(where_to, token)
         except (OSError, ValueError) as e:
             log.warning("ページのログインに失敗しました（%s）", type(e).__name__)
             return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
                                       (LOGIN_PATH, "もう一度ログイン")), status=502)
+        try:
+            go = await anyio.to_thread.run_sync(where_to, token)
+        except Exception as e:  # noqa: BLE001  DB が落ちているなど
+            log.warning("ページのログインで、同意を確かめられませんでした（%s）", type(e).__name__)
+            return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
+                                      (LOGIN_PATH, "もう一度ログイン")), status=503)
         if go == LOGIN_PATH:  # 取れたばかりのトークンを受け付けない（設定の食い違いなど）。回さずに止める
             log.warning("ページのログインで、トークンを受け付けませんでした")
             resp = _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
