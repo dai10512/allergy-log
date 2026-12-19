@@ -871,7 +871,7 @@ def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSett
                            delete_login=delete_login, page_routes=web.routes(
                                page, cs, _connect,
                                analyzer=analysis.Analyzer(analysis_settings) if analysis_settings else None,
-                               delete_login=delete_login) if page else None)
+                               delete_login=delete_login) + web.demo_routes() if page else None)
     print(f"MCP（Streamable HTTP・Cognito の認証あり{'・DCR の窓口あり' if dcr else ''}）: http://{host}:{port}{HTTP_PATH}",
           file=sys.stderr)
     web.hide_query_in_access_log()  # /app/callback・/authorize の code・state をログに残さない

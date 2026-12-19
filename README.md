@@ -403,6 +403,14 @@ AWS 側（CloudFront のドメインは infra/app で決まるので、2回に�
 2. `infra/cognito` に `web_origin`（例：`https://dxxxx.cloudfront.net`）を入れて apply し、`cognito_web_client_id` を出す
 3. その ID を `infra/app` の `cognito_web_client_id` に入れて apply する。ALB は `/app`・`/app/*` をコンテナに回す（`infra/app/alb.tf`）。`/app` が開けるのは、この手順のあと
 
+ログインなしのデモ画面 `/demo`（作り物のデータをメモリ上で返す。DB・Cognito につながない。プロフィールの GIF 用）。Cognito の設定なしで手元で起動する:
+
+```sh
+PYTHONPATH=src .venv/bin/python -m allergy_log.web 8767   # http://127.0.0.1:8767/demo
+```
+
+（本番のコンテナにも `/demo` は載るが、ALB は `/app` 系だけを回すので外からは開かない。）
+
 見本のデータで画面を見る（本物の記録を写さないため。手元の空の DB にだけ入る）:
 
 ```sh

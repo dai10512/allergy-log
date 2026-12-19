@@ -54,6 +54,8 @@ data/
 *.jpg
 *.jpeg
 *.gif
+# デモ画面（作り物のデータ）の GIF だけは入れる。README に載せる
+!docs/demo.gif
 *.webp
 test-results/
 playwright-report/

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import math
 import os
 import random
@@ -61,6 +62,31 @@ def level_for(day: dict, base: float, rng: random.Random) -> str:
     return "none" if score < 0.7 else "mild" if score < 1.6 else "severe"
 
 
+def make_records(plan: list[dict], rng: random.Random):
+    """作り物の記録を1件ずつ返す：(その日の天気, 時刻, {症状: 段階}, メモ, 薬, 記録したときの天気)。DB に書かない（seed と /demo で共通）。"""
+    base = {"目のかゆみ": 0.6, "鼻水": 0.4, "くしゃみ": 0.3, "鼻づまり": 0.1}
+    now = datetime.now(TZ)
+    for d in plan:
+        if rng.random() < 0.15:  # 記録しない日もある
+            continue
+        for _ in range(rng.choice([1, 1, 2, 2, 3])):
+            at = datetime.combine(d["date"], time(rng.randint(7, 22), rng.choice([0, 10, 20, 30, 40, 50])), TZ)
+            if at > now - timedelta(minutes=10):
+                continue
+            items = {s: level_for(d, base[s], rng) for s in rng.sample(SYMPTOMS, rng.randint(2, 4))}
+            note = rng.choice(NOTES)
+            med = rng.choice(["before", "before", "after", "none"])
+            shift = (at.hour - 7) / 15  # 昼に向けて少し暖かく・乾く
+            snap = {
+                "weather_code": d["weather_code"], "weather_text": weather_text(d["weather_code"]),
+                "temperature": round(d["temperature"] + 3 * shift + rng.gauss(0, .5), 1),
+                "humidity": int(max(30, min(100, d["humidity"] - 10 * shift + rng.gauss(0, 3)))),
+                "wind_speed": round(max(0.2, d["wind_speed"] + rng.gauss(0, .8)), 1), "wind_direction": d["wind_direction"],
+                "pressure": round(1013 + rng.gauss(0, 4), 1), "pm2_5": round(max(1, d["pm2_5"] + rng.gauss(0, 3)), 1),
+            }
+            yield d, at, items, note, med, snap
+
+
 def seed(conn, days: int = 90, rng: random.Random | None = None) -> dict:
     rng = rng or random.Random(20261219)
     if conn.execute("SELECT count(*) FROM symptom_logs").fetchone()[0]:
@@ -87,34 +113,70 @@ def seed(conn, days: int = 90, rng: random.Random | None = None) -> dict:
             {"date": d["date"], "kind": "plant", "code": "JAPANESE_CYPRESS", "display_name": "ヒノキ", "upi": d["tree"], "category": None, "in_season": True},
         ])
 
-    base = {"目のかゆみ": 0.6, "鼻水": 0.4, "くしゃみ": 0.3, "鼻づまり": 0.1}
     records = 0
-    now = datetime.now(TZ)
-    for d in plan:
-        if rng.random() < 0.15:  # 記録しない日もある
-            continue
-        for _ in range(rng.choice([1, 1, 2, 2, 3])):
-            at = datetime.combine(d["date"], time(rng.randint(7, 22), rng.choice([0, 10, 20, 30, 40, 50])), TZ)
-            if at > now - timedelta(minutes=10):
-                continue
-            items = {s: level_for(d, base[s], rng) for s in rng.sample(SYMPTOMS, rng.randint(2, 4))}
-            log_id = repository.insert_symptom(
-                conn, user_id=user_id, symptoms=list(items), severity=None, note=rng.choice(NOTES), recorded_at=at,
-                medication_status=rng.choice(["before", "before", "after", "none"]), area_id=area.id)
-            repository.insert_symptom_items(conn, log_id, items)
-            shift = (at.hour - 7) / 15  # 昼に向けて少し暖かく・乾く
-            repository.insert_weather_snapshot(conn, log_id, {
-                "observed_at": at.replace(minute=0), "latitude": DEMO_AREA["latitude"], "longitude": DEMO_AREA["longitude"],
-                "weather_code": d["weather_code"], "weather_text": weather_text(d["weather_code"]),
-                "temperature": round(d["temperature"] + 3 * shift + rng.gauss(0, .5), 1),
-                "humidity": int(max(30, min(100, d["humidity"] - 10 * shift + rng.gauss(0, 3)))),
-                "wind_speed": round(max(0.2, d["wind_speed"] + rng.gauss(0, .8)), 1), "wind_direction": d["wind_direction"],
-                "pressure": round(1013 + rng.gauss(0, 4), 1), "pm2_5": round(max(1, d["pm2_5"] + rng.gauss(0, 3)), 1),
-                "pm10": None, "pollen": None, "source": "demo", "raw": {"demo": True},
-            })
-            records += 1
+    for d, at, items, note, med, snap in make_records(plan, rng):
+        log_id = repository.insert_symptom(
+            conn, user_id=user_id, symptoms=list(items), severity=None, note=note, recorded_at=at,
+            medication_status=med, area_id=area.id)
+        repository.insert_symptom_items(conn, log_id, items)
+        repository.insert_weather_snapshot(conn, log_id, {
+            "observed_at": at.replace(minute=0), "latitude": DEMO_AREA["latitude"], "longitude": DEMO_AREA["longitude"],
+            **snap, "pm10": None, "pollen": None, "source": "demo", "raw": {"demo": True}})
+        records += 1
     conn.commit()
     return {"user_id": user_id, "area": area.name, "days": days, "records": records}
+
+
+# ---- /demo 用：DB を使わず、同じ作り方でメモリ上に作る ----
+
+DIRS16 = ["北", "北北東", "北東", "東北東", "東", "東南東", "南東", "南南東", "南", "南南西", "南西", "西南西", "西", "西北西", "北西", "北北西"]
+BEAUFORT_LIMITS = (0.3, 1.6, 3.4, 5.5, 8.0, 10.8, 13.9, 17.2, 20.8, 24.5, 28.5, 32.7)
+DEMO_SEED = 20261219
+DEMO_DAYS = 90
+_LEVEL_ORDER = ["なし", "少しある", "つらい"]
+
+
+def _pollen(d: dict) -> dict:
+    return {"types": {"イネ科": d["grass"], "樹木": d["tree"]}, "plants": {"イネ科": d["grass"], "ヒノキ": d["tree"]}}
+
+
+@functools.lru_cache(maxsize=None)
+def demo_summary(period: str) -> dict:
+    """/app/api/summary（web.page_data）と同じ形の、作り物のデータ。乱数は固定の seed。期間ごとに1回だけ作る。"""
+    plan = make_days(DEMO_DAYS, random.Random(DEMO_SEED))
+    records = []
+    for n, (d, at, items, note, med, snap) in enumerate(make_records(plan, random.Random(DEMO_SEED + 1)), 1):
+        records.append({
+            "id": n, "recorded_at": at, "day": d["date"],
+            "levels": {k: repository.level_word(v) for k, v in items.items()},
+            "max_level": repository.level_word(repository.max_level(items.values())),
+            "medication_status": med, "note": note, "place": DEMO_AREA["name"], "area_id": 1,
+            "weather_code": snap["weather_code"], "weather_text": snap["weather_text"], "temperature": snap["temperature"],
+            "humidity": snap["humidity"], "wind_speed": snap["wind_speed"],
+            "wind_dir_16": DIRS16[round(snap["wind_direction"] / 22.5) % 16], "pm2_5": snap["pm2_5"], "pollen": _pollen(d)})
+    today = today_jst()
+    start = today.replace(day=1) if period == "month" else today - timedelta(days=int(period) - 1)
+    daily = []
+    for d in plan:
+        if d["date"] < start:
+            continue
+        levels: dict[str, str] = {}
+        for r in records:
+            if r["day"] == d["date"]:
+                for k, v in r["levels"].items():
+                    if k not in levels or _LEVEL_ORDER.index(v) > _LEVEL_ORDER.index(levels[k]):
+                        levels[k] = v
+        daily.append({
+            "day": d["date"], "levels": levels or None, "precipitation_sum": d["precipitation_sum"],
+            "at7_weather_code": d["weather_code"], "at7_weather_text": weather_text(d["weather_code"]),
+            "at7_temperature": d["temperature"], "at7_humidity": d["humidity"], "at7_wind_speed": d["wind_speed"],
+            "at7_wind_direction": d["wind_direction"], "at7_beaufort": sum(d["wind_speed"] >= t for t in BEAUFORT_LIMITS),
+            "at7_pm2_5": d["pm2_5"], "day_is_forecast": False, "at7_is_forecast": False, "pollen": _pollen(d)})
+    return {
+        "days": (today - start).days + 1, "daily": daily, "symptoms": list(SYMPTOMS),
+        "records_truncated": False, "records": [r for r in reversed(records) if r["day"] >= start],
+        "has_any_record": True, "home_area": DEMO_AREA["name"], "pollen_source": "作り物のデータです（実際の花粉ではありません）",
+        "analysis_enabled": False}
 
 
 def main() -> None:

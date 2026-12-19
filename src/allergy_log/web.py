@@ -38,6 +38,7 @@ from psycopg.rows import dict_row
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from . import demo as demo_data
 from . import pollen, repository, signup
 from .analysis import AnalysisError, Analyzer
 from .auth import CognitoSettings, CognitoTokenVerifier
@@ -55,6 +56,8 @@ CONSENT_PATH = "/app/consent"
 LOGOUT_PATH = "/app/logout"
 SIGNED_OUT_PATH = "/app/signed-out"
 API_PATH = "/app/api/summary"
+DEMO_PATH = "/demo"                   # ログインなしで操作できる見本（作り物のデータ。DB・Cognito につながない）
+DEMO_API_PATH = "/demo/api/summary"
 ANALYSIS_PATH = "/app/api/analysis"   # POST。Bedrock の Claude に傾向を聞く（BEDROCK_MODEL_ID があるときだけ）
 SESSION_COOKIE = "__Host-al_session"   # __Host-：Secure・Path=/・Domain なしでしか置けない（ほかのサブドメインから上書きさせない）
 LOGIN_COOKIE = "__Host-al_login"       # ログインの途中の state と code_verifier
@@ -178,19 +181,34 @@ def _sha256(text: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
 
 
-def page(s: WebSettings) -> tuple[str, str]:
-    """web.html と、その CSP。<script> と <style>（1つずつ）のハッシュだけを許す（style="" も外のスクリプトも動かない）。"""
+DEMO_BAND = (f'<div class="demo-band" role="note"><strong>デモ（作り物のデータ）</strong>です。実在の人の記録ではありません。'
+             f'自分の記録を付けるには <a href="{SIGNUP_PATH}">新規登録</a>（<a href="{WELCOME_PATH}">ログイン</a>）へ。</div>')
+LOGOUT_FORM = '<div class="who"><form method="post" action="/app/logout"><button type="submit">ログアウト</button></form></div>'
+
+
+def page(s: WebSettings | None, demo: bool = False) -> tuple[str, str]:
+    """web.html と、その CSP。<script> と <style>（1つずつ）のハッシュだけを許す（style="" も外のスクリプトも動かない）。
+
+    demo=True（s は None でよい）：デモの帯を出し、ログアウトを隠し、API を DEMO_API_PATH に向ける（ハッシュは置き換えたあとの文で計算する）。"""
     text = HTML.read_text(encoding="utf-8").replace("{FAVICON}", signup.FAVICON).replace("{LOGO}", signup.LOGO_SVG)
+    if demo:
+        for old in (LOGOUT_FORM, API_PATH):
+            if old not in text:
+                raise RuntimeError(f"web.html に {old[:30]} がない（デモ用の置き換えができない）")
+        text = text.replace(LOGOUT_FORM, "").replace(API_PATH, DEMO_API_PATH).replace("{DEMO_BAND}", DEMO_BAND)
+    else:
+        text = text.replace("{DEMO_BAND}", "")
     hashes = {}
     for tag in ("script", "style"):
         found = re.findall(rf"<{tag}>(.*?)</{tag}>", text, re.S)
         if len(found) != 1 or re.search(rf"<{tag}[\s>]", text.replace(f"<{tag}>", "", 1)):
             raise RuntimeError(f"web.html の <{tag}> は1つだけにする（CSP のハッシュが合わなくなるため）")
         hashes[tag] = _sha256(found[0])
+    form_action = "'none'" if s is None else f"'self' {s.login_domain}"
     csp = ("default-src 'none'; "
            f"script-src {hashes['script']}; style-src {hashes['style']}; connect-src 'self'; img-src data:; "
            # ログアウトのフォームは、このサーバーから Cognito のログアウトへ転送する（転送先にも form-action が効くブラウザがある）
-           f"frame-ancestors 'none'; base-uri 'none'; form-action 'self' {s.login_domain}")
+           f"frame-ancestors 'none'; base-uri 'none'; form-action {form_action}")
     return text, csp
 
 
@@ -218,6 +236,32 @@ def welcome_page() -> str:
 <p><small>Google でログインする前に、利用規約とプライバシーポリシーへの同意をお願いしています。
 登録していない Google アカウントでログインしても、登録はされません。</small></p></div>
 <p class="links"><small><a href="{signup.TERMS_PATH}">利用規約</a> ・ <a href="{signup.PRIVACY_PATH}">プライバシーポリシー</a></small></p>""", brand=True)
+
+
+# ---- デモ（ログインなし。作り物のデータをメモリ上で返す） ----
+
+def demo_routes() -> list:
+    """(パス, メソッド, 関数) の一覧。DB・Cognito を使わないので、routes() とは別にいつでも出せる。"""
+    async def demo_page(request: Request) -> Response:  # noqa: ARG001
+        text, csp = page(None, demo=True)
+        return _html(text, csp=csp)
+
+    async def demo_api(request: Request) -> Response:
+        headers = {**BASE_HEADERS, **NO_STORE, "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"}
+        period = request.query_params.get("period", "month")
+        if period not in PERIODS:
+            return JSONResponse({"error": "期間が違います"}, status_code=400, headers=headers)
+        body = json.dumps(demo_data.demo_summary(period), default=_json_default, ensure_ascii=False).encode()
+        return Response(body, media_type="application/json", headers=headers)
+
+    return [(DEMO_PATH, ["GET"], demo_page), (DEMO_API_PATH, ["GET"], demo_api)]
+
+
+def demo_app():
+    """/demo だけの Starlette アプリ（Cognito・DB の設定なしで、手元で試すため）。"""
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+    return Starlette(routes=[Route(p, f, methods=m) for p, m, f in demo_routes()])
 
 
 # ---- ログイン ----
@@ -561,3 +605,17 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
     if analyzer is not None:
         found.append((ANALYSIS_PATH, ["POST"], api_analysis))
     return found
+
+
+def main() -> None:
+    """手元で /demo だけを起動する（Cognito・DB の設定は要らない）:  PYTHONPATH=src .venv/bin/python -m allergy_log.web [ポート]"""
+    import sys
+
+    import uvicorn
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8767
+    print(f"デモ: http://127.0.0.1:{port}{DEMO_PATH}", file=sys.stderr)
+    uvicorn.run(demo_app(), host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

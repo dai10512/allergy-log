@@ -127,3 +127,7 @@ claude.ai（スマホ・Mac のどちらでも）に話しかけて記録し、�
 - [ ] **(11) 自宅の座標の保存**：`weather_snapshots.latitude`・`longitude` に1行ずつ入り、`raw`（jsonb）の中にも入っている。列を消すか、丸めるか、`raw` から抜くかを決める
 - [ ] **Row Level Security（Postgres の行ごとの権限）**：今は人ごとの絞り込みをコードの SQL（`WHERE user_id = …`）だけで行っている。人が増えたり、AWS に移したりするときに、DB の側でも他人の行を読めないようにする（RLS）かを決める。段階3では入れない
 - [ ] **(12) Mac の中の健康の記録**：DB は Docker Desktop のディスク（`Docker.raw`）に平文で入る。FileVault が有効かを確かめる。`pg_dump` のバックアップを取るなら、暗号化して置く（`.gitignore` 済みの場所に）
+
+## デモ画面
+
+- ✅ `/demo`（ログインなし・作り物のデータ。`web.demo_routes`・`demo.demo_summary`）。手元の起動は README。GIF は `docs/demo.gif`

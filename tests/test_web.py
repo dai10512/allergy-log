@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from datetime import date, datetime
 from types import SimpleNamespace
@@ -533,6 +534,60 @@ class PageDataTest(unittest.TestCase):
         self.assertEqual(len(data["records"]), web.RECORDS_LIMIT)
         params = conn.cursor.return_value.__enter__.return_value.execute.call_args.args[1]
         self.assertEqual(params, {"user_id": 7, "start": self.D1, "limit": web.RECORDS_LIMIT + 1})
+
+
+class DemoTest(unittest.TestCase):
+    def setUp(self):
+        self.c = TestClient(web.demo_app(), follow_redirects=False)
+
+    def test_demo_page_without_login(self):
+        r = self.c.get("/demo")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("デモ（作り物のデータ）", r.text)
+        self.assertIn("/demo/api/summary", r.text)
+        self.assertNotIn("/app/api/summary", r.text)
+        self.assertNotIn("/app/logout", r.text)
+        self.assertIn(web.SIGNUP_PATH, r.text)
+        self.assertIn("form-action 'none'", r.headers["content-security-policy"])
+
+    def test_demo_csp_hashes_match(self):
+        text, csp = web.page(None, demo=True)
+        for tag in ("script", "style"):
+            body = re.findall(rf"<{tag}>(.*?)</{tag}>", text, re.S)
+            self.assertEqual(len(body), 1)
+            self.assertIn(web._sha256(body[0]), csp)
+
+    def test_real_page_has_no_demo_band(self):
+        text, _ = web.page(S)
+        self.assertNotIn("デモ（作り物のデータ）", text)
+        self.assertIn("/app/api/summary", text)
+
+    def test_demo_api_shape(self):
+        for period in web.PERIODS:
+            r = self.c.get("/demo/api/summary", params={"period": period})
+            self.assertEqual(r.status_code, 200)
+            data = r.json()
+            self.assertFalse(data["analysis_enabled"])
+            self.assertTrue(data["has_any_record"])
+            self.assertTrue(data["home_area"])
+            self.assertEqual(len(data["daily"]), data["days"])
+            self.assertTrue(data["records"])
+            self.assertEqual({"day", "levels", "at7_temperature", "at7_beaufort", "pollen"} - set(data["daily"][0]), set())
+            self.assertEqual({"id", "recorded_at", "levels", "max_level", "weather_text", "wind_dir_16", "pollen"}
+                             - set(data["records"][0]), set())
+            self.assertTrue(set(data["records"][0]["levels"].values()) <= {"なし", "少しある", "つらい"})
+
+    def test_demo_api_is_fixed_and_period_checked(self):
+        a = self.c.get("/demo/api/summary?period=30").json()
+        self.assertEqual(a, self.c.get("/demo/api/summary?period=30").json())
+        self.assertLess(len(self.c.get("/demo/api/summary?period=14").json()["daily"]), len(a["daily"]))
+        self.assertEqual(self.c.get("/demo/api/summary?period=1").status_code, 400)
+
+    def test_real_api_still_requires_login(self):
+        app = Starlette(routes=[Route(p, f, methods=m)
+                                for p, m, f in web.routes(S, CS, mock.Mock(), decode=mock.Mock(side_effect=ValueError))])
+        r = TestClient(app, base_url=ORIGIN, follow_redirects=False).get("/app/api/summary")
+        self.assertEqual(r.status_code, 401)
 
 
 if __name__ == "__main__":
