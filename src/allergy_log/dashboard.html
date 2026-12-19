@@ -185,7 +185,7 @@ const DIRS16 = ["北","北北東","北東","東北東","東","東南東","南東
 const dir16 = (deg) => deg == null ? "—" : DIRS16[Math.round(deg / 22.5) % 16];
 const BEAUFORT = ["静穏","至軽風","軽風","軟風","和風","疾風","雄風","強風","疾強風","大強風","全強風","暴風","颶風"];
 const md = (day) => `${+day.slice(5, 7)}/${+day.slice(8, 10)}`;
-const dow = (day) => "日月火水木金土"[new Date(day + "T00:00:00+09:00").getDay()];
+const dow = (day) => "日月火水木金土"[new Date(day + "T00:00:00Z").getUTCDay()];
 const windText = (d) => d.at7_wind_speed == null ? "風 —"
   : `${dir16(d.at7_wind_direction)}の風 ${fmt(d.at7_wind_speed)} m/s（風力${d.at7_beaufort}・${BEAUFORT[d.at7_beaufort] ?? ""}）`;
 
@@ -208,7 +208,7 @@ function renderToday(data) {
       chip.style.background = `color-mix(in srgb, ${levelColor(lv)} 16%, transparent)`;
       chips.append(chip);
     }
-    const tm = new Date(latest.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+    const tm = new Date(latest.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
     sym.append(chips, h("div", { className: "muted", textContent: [`${tm} の記録`, latest.place, MED[latest.medication_status]].filter(Boolean).join("・") }),
                latest.note ? h("div", { className: "note", textContent: latest.note }) : null);
   } else {
@@ -294,7 +294,7 @@ function renderRecent(data) {
   const rows = data.recent.filter((r) => r !== shownToday).slice(0, 3);  // 今日のカードと同じものは出さない
   document.getElementById("recent-card").hidden = rows.length === 0;
   document.getElementById("recent").replaceChildren(...rows.map((r) => {
-    const when = new Date(r.recorded_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const when = new Date(r.recorded_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
     const lv = Object.entries(r.levels || {}).map(([k, v]) => `${k}：${LEVEL[v]}`).join("　");
     const wx = [r.weather_text, r.wind_dir_16 && `${r.wind_dir_16}の風 ${fmt(r.wind_speed)}m/s`, r.humidity != null && `湿度${fmt(r.humidity, 0)}%`].filter(Boolean).join("・");
     return h("div", { className: "rec" },

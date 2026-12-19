@@ -448,6 +448,15 @@ class HttpTest(unittest.TestCase):
         self.assertNotIn("db down", r.text)
 
 
+class HtmlMarkupTest(unittest.TestCase):
+    def test_period_buttons_start_with_aria_pressed(self):
+        text = web.HTML.read_text(encoding="utf-8")
+        self.assertIn('<button data-period="month" aria-pressed="true">', text)
+        for p in ("14", "30", "90"):
+            self.assertIn(f'<button data-period="{p}" aria-pressed="false">', text)
+        self.assertNotIn("e.message", text)
+
+
 class PageDataTest(unittest.TestCase):
     D1, D2 = date(2026, 12, 18), date(2026, 12, 19)
 

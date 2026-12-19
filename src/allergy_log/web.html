@@ -8,7 +8,7 @@
 <link rel="icon" href="{FAVICON}">
 <style>
   :root {
-    --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb; --soft: #eef0f3;
+    --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #5b6470; --line: #e5e7eb; --soft: #eef0f3;
     --lv0: #3fa66b; --lv1: #f0a020; --lv2: #d63939;            /* 症状の段階だけに使う（なし／ちょっと／ひどい） */
     --wind: #4b5b7c; --rain: #4a90d9;  /* 天気だけに使う */
     --accent: #3b6fd4;  /* 傾向のグラフ（1系列）に使う */
@@ -65,50 +65,25 @@
             font-weight: 600; font-size: 12px; min-width: 96px; }
   tr.group th.item { color: var(--muted); font-size: 11px; padding-top: 10px; }
   thead th { font-weight: 600; color: var(--muted); font-size: 11px; line-height: 1.2; border-bottom: 1px solid var(--line); }
-  thead th .dw { display: block; font-weight: 400; font-size: 10px; }
+  thead th .dw { display: block; font-weight: 400; font-size: 11px; }
   tr.sep th, tr.sep td { border-top: 2px solid var(--line); }
   td.is-today, th.is-today { background: color-mix(in srgb, var(--rain) 8%, var(--card)); }
   thead th.is-today { color: var(--text); }
   .wx { font-size: 18px; line-height: 1; }
   .arrow { display: block; margin: 0 auto 2px; width: 14px; color: var(--wind); font-weight: 700; }
   .strong { font-weight: 700; color: var(--wind); }
-  .dir { display: block; font-size: 9px; color: var(--muted); letter-spacing: -0.5px; }
+  .dir { display: block; font-size: 11px; color: var(--muted); letter-spacing: -0.5px; }
   .strong-rain { font-weight: 700; color: var(--rain); }
   td.fc, td.fc .strong, td.fc .strong-rain, td.fc .arrow { color: var(--muted); }  /* 予報の値（その日のうちに取ったもの） */
   td.fc .wx { opacity: .55; }
   .face { font-size: 18px; line-height: 1; }
   td.symcell { border-radius: 6px; }
-  .blank { color: var(--line); font-weight: 700; }
+  .blank { color: var(--muted); font-weight: 700; }
   @media (max-width: 559px) { th, td { min-width: 36px; } th.item { min-width: 90px; font-size: 11px; padding-right: 6px; } .pc { display: none; } }
   @media (min-width: 560px) { .sp { display: none; } }
 
-  /* 話しかけて記録 */
-  #input-card { padding: 10px; }
-  .say { display: flex; gap: 8px; align-items: flex-end; }
-  .say-box { position: relative; flex: 1; display: flex; }
-  .say textarea { flex: 1; font: inherit; font-size: 15px; line-height: 1.4; padding: 11px 44px 11px 12px; border-radius: 10px;
-                  resize: none; overflow: hidden; min-height: 44px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
-  .mic { position: absolute; right: 4px; bottom: 4px; width: 36px; height: 36px; border: 0; border-radius: 8px;
-         background: transparent; font-size: 18px; cursor: pointer; }
-  .mic.on { background: color-mix(in srgb, var(--lv2) 18%, transparent); }
-  #say-status { margin: 6px 2px 0; }
-  button.primary { border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer;
-                   background: var(--text); color: var(--card); min-height: 44px; }
-  button.primary:disabled { opacity: .5; cursor: default; }
-  button.ghost, button.primary.ghost { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer;
+  button.ghost { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer;
                  background: transparent; color: var(--muted); min-height: 44px; }
-  .pv { margin-top: 10px; display: grid; gap: 10px; }
-  .pv-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .pv-row .name { font-weight: 600; }
-  .faces { display: inline-flex; gap: 4px; }
-  .faces button { border: 1px solid var(--line); background: transparent; border-radius: 10px; font-size: 22px;
-                  min-width: 46px; min-height: 42px; cursor: pointer; opacity: .55; }
-  .faces button[aria-pressed="true"] { opacity: 1; border-color: currentColor;
-                                       background: color-mix(in srgb, currentColor 16%, transparent); }
-  .pv select, .pv input { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
-                          background: var(--bg); color: var(--text); }
-  .pv input[type=text] { flex: 1; min-width: 160px; }
-  .pv-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
   /* 記録の一覧 */
   .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -150,7 +125,7 @@
   #charts { display: grid; gap: 2px; }
   .chart { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
   .chart .grid { stroke: var(--line); stroke-width: 1; }
-  .chart .axis { fill: var(--muted); font-size: 10px; }
+  .chart .axis { fill: var(--muted); font-size: 11px; }
   .chart .ttl { fill: var(--text); font-size: 11px; font-weight: 600; }
   .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .chart .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
@@ -176,10 +151,10 @@
   <header>
     <h1>{LOGO}症状と天気の記録</h1>
     <div class="seg" role="group" aria-label="期間">
-      <button data-period="month">今月</button>
-      <button data-period="14">2週間</button>
-      <button data-period="30">30日</button>
-      <button data-period="90">90日</button>
+      <button data-period="month" aria-pressed="true">今月</button>
+      <button data-period="14" aria-pressed="false">2週間</button>
+      <button data-period="30" aria-pressed="false">30日</button>
+      <button data-period="90" aria-pressed="false">90日</button>
     </div>
     <div class="who"><form method="post" action="/app/logout"><button type="submit">ログアウト</button></form></div>
   </header>
@@ -242,7 +217,7 @@ const DIRS16 = ["北","北北東","北東","東北東","東","東南東","南東
 const dir16 = (deg) => deg == null ? "—" : DIRS16[Math.round(deg / 22.5) % 16];
 const BEAUFORT = ["静穏","至軽風","軽風","軟風","和風","疾風","雄風","強風","疾強風","大強風","全強風","暴風","颶風"];
 const md = (day) => `${+day.slice(5, 7)}/${+day.slice(8, 10)}`;
-const dow = (day) => "日月火水木金土"[new Date(day + "T00:00:00+09:00").getDay()];
+const dow = (day) => "日月火水木金土"[new Date(day + "T00:00:00Z").getUTCDay()];
 const windText = (d) => d.at7_wind_speed == null ? "風 —"
   : `${dir16(d.at7_wind_direction)}の風 ${fmt(d.at7_wind_speed)} m/s（風力${d.at7_beaufort}・${BEAUFORT[d.at7_beaufort] ?? ""}）`;
 
@@ -486,7 +461,7 @@ function renderRecords() {
   let lastDay = null;
   for (const r of rows.slice(0, recShown)) {
     if (r.day !== lastDay) { out.push(h("div", { className: "dayhead", textContent: `${md(r.day)}（${dow(r.day)}）` })); lastDay = r.day; }
-    const tm = new Date(r.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+    const tm = new Date(r.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
     const chips = h("div", { className: "chips" });
     for (const [name, lv] of Object.entries(r.levels || {})) {
       const chip = h("span", { className: "chip" }, h("span", { className: "face", textContent: FACE[lv] }), `${name}：${LEVEL[lv]}`);
@@ -522,6 +497,7 @@ const statusEl = document.getElementById("status");
 async function load(period) {
   currentPeriod = period;
   document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
+  statusEl.setAttribute("aria-live", "polite");
   statusEl.textContent = "読み込み中…";
   try {
     const res = await fetch(`/app/api/summary?period=${encodeURIComponent(period)}`, { credentials: "same-origin" });
@@ -530,7 +506,8 @@ async function load(period) {
     if (!res.ok) throw new Error(data.error || res.statusText);
     current = data;
   } catch (e) {
-    statusEl.textContent = `読み込めませんでした：${e.message}`;
+    statusEl.setAttribute("aria-live", "assertive");  // 失敗だけはすぐ読み上げる
+    statusEl.textContent = "読み込めませんでした。時間をおいて開き直してください。";
     return;
   }
   statusEl.textContent = current.home_area ? `住まい：${current.home_area}` : "";

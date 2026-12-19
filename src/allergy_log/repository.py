@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 
@@ -175,7 +176,6 @@ def has_weather_days(conn, area_id: int, since, until) -> bool:
 
 def user_records(conn, user_id: int) -> list[dict[str, Any]]:
     """その人の記録のすべて（天気・場所つき。古い順）。書き出し用。ほかの人の分は混ぜない。"""
-    from psycopg.rows import dict_row
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
             "SELECT * FROM symptom_with_weather WHERE user_id = %s ORDER BY recorded_at, id", (user_id,)).fetchall()
@@ -203,7 +203,6 @@ def delete_user(conn, user_id: int, cognito_sub: str) -> bool:
 
 def user_record(conn, user_id: int, record_id: int) -> dict[str, Any] | None:
     """その人の記録1件（天気・場所つき）。ほかの人の記録・ない id は None。"""
-    from psycopg.rows import dict_row
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute("SELECT * FROM symptom_with_weather WHERE id = %s AND user_id = %s",
                            (record_id, user_id)).fetchone()
