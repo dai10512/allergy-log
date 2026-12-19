@@ -2,7 +2,12 @@
 
 DCR の窓口があるとき（oauth_dcr.py）、claude.ai のログインは次の順に進む（メタデータの authorization_endpoint・token_endpoint がここを指す）。
 1. GET /authorize：同意画面を出す。claude.ai が付けてきた値（client_id・redirect_uri・PKCE など）を先に確かめる
-2. POST /authorize：「同意して Google でログイン」。この手続きの code_challenge（PKCE）を pending_consents に残し、
+   画面は2欄：上「登録済みの方」（チェックなしの「Google でログイン」。mode=login で POST /authorize に送る）、
+   下「はじめての方」（同意の説明・チェック・「同意して Google でログイン」）
+2. POST /authorize：
+   - mode=login（登録済みの方）：同意は求めず、pending_consents にも何も書かずに、そのまま Cognito に送る。
+     今の版に同意済みかは、4 の /token で確かめる（未同意なら、トークンを返さない）
+   - それ以外（はじめての方）：「同意して Google でログイン」。この手続きの code_challenge（PKCE）を pending_consents に残し、
    Cognito の /oauth2/authorize に送る。identity_provider=Google を足して、Cognito の「Google でログイン」の画面を飛ばす
 3. Google でログイン → Cognito が claude.ai に戻す（コールバックは claude.ai のまま）
 4. POST /token：claude.ai がトークンを取る。本文をそのまま Cognito に渡す。認可コードのときは、返ってきたアクセストークンの sub と、
@@ -252,15 +257,24 @@ LOGIN_FOOTER = "<p><small>同意しない場合は、この画面を閉じてく
 
 def consent_page(params: Mapping[str, str], error: str | None = None, action: str = AUTHORIZE_PATH,
                  button: str = "同意して Google でログイン", title: str = "allergy-log にログイン",
-                 footer: str = LOGIN_FOOTER) -> str:
+                 footer: str = LOGIN_FOOTER, login_section: bool = False) -> str:
     """同意画面。claude.ai からの入口（POST /authorize）と、記録のページ（POST /app/consent）で使う。
-    footer は HTML のまま入れる（呼び出し側の決まった文だけを渡す）。"""
+    footer は HTML のまま入れる（呼び出し側の決まった文だけを渡す）。
+    login_section=True（claude.ai の入口だけ）は、上に「登録済みの方」（チェックなしのログイン）の欄を足し、下を「はじめての方」にする。"""
     hidden = "".join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(v)}">' for k, v in params.items())
     err = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
+    login = f"""<div class="section"><h2>登録済みの方</h2>
+<form method="post" action="{html.escape(action)}">
+{hidden}<input type="hidden" name="mode" value="login">
+<button type="submit">Google でログイン</button>
+</form>
+<p><small>はじめての方は、下で同意してから進んでください（同意していないと、Claude での接続に失敗します）。</small></p></div>
+<div class="section"><h2>はじめての方</h2>""" if login_section else ""
+    end = "</div>" if login_section else ""
     return _page(title, f"""
 <h1>{html.escape(title)}</h1>
 {err}
-<p>アレルギーなどの体調の不調を記録し、天気と並べて見るためのサービスです。はじめに、次のことに同意してください。</p>
+{login}<p>アレルギーなどの体調の不調を記録し、天気と並べて見るためのサービスです。はじめに、次のことに同意してください。</p>
 <div class="box"><ul>
 <li>症状の記録（健康に関する情報）と、住まい・記録した場所の市区町村を預かります。</li>
 <li>記録は、あなたが使う Claude（claude.ai）から読み書きし、このサービスの記録のページでも見られます。Claude に渡った内容は Anthropic の規約に従って扱われます。</li>
@@ -274,7 +288,7 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
 {hidden}<input type="hidden" name="terms_version" value="{TERMS_VERSION}">
 <label><input type="checkbox" name="agree" value="yes" required> 利用規約とプライバシーポリシーに同意し、健康に関する情報を預けることに同意します</label>
 <button type="submit">{html.escape(button)}</button>
-</form>
+</form>{end}
 {footer}""", brand=True)
 
 
@@ -336,7 +350,7 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
             params = check_authorize(unique_params(request.query_params.multi_items()), s)
         except ValueError as e:
             return html_response(error_page(str(e)), 400)
-        return html_response(consent_page(params))
+        return html_response(consent_page(params, login_section=True))
 
     async def authorize_post(request: Request) -> Response:
         sent_from = request.headers.get("origin")
@@ -349,13 +363,16 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
                 raise ValueError("送られた値が大きすぎます")
             form = parse_form(raw)
             agree, version = form.pop("agree", ""), form.pop("terms_version", "")
+            login_only = form.pop("mode", "") == "login"  # 登録済みの方：同意は求めず、何も書かずに Cognito へ
             params = check_authorize(form, s)
         except (ValueError, UnicodeDecodeError) as e:
             return html_response(error_page(str(e) if isinstance(e, ValueError) else "送られた値を読めません"), 400)
+        if login_only:
+            return RedirectResponse(cognito_authorize_url(params, s), status_code=303, headers=NO_STORE)
         if version != TERMS_VERSION:
-            return html_response(consent_page(params, "規約が新しくなりました。読み直してから同意してください"), 400)
+            return html_response(consent_page(params, "規約が新しくなりました。読み直してから同意してください", login_section=True), 400)
         if agree != "yes":
-            return html_response(consent_page(params, "同意のチェックを入れてください"), 400)
+            return html_response(consent_page(params, "同意のチェックを入れてください", login_section=True), 400)
 
         def save() -> None:
             with connect() as conn:
