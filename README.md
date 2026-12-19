@@ -361,7 +361,7 @@ Cognito は動的クライアント登録（DCR）に対応していないので
 
 | 機能 | 画面 | 役目 |
 |---|---|---|
-| ログイン画面 | `GET /app/welcome` | 入口。「Google でログイン」と「はじめての方（新規登録）」を並べる。ログインしていない人は `/app` からここへ |
+| ログイン画面 | `GET /app/welcome` | 入口。「登録済みの方（Google でログイン）」と「はじめての方（新規登録）」を分けて並べる。ログインしていない人は `/app` からここへ |
 | 新規登録 | `GET・POST /app/signup` | Google でログインする**前に**規約に同意してもらう。同意したら code_challenge を `pending_consents` に残して Cognito へ（claude.ai の入口 `/authorize` と同じ仕組み） |
 | ログイン | `GET /app/login` → `GET /app/callback` | 同意なしで Cognito へ。戻ったら state を確かめてトークンを取り、`signup.finish_login` で行き先を決める（下の表） |
 | 規約への同意 | `GET・POST /app/consent` | 規約を改めたあとの同意のし直しだけ。登録済みの人にしか出さず、アカウントは作らない |

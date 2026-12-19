@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 
 import anyio
 from starlette.requests import Request
@@ -56,7 +56,8 @@ VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")   # RFC 7636 の code_ver
 PAGES_DIR = Path(__file__).parent / "pages"
 NO_STORE = {"Cache-Control": "no-store"}
 # 同意画面をほかのサイトの枠に入れさせない（押させる細工を防ぐ）。スクリプトは使わない
-PAGE_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+PAGE_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; "
+                                           "base-uri 'none'",
                 "X-Frame-Options": "DENY",
                 # no-referrer にすると、ブラウザは同じサイトへの POST でも Origin を null にする（Fetch の仕様）ので same-origin
                 "Referrer-Policy": "same-origin"}
@@ -175,20 +176,73 @@ def delete_unregistered_login(delete_login: Callable[[str], None] | None, claims
 
 # ---- 画面 ----
 
-def _page(title: str, body: str) -> str:
+# ロゴ（記録帳の中に、体調の波と天気）。原因を花粉などに決めつけないよう、植物は使わない
+_LOGO_PATHS = ('<rect width="64" height="64" rx="16" fill="#1a7f86"/>'
+               '<rect x="13" y="12" width="38" height="40" rx="6" fill="#fff"/>'
+               '<path d="M19 38h6l3-6 5 11 4-8 3 3h5" fill="none" stroke="#1a7f86" stroke-width="3" '
+               'stroke-linecap="round" stroke-linejoin="round"/>'
+               '<circle cx="42" cy="22" r="5" fill="#f2b33d"/>'
+               '<path d="M19 22h12" stroke="#a8c4c7" stroke-width="2.4" stroke-linecap="round"/>')
+LOGO_SVG = f'<svg class="logo" viewBox="0 0 64 64" aria-hidden="true">{_LOGO_PATHS}</svg>'
+# タブのアイコン。CSP に img-src data: が要る
+FAVICON = "data:image/svg+xml," + quote(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">{_LOGO_PATHS}</svg>')
+
+_STYLE = """
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;line-height:1.7;color:#1f2328;background:#fff;margin:0}
+main{max-width:640px;margin:0 auto;padding:24px 16px}h1{font-size:1.4rem;line-height:1.4}h2{font-size:1.1rem;margin-top:1.6em}
+.box{border:1px solid #d0d7de;border-radius:8px;padding:12px 16px;background:#f6f8fa}
+.err{border:1px solid #cf222e;border-radius:8px;padding:8px 12px;color:#cf222e}
+label{display:block;margin:16px 0}
+button{font-size:1rem;font-weight:600;padding:12px 20px;border-radius:8px;border:0;background:#1a7f86;color:#fff;width:100%;cursor:pointer}
+button:hover{background:#156a70}
+button.sub{background:transparent;color:#1a7f86;border:1px solid #1a7f86}
+button.sub:hover{background:#eef6f7}
+a{color:#0969da}small{color:#59636e}
+.top{display:flex;align-items:center;gap:8px;font-weight:700;font-size:1.05rem;margin-bottom:8px}.top .logo{width:28px;height:28px}
+.split{display:flex;min-height:100vh}
+.brand{flex:0 0 44%;background:linear-gradient(160deg,#1a7f86,#0f5a60);color:#fff;display:flex;align-items:center;justify-content:center;padding:48px}
+.brand-in{max-width:360px}.brand .logo{width:88px;height:88px;border-radius:22px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.brand .name{font-size:2rem;font-weight:700;margin:20px 0 4px;letter-spacing:.02em}
+.brand .tag{font-size:1.05rem;margin:0 0 24px;opacity:.95}
+.brand ul{margin:0;padding:0;list-style:none}.brand li{padding:6px 0 6px 24px;position:relative;opacity:.92}
+.brand li::before{content:"";position:absolute;left:4px;top:15px;width:8px;height:8px;border-radius:50%;background:#f2b33d}
+.split main{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:none;margin:0;padding:48px 24px}
+.form{width:100%;max-width:440px;margin:0 auto}
+.section{margin-top:24px}.section h2{font-size:.95rem;color:#59636e;margin:0 0 8px;font-weight:600}
+.section+.section{border-top:1px solid #d0d7de;padding-top:24px}
+.links{margin-top:32px;text-align:center}
+@media (max-width:820px){
+.split{flex-direction:column;min-height:0}
+.brand{flex:none;padding:28px 20px 24px;justify-content:flex-start}
+.brand-in{display:grid;grid-template-columns:auto 1fr;column-gap:14px;align-items:center;max-width:none}
+.brand .logo{width:52px;height:52px;border-radius:14px;grid-row:span 2}
+.brand .name{font-size:1.4rem;margin:0}.brand .tag{font-size:.9rem;margin:0}.brand ul{display:none}
+.split main{padding:24px 16px 32px;justify-content:flex-start}
+}
+@media (prefers-color-scheme: dark){body{background:#0d1117;color:#e6edf3}.box{background:#161b22;border-color:#30363d}
+a{color:#4493f8}small,.section h2{color:#9198a1}.section+.section{border-color:#30363d}
+button.sub{color:#5cc3ca;border-color:#5cc3ca}button.sub:hover{background:#12262a}}
+"""
+
+BRAND_PANEL = f"""<aside class="brand"><div class="brand-in">{LOGO_SVG}
+<p class="name">allergy-log</p>
+<p class="tag">その日の体調を、天気と並べて記録する</p>
+<ul><li>Claude に話すだけで、症状を記録</li><li>気温・湿度・風・PM2.5 を自動で添える</li><li>原因を決めつけず、傾向を見返す</li></ul>
+</div></aside>"""
+
+
+def _page(title: str, body: str, brand: bool = False) -> str:
+    """画面の枠。brand=True は、片側にロゴの面、もう片側にフォームを置く（スマホでは上下に積む）。"""
+    if brand:
+        inner = f'<div class="split">{BRAND_PANEL}<main><div class="form">{body}</div></main></div>'
+    else:
+        inner = f'<main><div class="top">{LOGO_SVG}<span>allergy-log</span></div>{body}</main>'
     return f"""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)}</title>
-<style>
-body{{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;line-height:1.7;color:#1f2328;background:#fff;margin:0;padding:24px 16px}}
-main{{max-width:640px;margin:0 auto}}h1{{font-size:1.4rem}}h2{{font-size:1.1rem;margin-top:1.6em}}
-.box{{border:1px solid #d0d7de;border-radius:8px;padding:12px 16px;background:#f6f8fa}}
-.err{{border:1px solid #cf222e;border-radius:8px;padding:8px 12px;color:#cf222e}}
-label{{display:block;margin:16px 0}}button{{font-size:1rem;padding:12px 20px;border-radius:8px;border:0;background:#1f6feb;color:#fff;width:100%}}
-button.sub{{background:transparent;color:inherit;border:1px solid #d0d7de;margin-top:8px}}
-a{{color:#0969da}}small{{color:#59636e}}
-@media (prefers-color-scheme: dark){{body{{background:#0d1117;color:#e6edf3}}.box{{background:#161b22;border-color:#30363d}}a{{color:#4493f8}}small{{color:#9198a1}}}}
-</style></head><body><main>{body}</main></body></html>"""
+<link rel="icon" href="{FAVICON}">
+<style>{_STYLE}</style></head><body>{inner}</body></html>"""
 
 
 LOGIN_FOOTER = "<p><small>同意しない場合は、この画面を閉じてください。何も登録されません。</small></p>"
@@ -204,7 +258,7 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
     return _page(title, f"""
 <h1>{html.escape(title)}</h1>
 {err}
-<p>アレルギー・花粉の症状を記録し、天気と並べて見るためのサービスです。はじめに、次のことに同意してください。</p>
+<p>アレルギーなどの体調の不調を記録し、天気と並べて見るためのサービスです。はじめに、次のことに同意してください。</p>
 <div class="box"><ul>
 <li>症状の記録（健康に関する情報）と、住まい・記録した場所の市区町村を預かります。</li>
 <li>記録は、あなたが使う Claude（claude.ai）から読み書きし、このサービスの記録のページでも見られます。Claude に渡った内容は Anthropic の規約に従って扱われます。</li>
@@ -219,12 +273,12 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
 <label><input type="checkbox" name="agree" value="yes" required> 利用規約とプライバシーポリシーに同意し、健康に関する情報を預けることに同意します</label>
 <button type="submit">{html.escape(button)}</button>
 </form>
-{footer}""")
+{footer}""", brand=True)
 
 
 def error_page(message: str) -> str:
     return _page("ログインできません", f"<h1>ログインできません</h1><p class=\"err\">{html.escape(message)}</p>"
-                 "<p>claude.ai のコネクタの設定から、もう一度つなぎ直してください。</p>")
+                 "<p>claude.ai のコネクタの設定から、もう一度つなぎ直してください。</p>", brand=True)
 
 
 def document_page(name: str) -> str:

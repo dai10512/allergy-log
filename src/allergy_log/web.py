@@ -4,7 +4,7 @@
 記録の入力・直し・削除はない（それは Claude から MCP の道具で行う）。
 
 画面と役目（認可コード + PKCE。シークレットなしの Web 用アプリクライアント COGNITO_WEB_CLIENT_ID）:
-- ログイン画面 GET /app/welcome：入口。「Google でログイン」と「はじめての方（新規登録）」を並べる
+- ログイン画面 GET /app/welcome：入口。「登録済みの方（Google でログイン）」と「はじめての方（新規登録）」を分けて並べる
 - 新規登録 GET・POST /app/signup：Google でログインする前に、規約に同意してもらう。同意したら、この手続きの
   code_challenge を pending_consents に残して Cognito へ（claude.ai の入口 /authorize と同じ仕組み。signup.py）
 - ログイン GET /app/login：同意なしで Cognito へ（登録済みの人）
@@ -170,7 +170,7 @@ def _sha256(text: str) -> str:
 
 def page(s: WebSettings) -> tuple[str, str]:
     """web.html と、その CSP。<script> と <style>（1つずつ）のハッシュだけを許す（style="" も外のスクリプトも動かない）。"""
-    text = HTML.read_text(encoding="utf-8")
+    text = HTML.read_text(encoding="utf-8").replace("{FAVICON}", signup.FAVICON).replace("{LOGO}", signup.LOGO_SVG)
     hashes = {}
     for tag in ("script", "style"):
         found = re.findall(rf"<{tag}>(.*?)</{tag}>", text, re.S)
@@ -186,26 +186,28 @@ def page(s: WebSettings) -> tuple[str, str]:
 
 def _html(body: str, status: int = 200, csp: str | None = None) -> HTMLResponse:
     headers = {**BASE_HEADERS, **NO_STORE,
-               "Content-Security-Policy": csp or "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+               "Content-Security-Policy": csp or "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; "
                                                  "base-uri 'none'; form-action 'none'"}
     return HTMLResponse(body, status_code=status, headers=headers)
 
 
 def message_page(title: str, message: str, link: tuple[str, str] | None = None) -> str:
     extra = f'<p><a href="{h.escape(link[0])}">{h.escape(link[1])}</a></p>' if link else ""
-    return signup._page(title, f"<h1>{h.escape(title)}</h1><p>{h.escape(message)}</p>{extra}")
+    return signup._page(title, f"<h1>{h.escape(title)}</h1><p>{h.escape(message)}</p>{extra}", brand=True)
 
 
 def welcome_page() -> str:
     """ログイン画面（入口）。ログインと新規登録を分ける（ログインからは登録しない）。"""
     return signup._page("allergy-log", f"""
-<h1>allergy-log</h1>
-<p>アレルギー・花粉の症状を記録し、天気と並べて見るためのサービスです。記録は Claude（claude.ai）から行い、このページで見返せます。</p>
-<form method="get" action="{LOGIN_PATH}"><button type="submit">Google でログイン</button></form>
-<form method="get" action="{SIGNUP_PATH}"><button type="submit" class="sub">はじめての方（新規登録）</button></form>
-<p><small>新規登録では、Google でログインする前に、利用規約とプライバシーポリシーへの同意をお願いしています。
-登録していない Google アカウントでログインしても、登録はされません。</small></p>
-<p><small><a href="{signup.TERMS_PATH}">利用規約</a> ・ <a href="{signup.PRIVACY_PATH}">プライバシーポリシー</a></small></p>""")
+<h1>ようこそ</h1>
+<p>記録は Claude（claude.ai）に話して行い、このページで見返せます。</p>
+<div class="section"><h2>登録済みの方</h2>
+<form method="get" action="{LOGIN_PATH}"><button type="submit">Google でログイン</button></form></div>
+<div class="section"><h2>はじめての方</h2>
+<form method="get" action="{SIGNUP_PATH}"><button type="submit" class="sub">新規登録（利用規約の確認へ）</button></form>
+<p><small>Google でログインする前に、利用規約とプライバシーポリシーへの同意をお願いしています。
+登録していない Google アカウントでログインしても、登録はされません。</small></p></div>
+<p class="links"><small><a href="{signup.TERMS_PATH}">利用規約</a> ・ <a href="{signup.PRIVACY_PATH}">プライバシーポリシー</a></small></p>""", brand=True)
 
 
 # ---- ログイン ----
@@ -325,7 +327,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         text, csp = page(s)
         return _html(text, csp=csp)
 
-    form_csp = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; "
+    form_csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; "
                 f"form-action 'self' {s.login_domain}")  # ログイン・新規登録・ログアウトは Cognito へ転送する
 
     async def welcome(request: Request) -> Response:
