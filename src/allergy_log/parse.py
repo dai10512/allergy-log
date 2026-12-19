@@ -119,7 +119,7 @@ def normalize_parsed(raw: Any) -> dict[str, Any]:
             continue
         name = str(it.get("symptom") or "").strip()[:30]
         level = it.get("level")
-        if name and "level" in it and (level is None or level in repository.LEVELS):
+        if name and "level" in it and (level is None or (isinstance(level, str) and level in repository.LEVELS)):
             items[name] = level
     med = raw.get("medication_status")
     note = raw.get("note")

@@ -80,7 +80,7 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
   - 精度：天気（Open-Meteo の日本は気象庁 MSM）の格子が約5km、PM2.5 は約45km なので、市区町村より細かくしても値はほぼ変わらない
   - 天気は住まいの地域ごとに1本なので、引っ越して登録し直すと、画面や `get_records` の過去の日も新しい地域の天気と並ぶ（症状の記録時点の天気 `weather_snapshots` はそのまま）
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）と、薬を飲む前か後か（`medication_status` = before / after / none / unknown、任意で `medicine_name`・`medicine_taken_at`）
-- `symptom_items`：症状ごとの3段階（`level` は ENUM `symptom_level`：none=なし < mild=少しある < severe=つらい。NULL=値なし（分からない・参考にならない。「なし」とは別物で、集計・グラフ・分析では数えない）。011 を既存の DB に流すには、バックアップのあと `db_init --apply 011_symptom_level_enum.sql`）。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
+- `symptom_items`：症状ごとの3段階（`level` は ENUM `symptom_level`：none=なし < mild=少しある < severe=つらい。NULL=値なし（分からない・参考にならない。「なし」とは別物で、集計・グラフ・分析では数えない）。011 を既存の DB に流すには、バックアップのあと、アプリを止めて `db_init --apply 011_symptom_level_enum.sql` を流し、それから新しいアプリを動かす（古いアプリは数字を書き、新しいアプリは ENUM を要るので、順を逆にすると記録が失敗する））。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
   - 既存の DB には `db/init/002_symptom_items.sql` を1回流す（上の「既存の DB にあとから足すとき」）
   - 記録の例：`PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=つらい,鼻づまり=少しある,くしゃみ=null" --medication before --recorded-at 2026-12-17T08:00+09:00`（過去の時刻なら、その時刻の天気を取る）
   - `area_id`（`008`）：答えた場所（`areas`）。出先なら `--place 町田市` のように市区町村で渡し、省略すると住まい。天気（`weather_snapshots`）は、この場所の役所の位置と記録の時刻で取る
@@ -123,12 +123,12 @@ GROUP BY i.symptom, i.level
 ORDER BY i.symptom, i.level;
 ```
 
-風向き別に、症状の回数といちばん重い段階の平均（0〜2）を見る（特定の方角の風で悪化するか）：
+風向き別に、症状の回数といちばん重い段階の平均（なし＝0・少しある＝1・つらい＝2。値なしは数えない）を見る（特定の方角の風で悪化するか）：
 
 ```sql
 SELECT wind_dir_16,
        count(*)                  AS 回数,
-       round(avg(max_level), 1)  AS 平均の段階
+       round(avg(CASE max_level WHEN 'none' THEN 0 WHEN 'mild' THEN 1 WHEN 'severe' THEN 2 END), 1) AS 平均の段階
 FROM symptom_with_weather
 WHERE wind_dir_16 IS NOT NULL
 GROUP BY wind_dir_16
@@ -272,7 +272,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.mcp_server  # stdio で起動（s
 
 ```sh
 docker compose exec -T db createdb -U allergy allergy_log_test
-for f in db/init/00*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
+for f in db/init/0*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
 ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_stdio -v
 ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_users -v   # 2人の記録が混ざらないこと（天気は取らない）
 docker compose exec -T db dropdb -U allergy allergy_log_test

@@ -194,7 +194,7 @@
     <div class="readout" id="readout" aria-live="polite"></div>
     <div id="charts"></div>
     <div class="sub">天気ごとの症状の重さ</div>
-    <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（0＝なし・1＝ちょっと・2＝ひどい。かっこは件数）。</p>
+    <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（なし＝0・少しある＝1・つらい＝2 として平均。値なしは数えない。かっこは件数）。</p>
     <div class="factors" id="factors"></div>
     <p class="muted legend">記録が少ないうちは偶然の差が大きく出ます。原因を決めるものではなく、当たりをつけるための目安です。</p>
     <div class="ai" id="ai" hidden>
@@ -210,7 +210,7 @@
       <h2>記録の一覧 <span class="muted" id="rec-count"></span></h2>
       <div class="filters">
         <select id="rec-sym" aria-label="症状でしぼる"></select>
-        <label><input type="checkbox" id="rec-severe"> ひどいだけ</label>
+        <label><input type="checkbox" id="rec-severe"> つらいだけ</label>
       </div>
     </div>
     <div class="list" id="records"></div>
@@ -457,7 +457,7 @@ function renderFactors(sym) {
       const range = b.lo === b.hi ? `${fmt(b.lo, f.digits)}` : `${fmt(b.lo, f.digits)}〜${fmt(b.hi, f.digits)}`;
       const bar = h("div", { className: "bar" });
       bar.style.width = `${b.avg / 2 * 100}%`;
-      return h("div", { className: "bin", title: `${b.label}（${range}${f.unit}）：${b.n} 件・平均 ${b.avg.toFixed(2)}・ひどい ${Math.round(b.severe * 100)}%` },
+      return h("div", { className: "bin", title: `${b.label}（${range}${f.unit}）：${b.n} 件・平均 ${b.avg.toFixed(2)}・つらい ${Math.round(b.severe * 100)}%` },
         h("span", { className: "lab", textContent: `${b.label} ${range}${f.unit}` }),
         h("div", { className: "track" }, bar),
         h("span", { className: "val", textContent: `${b.avg.toFixed(1)}（${b.n}）` }));

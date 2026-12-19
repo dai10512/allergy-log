@@ -4,7 +4,7 @@
 ALLERGY_LOG_MCP_IT=1 のときだけ動く（ふだんの unittest では飛ばす）。天気の取得で Open-Meteo に繋がる。
 
     docker compose exec -T db createdb -U allergy allergy_log_test
-    for f in db/init/00*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
+    for f in db/init/0*.sql; do docker compose exec -T db psql -U allergy -d allergy_log_test -q -v ON_ERROR_STOP=1 -f /dev/stdin < "$f"; done
     ALLERGY_LOG_MCP_IT=1 PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_mcp_stdio -v
     docker compose exec -T db dropdb -U allergy allergy_log_test
 """

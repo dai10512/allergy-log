@@ -490,7 +490,7 @@ RECORD_DESCRIPTION = """\
 
 # 関数名は record.record_symptom とぶつからないように変え、道具の名前は name で record_symptom にする
 def record_symptom_tool(
-    items: Annotated[dict[str, Any], Field(json_schema_extra=LEVEL_SCHEMA, 
+    items: Annotated[dict[str, Any], Field(json_schema_extra=LEVEL_SCHEMA,
         description="症状ごとの段階の言葉。例: {\"目のかゆみ\": \"つらい\", \"鼻づまり\": \"少しある\", \"くしゃみ\": null}。"
                     "なし／少しある／つらい。分からない・参考にならない（薬のあとなど）は null（なしとは別物）。数字 0〜2 は不可")],
     medication_status: Annotated[Literal["before", "after", "none", "unknown"], Field(
@@ -605,7 +605,7 @@ DELETE_ONE_DESCRIPTION = """ユーザー自身の記録を1件だけ消す（そ
 
 def update_record(
     record_id: Annotated[StrictInt, Field(description="直す記録の id", ge=1, le=MAX_ID)],
-    items: Annotated[dict[str, Any] | None, Field(json_schema_extra=LEVEL_SCHEMA, 
+    items: Annotated[dict[str, Any] | None, Field(json_schema_extra=LEVEL_SCHEMA,
         description="新しい段階の言葉（丸ごと入れ替える）。例: {\"目のかゆみ\": \"少しある\", \"鼻づまり\": \"なし\", \"くしゃみ\": null}（null は値なし）。省略すると変えない")] = None,
     medication_status: Annotated[Literal["before", "after", "none", "unknown"] | None, Field(
         description="薬を飲む前(before)・飲んだ後(after)・飲んでいない(none)・不明(unknown)。省略すると変えない")] = None,

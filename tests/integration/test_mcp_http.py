@@ -130,7 +130,7 @@ class McpHttpTest(unittest.TestCase):
             has_col = conn.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' "
                                    "AND column_name = 'cognito_sub'").fetchone()
             if not has_col:
-                self.fail("allergy_log_test に db/init/006_users_cognito.sql を流してください")
+                self.fail("allergy_log_test に db/init/0*.sql をすべて流してください")
             n = conn.execute("UPDATE users SET cognito_sub = %s WHERE name = 'owner'", (SUB,)).rowcount
             self.assertEqual(n, 1, "allergy_log_test に owner がいません")
         self.addCleanup(self._unlink_owner)
