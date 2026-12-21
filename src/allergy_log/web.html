@@ -59,7 +59,7 @@
     .menu button { white-space: nowrap; padding: 6px 10px; min-height: 36px; }
     .side-foot { margin: 0; padding: 0; display: flex; align-items: center; gap: 8px; }
     .side-foot .muted { display: none; }
-    .side-foot .muted.err { display: block; }
+    .side-foot .muted.err, .side-foot .muted.busy { display: block; }  /* 読み込み中と失敗は、狭い画面でも見せる */
     .who { margin: 0; max-width: 45vw; }  /* 読み込みの失敗だけは狭い画面でも見せる */
     main { padding: 0 12px calc(40px + env(safe-area-inset-bottom)); }
     header { position: static; }
@@ -172,6 +172,9 @@
   .start code { background: var(--soft); border-radius: 6px; padding: 8px 10px; font-size: 13px; word-break: break-all; }
   .start .url button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
                        background: var(--soft); color: var(--text); cursor: pointer; min-height: 44px; }
+  .loaderr { border-color: var(--lv2); }
+  .loaderr p { margin: 0 0 10px; font-weight: 600; }
+  main.load-failed .view, main.load-failed #home-note, main.load-failed footer { display: none; }  /* 失敗したときは、空のカードを見せない */
   .notice { color: var(--muted); font-size: 13px; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--soft); }
   .empty { color: var(--muted); padding: 12px 0; text-align: center; font-size: 13px; }
   footer { color: var(--muted); font-size: 12px; margin-top: 18px; text-align: center; }
@@ -213,6 +216,10 @@
       <button data-period="90" aria-pressed="false">90日</button>
     </div>
   </header>
+  <div class="card loaderr" id="load-err" role="alert" hidden>
+    <p id="load-err-msg"></p>
+    <button class="ghost" type="button" id="load-retry">もう一度読み込む</button>
+  </div>
   <p class="notice" id="home-note" hidden>住まいが未登録のため、天気が付きません。Claude に「住まいは〇〇市」と伝えてください。</p>
 
   <section class="view" id="view-trend" data-title="推移">
@@ -588,39 +595,90 @@ for (const id of ["rec-sym", "rec-severe"])
   document.getElementById(id).addEventListener("change", () => { recShown = PAGE; renderRecords(); });
 document.getElementById("rec-more").addEventListener("click", () => { recShown += PAGE; renderRecords(); });
 
-let currentPeriod = "month";
+let currentPeriod = "month";  // 画面に出ている（読み込みに成功した）期間
 const statusEl = document.getElementById("status");
-async function load(period) {
-  currentPeriod = period;
-  document.querySelectorAll("button[data-period]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
-  statusEl.setAttribute("aria-live", "polite");
-  statusEl.textContent = "読み込み中…";
+const mainEl = document.querySelector("main");
+let loadSeq = 0, loadCtl = null, retryPeriod = "month";
+
+// 失敗の理由を文にして投げる（401 はログインへ送って null を返す）
+async function fetchSummary(period, signal) {
+  let res;
   try {
-    const res = await fetch(`/app/api/summary?period=${encodeURIComponent(period)}`, { credentials: "same-origin" });
-    if (res.status === 401) { location.assign("/app/login"); return; }  // ログインが切れた
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || res.statusText);
-    current = data;
+    res = await fetch(`/app/api/summary?period=${encodeURIComponent(period)}`, { credentials: "same-origin", signal });
   } catch (e) {
-    statusEl.setAttribute("aria-live", "assertive");  // 失敗だけはすぐ読み上げる
-    statusEl.textContent = "読み込めませんでした。時間をおいて開き直してください。";
-    statusEl.classList.add("err");
+    if (e.name === "AbortError") throw e;
+    throw new Error("通信できませんでした。ネットワークにつながっているか確かめてください。");
+  }
+  if (res.status === 401) { location.assign("/app/login"); return null; }  // ログインが切れた
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* JSON でない（502 の HTML など） */ }
+  if (!res.ok) {
+    if (data && typeof data.error === "string" && data.error) throw new Error(data.error);
+    throw new Error(res.status === 503 ? "サーバーがいま混み合っているか、停止中です（503）。しばらくしてから、もう一度お試しください。"
+      : `サーバーから正しい応答が返りませんでした（${res.status}）。しばらくしてから、もう一度お試しください。`);
+  }
+  if (!data || typeof data !== "object") throw new Error("サーバーから想定外の応答が返りました。しばらくしてから、もう一度お試しください。");
+  return data;
+}
+
+function showLoadError(msg, period, keepContent) {
+  retryPeriod = period;
+  document.getElementById("load-err-msg").textContent = msg;
+  document.getElementById("load-err").hidden = false;
+  mainEl.classList.toggle("load-failed", !keepContent);
+  statusEl.setAttribute("aria-live", "assertive");  // 失敗だけはすぐ読み上げる
+  statusEl.classList.remove("busy");
+  statusEl.classList.add("err");
+  statusEl.textContent = "読み込めませんでした";
+}
+
+async function load(period) {
+  const seq = ++loadSeq;  // 古い応答は捨てる
+  if (loadCtl) loadCtl.abort();
+  loadCtl = new AbortController();
+  statusEl.setAttribute("aria-live", "polite");
+  statusEl.classList.remove("err");
+  statusEl.classList.add("busy");
+  statusEl.textContent = "読み込み中…";
+  let data;
+  try {
+    data = await fetchSummary(period, loadCtl.signal);
+  } catch (e) {
+    if (seq !== loadSeq) return;  // 中止された（新しい読み込みが始まった）
+    // 選択は成功するまで確定しない。ボタンの状態も期間も、そのまま
+    showLoadError(current ? `期間を切り替えられませんでした。${e.message}（表示は今の期間のままです）` : e.message, period, !!current);
     return;
   }
-  statusEl.classList.remove("err");
-  const who = document.getElementById("who");
-  who.textContent = current.email ?? "";
-  who.title = current.email ?? "";
-  who.hidden = !current.email;
-  statusEl.textContent = current.home_area ? `住まい：${current.home_area}` : "";
-  document.getElementById("home-note").hidden = !!current.home_area || !current.has_any_record;
-  document.getElementById("menu-start").hidden = !!current.has_any_record;
-  if (!current.has_any_record && !viewChosen) showView("start");
-  document.getElementById("ai").hidden = !current.analysis_enabled;
+  if (seq !== loadSeq || data === null) return;
+  const prev = current;
+  try {
+    current = data;
+    statusEl.classList.remove("err", "busy");
+    const who = document.getElementById("who");
+    who.textContent = current.email ?? "";
+    who.title = current.email ?? "";
+    who.hidden = !current.email;
+    statusEl.textContent = current.home_area ? `住まい：${current.home_area}` : "";
+    document.getElementById("home-note").hidden = !!current.home_area || !current.has_any_record;
+    document.getElementById("menu-start").hidden = !!current.has_any_record;
+    if (!current.has_any_record && !viewChosen) showView("start");
+    document.getElementById("ai").hidden = !current.analysis_enabled;
+    recShown = PAGE;
+    renderAll();
+  } catch (e) {
+    console.error(e);
+    current = null;  // 描きかけなので、失敗として扱う
+    showLoadError("画面を表示できませんでした。もう一度読み込んでください。直らないときは、時間をおいて開き直してください。", period, false);
+    return;
+  }
+  // ここで成功が確定する
+  currentPeriod = period;
+  document.querySelectorAll("button[data-period]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
+  document.getElementById("load-err").hidden = true;
+  mainEl.classList.remove("load-failed");
   document.getElementById("ai-out").textContent = "";  // 期間が変わったら、前の答えは消す
-  recShown = PAGE;
-  renderAll();
 }
+document.getElementById("load-retry").addEventListener("click", () => load(retryPeriod));
 
 // メニュー：1度に1つの画面だけを見せる
 let viewChosen = false;
