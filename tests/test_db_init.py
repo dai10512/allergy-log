@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest import mock
 
 from allergy_log import config
-from allergy_log.db_init import INIT_DIR, apply_one, check_sub, init_files
+from allergy_log.db_init import (INIT_DIR, MARKERS, OUT_OF_ORDER_OK, apply_one, check_sub, init_files, judge,
+                                  plan_from_records)
 
 
 class InitFilesTest(unittest.TestCase):
@@ -36,7 +37,9 @@ class ApplyOneTest(unittest.TestCase):
     def test_applies_one_file(self):
         conn, cur = self.conn()
         apply_one(conn, "009_signup_consent.sql", init_files())
-        self.assertIn("CREATE TABLE consents", cur.execute.call_args.args[0])
+        sqls = [c.args[0] for c in cur.execute.call_args_list]
+        self.assertTrue(any("CREATE TABLE consents" in q for q in sqls))
+        self.assertIn(("009_signup_consent.sql",), [c.args[1] for c in cur.execute.call_args_list if len(c.args) > 1])
         conn.commit.assert_called_once()
 
     def test_unknown_or_empty_db_stops(self):
@@ -47,6 +50,57 @@ class ApplyOneTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             apply_one(conn, "009_signup_consent.sql", init_files())
         conn.commit.assert_not_called()
+
+
+NAMES = [f.name for f in init_files()]
+
+
+class JudgeTest(unittest.TestCase):
+    """記録の表がない DB の判定（印の状態 → 流すもの・問題）。"""
+
+    def states(self, applied, partial=()):
+        return {n: "applied" if n in applied else "partial" if n in partial else "missing" for n in NAMES}
+
+    def test_every_file_has_markers(self):  # db/init に足したら、MARKERS にも印を足す
+        self.assertEqual(sorted(MARKERS), NAMES)
+
+    def test_empty_db_runs_all(self):
+        p = judge(NAMES, self.states(set()))
+        self.assertEqual((p.applied, p.pending, p.problems), ([], NAMES, []))
+
+    def test_prefix(self):
+        for k in range(1, len(NAMES) + 1):
+            with self.subTest(k=k):
+                p = judge(NAMES, self.states(set(NAMES[:k])))
+                self.assertEqual((p.applied, p.pending, p.problems), (NAMES[:k], NAMES[k:], []))
+
+    def test_011_may_be_missing_before_012(self):
+        applied = set(NAMES) - {"011_symptom_level_enum.sql"}
+        p = judge(NAMES, self.states(applied))
+        self.assertEqual((p.pending, p.problems), (["011_symptom_level_enum.sql"], []))
+
+    def test_other_gap_stops(self):
+        p = judge(NAMES, self.states(set(NAMES) - {"009_signup_consent.sql"}))
+        self.assertTrue(p.problems)
+        self.assertIn("009_signup_consent.sql", p.problems[0])
+
+    def test_partial(self):
+        p = judge(NAMES, self.states(set(NAMES[:11]), partial={"012_dust.sql"}))  # 前の 011 で dust だけ消えた
+        self.assertEqual((p.pending, p.problems), (["012_dust.sql"], []))
+        p = judge(NAMES, self.states(set(NAMES[:4]), partial={"005_users.sql"}))
+        self.assertTrue(p.problems)
+
+    def test_unknown_file_stops_unless_empty(self):
+        names = NAMES + ["099_future.sql"]
+        states = {**self.states(set(NAMES)), "099_future.sql": None}
+        self.assertTrue(judge(names, states).problems)
+        self.assertEqual(judge(names, {n: None for n in names}).pending, names)
+
+    def test_records(self):
+        p = plan_from_records(NAMES, set(NAMES[:10]) | {"012_dust.sql"})
+        self.assertEqual((p.pending, p.problems), (["011_symptom_level_enum.sql"], []))
+        self.assertTrue(plan_from_records(NAMES, {NAMES[0], NAMES[2]}).problems)
+        self.assertEqual(OUT_OF_ORDER_OK, {"011_symptom_level_enum.sql"})
 
 
 class CheckSubTest(unittest.TestCase):
