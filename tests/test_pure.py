@@ -209,6 +209,13 @@ class LevelHelpersTest(unittest.TestCase):
         self.assertIsNone(r.level_from_word(None))
         self.assertEqual([r.level_word(v) for v in ("none", "mild", "severe", None)], ["なし", "少しある", "つらい", None])
 
+    def test_unknown_db_value_is_none_with_warning(self):  # Issue #52：KeyError で全体を落とさない
+        from allergy_log import repository as r
+        with self.assertLogs("allergy_log.repository", "WARNING") as logs:
+            self.assertIsNone(r.level_word("moderate"))
+            self.assertEqual(r.words_of_levels({"鼻水": "moderate", "目": "mild"}), {"鼻水": None, "目": "少しある"})
+        self.assertIn("moderate", logs.output[0])
+
     def test_numbers_and_old_words_are_rejected(self):
         from allergy_log import repository as r
         for bad in (0, 2, "1", True, "ちょっと", "ひどい", "", "severe"):
