@@ -113,6 +113,8 @@
   .face { font-size: 18px; line-height: 1; }
   td.symcell { border-radius: 6px; }
   .blank { color: var(--muted); font-weight: 700; }
+  .dim, .dim.strong-rain { color: var(--muted); }  /* 予報・途中の値は薄い字 */
+  .face.na { display: inline-block; min-width: 1.4em; border: 1px dashed var(--muted); border-radius: 6px; font-size: 13px; font-weight: 700; line-height: 1.4; color: var(--muted); }
   @media (max-width: 559px) { th, td { min-width: 36px; } th.item { min-width: 90px; font-size: 12px; padding-right: 6px; } .pc { display: none; } }
   @media (min-width: 560px) { .sp { display: none; } }
 
@@ -229,8 +231,9 @@
         <div class="seg" role="group" aria-label="表の列">
           <button type="button" data-mode="day" aria-pressed="true">1日ごと</button><button type="button" data-mode="rec" aria-pressed="false">記録ごと</button>
         </div>
-        <span class="muted" id="table-note"></span></div>
-      <p class="muted legend daily-legend">症状：🙂 なし　😣 少しある　😫 つらい　— 記録なし ／ 風の矢印は風が吹いていく向き（「南西」の風なら ↗）</p>
+        </div>
+      <p class="muted legend daily-legend">症状：🙂 なし　😣 少しある　😫 つらい　？ 値なし（参考にしない）　— 記録なし ／ 風の矢印は風が吹いていく向き（「南西」の風なら ↗）</p>
+      <p class="muted legend daily-legend" id="table-note"></p>
       <p class="notice trunc" hidden>記録が多いため、新しい 1000 件までで集計しています。それより前の記録は、この表に入っていないことがあります。</p>
       <div class="table-wrap" id="daily-table"></div>
     </div>
@@ -298,7 +301,7 @@ const LEVEL = ["なし", "少しある", "つらい"];  // API の段階の言�
 const NA_TEXT = "—（参考にしない）";  // 値なし：分からない・参考にならない（「なし」とは別物。集計・グラフに数えない）
 const lvNum = (w) => { const i = LEVEL.indexOf(w); return i < 0 ? null : i; };  // 言葉 → 表示用の数（なし=0, 少しある=1, つらい=2）。値なしは null（点を打たない）
 const lvText = (w) => lvNum(w) === null ? NA_TEXT : w;
-const lvFace = (w) => lvNum(w) === null ? "—" : FACE[lvNum(w)];
+const lvFace = (w) => lvNum(w) === null ? "？" : FACE[lvNum(w)];
 const FACE = ["🙂", "😣", "😫"];  // 症状の段階を顔で
 // 症状の名前 → スマホの見出しに使うアイコン
 const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /くしゃみ/.test(n) ? "🤧" : /喉|のど|咳|せき/.test(n) ? "😷" : /肌|皮膚/.test(n) ? "🖐️" : n.slice(0, 1);
@@ -319,15 +322,16 @@ let current = null;
 
 // ---------- 共通（傾向と記録の一覧） ----------
 // 花粉：{types, plants} → いちばん高い指数（0〜5）。種類（イネ科・樹木）を先に見る
+// 表と一覧で同じものを見る：種類（types）を先に、なければ植物ごと（plants）
+const pollenSrc = (p) => (p && Object.keys(p.types || {}).length) ? p.types : ((p && p.plants) || {});
 const pollenMax = (p) => {
   if (!p) return null;
-  const vs = Object.values(p.types || {}).length ? Object.values(p.types) : Object.values(p.plants || {});
+  const vs = Object.values(pollenSrc(p));
   return vs.length ? Math.max(...vs) : null;
 };
 const pollenText = (p) => {
   if (!p) return null;
-  const src = Object.keys(p.plants || {}).length ? p.plants : (p.types || {});
-  return Object.entries(src).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "ほぼなし";
+  return Object.entries(pollenSrc(p)).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "ほぼなし";
 };
 // sym が空なら、いちばん重い症状の段階
 const dayLevel = (d, sym) => {
@@ -403,17 +407,34 @@ function pickMorning(d, recs) {
     const t = minutesJst(r.recorded_at), diff = Math.abs(t - MORNING);
     if (diff <= NEAR && (diff < bestDiff || (diff === bestDiff && t < minutesJst(best.recorded_at)))) { best = r; bestDiff = diff; }
   }
-  const base = { day: d.day, sub: dow(d.day), wk: dow(d.day) === "月", rain: d.precipitation_sum };
-  if (best) return { ...base, src: hm(best.recorded_at).replace(/^0/, ""), fc: false, code: best.weather_code, text: best.weather_text,
-    temp: best.temperature, hum: best.humidity, wspd: best.wind_speed, wdeg: dirDeg(best.wind_dir_16),
-    pm: best.pm2_5, dust: best.dust, pollen: pollenMax(best.pollen ?? d.pollen), levels: best.levels };
+  const base = { day: d.day, sub: dow(d.day), wk: dow(d.day) === "月", rain: d.precipitation_sum, rainFc: !!d.day_is_forecast };
   const am = d.am;
-  if (am && !d.at7_is_forecast) return { ...base, src: "平均", fc: false, code: am.weather_code, text: am.weather_text,
-    temp: am.temperature, hum: am.humidity, wspd: am.wind_speed, wdeg: am.wind_direction,
-    pm: am.pm2_5, dust: am.dust, pollen: pollenMax(d.pollen), levels: d.levels };
-  return { ...base, src: "7時", fc: d.at7_is_forecast, code: d.at7_weather_code, text: d.at7_weather_text,
-    temp: d.at7_temperature, hum: d.at7_humidity, wspd: d.at7_wind_speed, wdeg: d.at7_wind_direction,
-    pm: d.at7_pm2_5, dust: d.at7_dust, pollen: pollenMax(d.pollen), levels: d.levels };
+  const amOk = am && !d.at7_is_forecast;
+  // 今日の朝の平均は、まだ来ていない時間（9:00 まで）を含むので、9:00（JST）より前は予報と同じ薄い字にする
+  const todayJst = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  const partial = d.day === todayJst && minutesJst(new Date().toISOString()) < 9 * 60;
+  const at7 = { code: d.at7_weather_code, text: d.at7_weather_text, temp: d.at7_temperature, hum: d.at7_humidity,
+    wspd: d.at7_wind_speed, wdeg: d.at7_wind_direction, pm: d.at7_pm2_5, dust: d.at7_dust };
+  const amv = amOk ? { code: am.weather_code, text: am.weather_text, temp: am.temperature, hum: am.humidity,
+    wspd: am.wind_speed, wdeg: am.wind_direction, pm: am.pm2_5, dust: am.dust } : {};
+  let col;
+  if (best) {
+    // その記録に無い項目は、朝の平均、なければ 7 時の値で補う（症状の段階は記録のもの）。出先の記録は、住まいの天気で補わない
+    const away = !!best.place && best.place !== current.home_area;
+    const own = { code: best.weather_code, text: best.weather_text, temp: best.temperature, hum: best.humidity,
+      wspd: best.wind_speed, wdeg: dirDeg(best.wind_dir_16), pm: best.pm2_5, dust: best.dust };
+    const pick = (k) => own[k] ?? (away ? null : (amv[k] ?? (d.at7_is_forecast ? null : at7[k]) ?? null));  // 予報の値では補わない
+    col = { ...base, src: hm(best.recorded_at).replace(/^0/, ""), fc: false,
+      pollen: pollenMax(best.pollen ?? (away ? null : d.pollen)), levels: best.levels };
+    for (const k of Object.keys(own)) col[k] = pick(k);
+  } else if (amOk) {
+    col = { ...base, src: "平均", fc: partial, fcl: partial ? "途中" : null, ...amv, pollen: pollenMax(d.pollen), levels: d.levels };
+  } else {
+    col = { ...base, src: "7時", fc: !!d.at7_is_forecast, ...at7, pollen: pollenMax(d.pollen), levels: d.levels };
+  }
+  // 天気の値が何もない日は、時刻の見出しを出さない
+  if (["code", "temp", "hum", "wspd", "pm", "dust", "pollen"].every((k) => col[k] == null)) { col.src = null; col.fc = false; col.fcl = null; }
+  return col;
 }
 function tableColumns() {
   if (tableMode === "day") {
@@ -422,20 +443,22 @@ function tableColumns() {
     return current.daily.map((d) => pickMorning(d, recsByDay[d.day] ?? []));
   }
   const rain = Object.fromEntries(current.daily.map((d) => [d.day, d.precipitation_sum]));
+  const rainFc = Object.fromEntries(current.daily.map((d) => [d.day, !!d.day_is_forecast]));
   let last = null;
   return [...current.records].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at)).map((r) => {
     const i = DIRS16.indexOf(r.wind_dir_16), wk = last !== null && r.day !== last;
     last = r.day;
     return { day: r.day, sub: hm(r.recorded_at), wk, fc: false, code: r.weather_code, text: r.weather_text,
-             temp: r.temperature, hum: r.humidity, rain: rain[r.day], wspd: r.wind_speed, wdeg: i < 0 ? null : i * 22.5,
+             temp: r.temperature, hum: r.humidity, rain: rain[r.day], rainFc: rainFc[r.day], wspd: r.wind_speed, wdeg: i < 0 ? null : i * 22.5,
              pm: r.pm2_5, dust: r.dust, pollen: pollenMax(r.pollen), levels: r.levels };
   });
 }
 function renderTable() {
   const byRec = tableMode === "rec";
   const cols = tableColumns();
-  document.getElementById("table-note").textContent = byRec ? "天気は記録したときの値"
-    : "時刻＝5〜9時で7時に近い記録。平均＝その時間に記録がない日の5〜9時の平均（7時に近いほど重く）。薄い字は予報";
+  document.getElementById("table-note").textContent = byRec
+    ? "見出しの時刻は記録した時刻です。天気は、その記録のときの値です。雨は、その日の合計です。"
+    : "見出しの「7時」などの時刻は、使った記録の時刻です（5〜9時で7時に近い記録。記録に無い天気は、朝の平均や7時の値で補います）。「平均」は、その時間帯に記録がない日の5〜9時の平均です。薄い字は予報や、まだ途中の値です。";
   const wrap = document.getElementById("daily-table");
   if (!cols.length) { wrap.replaceChildren(h("p", { className: "empty", textContent: "この期間の記録はまだありません" })); return; }
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
@@ -457,13 +480,13 @@ function renderTable() {
   const head = h("tr", {}, h("th", { className: "item", textContent: "" }),
     ...cols.map((c) => { const th = h("th", { scope: "col" }, md(c.day), h("span", { className: "dw", textContent: c.sub }));
                          if (c.src) th.append(h("span", { className: "fcl", textContent: c.src }));
-                         if (c.fc) th.append(h("span", { className: "fcl", textContent: "予報" }));
+                         if (c.fc) th.append(h("span", { className: "fcl", textContent: c.fcl ?? "予報" }));
                          return mark(th, c); }));
   const rows = [
     row(byRec ? "天気（記録時）" : "天気（朝）", (c) => c.code == null ? null : h("span", { className: "wx", title: c.text ?? "", textContent: wxIcon(c.code) })),
     row("気温 ℃", (c) => num(c.temp, 0)),
     row("湿度 %", (c) => num(c.hum, 0)),
-    row("雨 mm（1日）", (c) => c.rain == null ? null : num(c.rain, 0, c.rain >= 1 ? "strong-rain" : null)),
+    row("雨 mm（1日）", (c) => c.rain == null ? null : num(c.rain, 0, (c.rain >= 1 ? "strong-rain" : "") + (c.rainFc ? " dim" : ""))),  // 予報の雨は薄い字
     row("風 m/s・向き", (c) => {
       if (c.wspd == null) return null;
       const kids = [];
@@ -482,8 +505,9 @@ function renderTable() {
   ];
   current.symptoms.forEach((name, i) => {
     const tr = row(`${symIcon(name)} ${name}`, (c) => {
-      const w = c.levels ? (c.levels[name] ?? undefined) : undefined;
-      if (w === undefined) return null;
+      if (!c.levels || !(name in c.levels)) return null;  // 記録なし
+      const w = c.levels[name];
+      if (lvNum(w) === null) return h("span", { className: "face na", title: NA_TEXT, role: "img", ariaLabel: `${name}：値なし（参考にしない）`, textContent: "？" });  // 値なし（記録なしの「—」とは別）
       return h("span", { className: "face", title: lvText(w), role: "img", ariaLabel: `${name}：${lvText(w)}`, textContent: lvFace(w) });
     }, "sym");
     if (i === 0) tr.classList.add("sep");
@@ -507,6 +531,7 @@ const FACTORS = [
   { name: "🏜️ 黄砂", val: (r) => r.dust, unit: "", digits: 1 },
   { name: "🌲 花粉", val: (r) => pollenMax(r.pollen), unit: "", digits: 0 },
 ];
+const MIN_BIN = 3;  // 区分が 3 件未満なら、差の文には使わない
 const MIN_POINTS = 9;  // これより少ないと3つに分けても1つ2件ほどで、比べる意味がない
 
 function factorBins(f, sym) {
@@ -541,7 +566,8 @@ function renderFactors(sym) {
     }));
   });
   // いちばん差の大きい天気を1行で（低いときと高いときの平均の差が 0.3 以上）
-  const spreads = results.filter((r) => r.bins && r.bins.length >= 2)
+  // 件数が少ない区分（3 件未満）は、偶然の差が大きいので、差の文には使わない
+  const spreads = results.map((r) => ({ ...r, bins: (r.bins || []).filter((b) => b.n >= MIN_BIN) })).filter((r) => r.bins.length >= 2)
     .map((r) => ({ ...r, diff: r.bins[r.bins.length - 1].avg - r.bins[0].avg }))
     .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
   const top = spreads[0];
@@ -575,10 +601,15 @@ function renderRecords() {
       chips.append(chip);
     }
     const hasWx = r.temperature != null || r.humidity != null || r.wind_speed != null || r.pm2_5 != null || r.dust != null;
-    const wx = hasWx ? h("div", { className: "wxline" },
-      `${wxIcon(r.weather_code)} ${r.weather_text ?? ""}　`,
-      h("b", { textContent: `${fmt(r.temperature)}℃` }), `　💧${fmt(r.humidity, 0)}%`,
-      `　💨${r.wind_dir_16 ? r.wind_dir_16 + " " : ""}${fmt(r.wind_speed)}m/s`, `　😷PM2.5 ${fmt(r.pm2_5)}`, `　🏜️黄砂 ${fmt(r.dust)}`)
+    // 値が無い項目は出さない（「—℃」のように単位だけ並べない）
+    const parts = [];
+    if (r.weather_code != null || r.weather_text) parts.push(`${wxIcon(r.weather_code)} ${r.weather_text ?? ""}`.trim());
+    if (r.temperature != null) parts.push(h("b", { textContent: `${fmt(r.temperature)}℃` }));
+    if (r.humidity != null) parts.push(`💧${fmt(r.humidity, 0)}%`);
+    if (r.wind_speed != null) parts.push(`💨${r.wind_dir_16 ? r.wind_dir_16 + " " : ""}${fmt(r.wind_speed)}m/s`);
+    if (r.pm2_5 != null) parts.push(`😷PM2.5 ${fmt(r.pm2_5)}`);
+    if (r.dust != null) parts.push(`🏜️黄砂 ${fmt(r.dust)}`);
+    const wx = hasWx ? h("div", { className: "wxline" }, ...parts.flatMap((p, i) => i ? ["　", p] : [p]))
       : h("div", { className: "meta", textContent: "天気なし（取れなかった）" });
     const pl = pollenText(r.pollen);
     out.push(h("div", { className: "rec" },
