@@ -579,8 +579,36 @@ class PageDataTest(unittest.TestCase):
         data, conn = self.run_page_data(rows)
         self.assertTrue(data["records_truncated"])
         self.assertEqual(len(data["records"]), web.RECORDS_LIMIT)
-        params = conn.cursor.return_value.__enter__.return_value.execute.call_args.args[1]
+        params = conn.cursor.return_value.__enter__.return_value.execute.call_args_list[0].args[1]
         self.assertEqual(params, {"user_id": 7, "start": self.D1, "limit": web.RECORDS_LIMIT + 1})
+
+
+class AttachMorningTest(unittest.TestCase):
+    D1, D2 = date(2026, 12, 18), date(2026, 12, 19)
+
+    def test_attaches_weighted_morning_by_day(self):
+        conn = mock.MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.execute.return_value.fetchall.return_value = [{"day": self.D1, "temperature": 6.5, "weather_code": 3}]
+        data = {"daily": [{"day": self.D1}, {"day": self.D2}]}
+        web.attach_morning(conn, SimpleNamespace(id=4), data)
+        self.assertEqual(data["daily"][0]["am"], {"temperature": 6.5, "weather_code": 3, "weather_text": "くもり"})
+        self.assertNotIn("am", data["daily"][1])
+        sql, params = cur.execute.call_args.args
+        self.assertEqual(params, {"area_id": 4, "start": self.D1, "end": self.D2})
+        self.assertIn("BETWEEN 5 AND 9", sql)
+        self.assertIn("3 - abs(", sql)  # 7時に近いほど重い
+
+    def test_no_home_or_failure_is_quiet(self):
+        data = {"daily": [{"day": self.D1}]}
+        web.attach_morning(mock.MagicMock(), None, data)
+        self.assertNotIn("am", data["daily"][0])
+        conn = mock.MagicMock()
+        conn.cursor.return_value.__enter__.return_value.execute.side_effect = RuntimeError("no column dust")
+        with self.assertLogs("allergy_log.web", "WARNING"):
+            web.attach_morning(conn, SimpleNamespace(id=4), data)
+        conn.rollback.assert_called_once()
+        self.assertNotIn("am", data["daily"][0])
 
 
 if __name__ == "__main__":
