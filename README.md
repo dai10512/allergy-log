@@ -28,47 +28,24 @@ psql "postgresql://allergy:<パスワード>@127.0.0.1:5432/allergy_log"   # Mac
 
 動作確認：`docker compose exec -T db psql -U allergy -d allergy_log -v ON_ERROR_STOP=1 -f /dev/stdin < db/tests/smoke.sql`（1件入れて読み、取り消す。風力の境目も確かめる）
 
-### 既存の DB にあとから足すとき
+### 既存の DB にあとから足すとき（`--migrate`）
 
-`db/init/*.sql` は、ボリュームが空の初回起動のときだけ流れる。それより前に作った DB には、足りないものを番号順に1回ずつ流す（同じものを2回流すとエラーになる）。
-
-```sh
-docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/002_symptom_items.sql
-docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/003_daily_at7.sql
-docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/004_hourly_weather.sql
-```
-
-`005_users.sql`（人ごとの記録）は、今ある記録に `user_id` を付けるので、先にバックアップを取ってから流す。バックアップはリポジトリの外に置く（`.gitignore` で `*.dump` は除外済みだが、健康の記録なので中に置かない）。
+`db/init/*.sql` は、ボリュームが空の初回起動のときだけ自動で流れる。それより前に作った DB や、あとから SQL を足したときは、
+**毎回** `db_init --migrate` を流す（本番に出すときも同じ。`infra/app/README.md`）。まだ流していないものだけを番号順に、1つずつ取引で流し、
+`schema_migrations`（ファイル名・流した時刻）に記録する。何度流しても安全。
 
 ```sh
-docker compose exec -T db pg_dump -U allergy -d allergy_log -Fc > "$TMPDIR/allergy_log_before_step3.dump"
-docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/005_users.sql
-# 戻すとき（005 を流す前の状態にする）：
-#   docker compose exec -T db dropdb -U allergy allergy_log && docker compose exec -T db createdb -U allergy allergy_log
-#   docker compose exec -T db pg_restore -U allergy -d allergy_log --no-owner < "$TMPDIR/allergy_log_before_step3.dump"
+PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --status    # 流したもの・流していないもの（何も変えない）
+PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --migrate   # 流していないものを流して記録する
 ```
 
-流したあとは、ダッシュボード・MCP サーバーを再起動する（古いコードのままだと、記録の INSERT が `user_id` の NOT NULL で失敗する）。
-
-`006_users_cognito.sql`（ログインした人の結び付け）は、`users` に列を1つ足すだけ。
-
-```sh
-docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/006_users_cognito.sql
-```
-
-`007_areas.sql`（人ごとの住まいの地域）は、天気の表の主キーを「地域＋日付・時刻」に作り替える。今の天気と人は「既定の地点（.env）」に入る。005 と同じく、先にバックアップを取ってから流し、流したあとはダッシュボード・MCP サーバーを再起動する（古いコードのままだと、天気の UPSERT が主キーの違いで失敗する）。
-
-```sh
-docker compose exec -T db pg_dump -U allergy -d allergy_log -Fc > "$TMPDIR/allergy_log_before_areas.dump"
-docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/007_areas.sql
-```
-
-`008_symptom_area.sql`（記録の場所）は、`symptom_logs` に答えた場所（`area_id`）を足し、今までの記録はその人の住まいで埋める。これも先にバックアップを取ってから流し、流したあとはダッシュボード・MCP サーバーを再起動する（新しいコードは、流す前の DB には記録を書けない）。
-
-```sh
-docker compose exec -T db pg_dump -U allergy -d allergy_log -Fc > "$TMPDIR/allergy_log_before_symptom_area.dump"
-docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -f /dev/stdin < db/init/008_symptom_area.sql
-```
+- `schema_migrations` がない DB（記録を始める前の DB・docker の初回起動で作った DB）は、今ある表・列・型から、どこまで流れているかを判定して記録を埋める（`db_init.MARKERS`）。判定できない（番号が飛んでいる・途中まで）ときは、何も流さずに、足りないものを出して止まる
+- **`db/init` に SQL を足したら、`db_init.MARKERS` にもその印（作る表・列）を足す**（記録の表がない DB を判定するため。足し忘れは `tests/test_db_init.py` で止まる）
+- 記録や利用者を書き換える SQL（005・007・008・011 など）は、先にバックアップを取る。バックアップはリポジトリの外に置く（健康の記録なので中に置かない）：
+  `docker compose exec -T db pg_dump -U allergy -d allergy_log -Fc > "$TMPDIR/allergy_log_before.dump"`
+- 流したあとは、ダッシュボード・MCP サーバーを再起動する。起動時に、まだ流していない SQL があれば、ファイル名つきの警告をログ（stderr）に出す（起動は止めない）
+- 1つだけ流す `db_init --apply <ファイル>` も残してあり、流したものは記録する
+- 本物の Postgres での通しの試験：`ALLERGY_LOG_PG_URL=<使い捨ての DB の URL> PYTHONPATH=src .venv/bin/python -m unittest tests.integration.test_db_migrate tests.integration.test_morning_sql -v`（試験用の DB を作って消すので、DB を作れる人の URL。.env は読まない）
 
 ## テーブル
 
@@ -80,7 +57,7 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
   - 精度：天気（Open-Meteo の日本は気象庁 MSM）の格子が約5km、PM2.5 は約45km なので、市区町村より細かくしても値はほぼ変わらない
   - 天気は住まいの地域ごとに1本なので、引っ越して登録し直すと、画面や `get_records` の過去の日も新しい地域の天気と並ぶ（症状の記録時点の天気 `weather_snapshots` はそのまま）
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）と、薬を飲む前か後か（`medication_status` = before / after / none / unknown、任意で `medicine_name`・`medicine_taken_at`）
-- `symptom_items`：症状ごとの3段階（`level` は ENUM `symptom_level`：none=なし < mild=少しある < severe=つらい。NULL=値なし（分からない・参考にならない。「なし」とは別物で、集計・グラフ・分析では数えない）。011 を既存の DB に流すには、バックアップのあと、アプリを止めて `db_init --apply 011_symptom_level_enum.sql` を流し、それから新しいアプリを動かす（古いアプリは数字を書き、新しいアプリは ENUM を要るので、順を逆にすると記録が失敗する））。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
+- `symptom_items`：症状ごとの3段階（`level` は ENUM `symptom_level`：none=なし < mild=少しある < severe=つらい。NULL=値なし（分からない・参考にならない。「なし」とは別物で、集計・グラフ・分析では数えない）。011 を既存の DB に流すには、バックアップのあと、アプリを止めて `db_init --migrate` を流し、それから新しいアプリを動かす（古いアプリは数字を書き、新しいアプリは ENUM を要るので、順を逆にすると記録が失敗する））。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
   - 既存の DB には `db/init/002_symptom_items.sql` を1回流す（上の「既存の DB にあとから足すとき」）
   - 記録の例：`PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=つらい,鼻づまり=少しある,くしゃみ=null" --medication before --recorded-at 2026-12-17T08:00+09:00`（過去の時刻なら、その時刻の天気を取る）
   - `area_id`（`008`）：答えた場所（`areas`）。出先なら `--place 町田市` のように市区町村で渡し、省略すると住まい。天気（`weather_snapshots`）は、この場所の役所の位置と記録の時刻で取る
@@ -88,7 +65,7 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 - `daily_weather` の朝7時の値（`at7_*`）：症状は7時半ごろに出ることが多いので、画面の天気は朝7時を基準にする（雨だけ1日の合計）。風力は `beaufort(m/s)` で求める。既存の DB には `db/init/003_daily_at7.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather`：症状と関係なく、日ごとの天気（雨量・湿度の平均・PM2.5 の平均など）。前日・2日前との比較用
 - `weather_snapshots`：記録時点の気象（症状1件に1件）。天気コード（WMO）・気温・湿度・風速（m/s）・風向（度）・気圧・PM2.5・PM10・黄砂（`dust`）・花粉（jsonb）・API の応答そのもの（`raw`）
-- 黄砂（`012`）：Open-Meteo の Air Quality API の `dust`（μg/m³）。`weather_snapshots.dust`・`hourly_weather.dust`・`daily_weather.dust_mean`／`at7_dust` に、PM2.5 と並べて貯める。今までの記録は空のまま。既存の DB には、**新しいアプリを動かす前に** `db_init --apply 012_dust.sql` を流す（新しいアプリは `dust` の列に書くので、順を逆にすると天気の保存が失敗する）
+- 黄砂（`012`）：Open-Meteo の Air Quality API の `dust`（μg/m³）。`weather_snapshots.dust`・`hourly_weather.dust`・`daily_weather.dust_mean`／`at7_dust` に、PM2.5 と並べて貯める。今までの記録は空のまま。既存の DB には、**新しいアプリを動かす前に** `db_init --migrate` を流す（新しいアプリは `dust` の列に書くので、順を逆にすると天気の保存が失敗する）
 - `symptom_with_weather`：上の2つを結合したビュー。風向を16方位に丸めた `wind_dir_16`・記録の場所の名前 `place` 付き
 
 - `daily_pollen`：日ごとの花粉（`010`）。地域（`area_id`）・日・種類ごとに1行。`kind` は `type`（イネ科・樹木の大きな分け方）か `plant`（スギ・ヒノキなどの植物）、`upi` は花粉指数 0〜5（0=なし 1=とても低い 2=低い 3=中くらい 4=高い 5=とても高い。季節外などで値がなければ NULL）。`daily.py` が毎日その日の分を取り、記録のときにその日の分がなければそこでも取る。`get_records` は日ごと（住まい）と最近の記録（答えた場所）に `pollen` を付ける
@@ -204,7 +181,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `signup.py` | 新しい人の登録と、利用規約・プライバシーポリシーへの同意の画面。`/authorize`・`/token` の中継 | `repository.py`・`oauth_dcr.py`・starlette |
 | `account.py` | 退会：その人の記録と人の行、Cognito のログインのアカウントを消す | `repository.py`・boto3（HTTP で動かすときだけ） |
 | `analysis.py` | `/app` の「AI に傾向を聞く」。Amazon Bedrock の Claude に傾向の分析を頼む（`BEDROCK_MODEL_ID` が空なら出さない） | anthropic（使うときだけ） |
-| `db_init.py` | 空の DB（RDS など）に `db/init/*.sql` を順に流して表を作る（ECS の1回きりのタスクで使う） | `repository.py`・`config.py` |
+| `db_init.py` | `db/init/*.sql` のうち、まだ流していないものを順に流し、`schema_migrations` に記録する（`--migrate`。ECS の1回きりのタスクでも使う）。起動時の「流していない SQL」の警告も | `repository.py`・`config.py` |
 | `lambda_handler.py` | Lambda に載せるときの入り口の見本（今は使わない） | `record.py` |
 
 テスト（DB にも外部の API にも繋がない、純粋な関数だけ。標準ライブラリの unittest。DB を使う通しの試験は `ALLERGY_LOG_MCP_IT=1` のときだけ動く。下の「MCP」）：
