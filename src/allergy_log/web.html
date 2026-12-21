@@ -218,7 +218,11 @@
   <section class="view" id="view-trend" data-title="推移">
     <div class="tiles" id="tiles"></div>
     <div class="card">
-      <div class="table-head"><h2>毎日の表</h2><span class="muted">天気は朝7時の値。薄い字は予報</span></div>
+      <div class="table-head"><h2>毎日の表</h2>
+        <div class="seg" role="group" aria-label="表の列">
+          <button type="button" data-mode="day" aria-pressed="true">1日ごと</button><button type="button" data-mode="rec" aria-pressed="false">記録ごと</button>
+        </div>
+        <span class="muted" id="table-note"></span></div>
       <p class="muted legend daily-legend">症状：🙂 なし　😣 少しある　😫 つらい　— 記録なし ／ 風の矢印は風が吹いていく向き（「南西」の風なら ↗）</p>
       <div class="table-wrap" id="daily-table"></div>
     </div>
@@ -370,71 +374,90 @@ function renderTiles(sym) {
     tile("症状なしの日", days.length - any, "日", null));
 }
 
-// 毎日の表：天気予報の表のように、日付が横に進む。上に天気（朝7時）、区切りの下に症状。同じ日は縦の1列にそろう
+// 毎日の表：天気予報の表のように、横に進む。上に天気、区切りの下に症状。同じ列は同じ時点の値
+//  1日ごと：1日1列。天気は朝7時の値、症状はその日の記録をまとめたもの
+//  記録ごと：記録1件で1列。天気も症状も、記録したときの値（記録の時刻がばらばらでも、天気と症状の時点がそろう）
 const ARROW_FROM = (deg) => (deg + 180) % 360;  // 風向きは「吹いてくる方角」。矢印は風が流れていく向きに描く
+let tableMode = "day";
+const hm = (iso) => new Date(iso).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
+function tableColumns() {
+  if (tableMode === "day") return current.daily.map((d) => ({
+    day: d.day, sub: dow(d.day), wk: dow(d.day) === "月", fc: d.at7_is_forecast, code: d.at7_weather_code, text: d.at7_weather_text,
+    temp: d.at7_temperature, hum: d.at7_humidity, rain: d.precipitation_sum, wspd: d.at7_wind_speed, wdeg: d.at7_wind_direction,
+    pm: d.at7_pm2_5, dust: d.at7_dust, pollen: pollenMax(d.pollen), levels: d.levels }));
+  const rain = Object.fromEntries(current.daily.map((d) => [d.day, d.precipitation_sum]));
+  let last = null;
+  return [...current.records].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at)).map((r) => {
+    const i = DIRS16.indexOf(r.wind_dir_16), wk = last !== null && r.day !== last;
+    last = r.day;
+    return { day: r.day, sub: hm(r.recorded_at), wk, fc: false, code: r.weather_code, text: r.weather_text,
+             temp: r.temperature, hum: r.humidity, rain: rain[r.day], wspd: r.wind_speed, wdeg: i < 0 ? null : i * 22.5,
+             pm: r.pm2_5, dust: r.dust, pollen: pollenMax(r.pollen), levels: r.levels };
+  });
+}
 function renderTable() {
-  const days = current.daily;
+  const byRec = tableMode === "rec";
+  const cols = tableColumns();
+  document.getElementById("table-note").textContent = byRec ? "天気は記録したときの値" : "天気は朝7時の値。薄い字は予報";
+  const wrap = document.getElementById("daily-table");
+  if (!cols.length) { wrap.replaceChildren(h("p", { className: "empty", textContent: "この期間の記録はまだありません" })); return; }
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
-  const cell = (d, ...kids) => {
-    const td = h("td", {}, ...kids);
-    if (d.day === today) td.classList.add("is-today");
-    if (dow(d.day) === "月") td.classList.add("wk");
-    return td;
+  const mark = (el, c) => {
+    if (c.day === today) el.classList.add("is-today");
+    if (c.wk) el.classList.add("wk");
+    return el;
   };
   const row = (label, fn, cls) => {
     const tr = h("tr", cls ? { className: cls } : {}, h("th", { className: "item", scope: "row", textContent: label }));
-    for (const d of days) {
-      const td = cell(d, ...[].concat(fn(d) ?? h("span", { className: "blank", textContent: "—" })));
-      if (d.at7_is_forecast && cls !== "sym") td.classList.add("fc");
+    for (const c of cols) {
+      const td = mark(h("td", {}, ...[].concat(fn(c) ?? h("span", { className: "blank", textContent: "—" }))), c);
+      if (c.fc && cls !== "sym") td.classList.add("fc");
       tr.append(td);
     }
     return tr;
   };
   const num = (v, digits = 0, strong) => v == null ? null : h("span", strong ? { className: strong } : {}, fmt(v, digits));
   const head = h("tr", {}, h("th", { className: "item", textContent: "" }),
-    ...days.map((d) => { const th = h("th", { scope: "col" }, md(d.day), h("span", { className: "dw", textContent: dow(d.day) }));
-                          if (d.at7_is_forecast) th.append(h("span", { className: "fcl", textContent: "予報" }));
-                          if (d.day === today) th.classList.add("is-today");
-                          if (dow(d.day) === "月") th.classList.add("wk");
-                          return th; }));
+    ...cols.map((c) => { const th = h("th", { scope: "col" }, md(c.day), h("span", { className: "dw", textContent: c.sub }));
+                         if (c.fc) th.append(h("span", { className: "fcl", textContent: "予報" }));
+                         return mark(th, c); }));
   const rows = [
-    row("天気（朝7時）", (d) => d.at7_weather_code == null ? null : h("span", { className: "wx", title: d.at7_weather_text ?? "", textContent: wxIcon(d.at7_weather_code) })),
-    row("気温 ℃", (d) => num(d.at7_temperature, 0)),
-    row("湿度 %", (d) => num(d.at7_humidity, 0)),
-    row("雨 mm（1日）", (d) => d.precipitation_sum == null ? null : num(d.precipitation_sum, 0, d.precipitation_sum >= 1 ? "strong-rain" : null)),
-    row("風 m/s・向き", (d) => {
-      if (d.at7_wind_speed == null) return null;
+    row(byRec ? "天気（記録時）" : "天気（朝7時）", (c) => c.code == null ? null : h("span", { className: "wx", title: c.text ?? "", textContent: wxIcon(c.code) })),
+    row("気温 ℃", (c) => num(c.temp, 0)),
+    row("湿度 %", (c) => num(c.hum, 0)),
+    row("雨 mm（1日）", (c) => c.rain == null ? null : num(c.rain, 0, c.rain >= 1 ? "strong-rain" : null)),
+    row("風 m/s・向き", (c) => {
+      if (c.wspd == null) return null;
       const kids = [];
-      if (d.at7_wind_direction != null) {
-        const ar = h("span", { className: "arrow", textContent: "↑", title: `${dir16(d.at7_wind_direction)}の風` });
-        ar.style.transform = `rotate(${ARROW_FROM(d.at7_wind_direction)}deg)`;
+      if (c.wdeg != null) {
+        const ar = h("span", { className: "arrow", textContent: "↑", title: `${dir16(c.wdeg)}の風` });
+        ar.style.transform = `rotate(${ARROW_FROM(c.wdeg)}deg)`;
         kids.push(ar);
       }
-      kids.push(num(d.at7_wind_speed, 0, d.at7_wind_speed >= 5 ? "strong" : null));
-      if (d.at7_wind_direction != null) kids.push(h("span", { className: "dir", textContent: dir16(d.at7_wind_direction) }));
+      kids.push(num(c.wspd, 0, c.wspd >= 5 ? "strong" : null));
+      if (c.wdeg != null) kids.push(h("span", { className: "dir", textContent: dir16(c.wdeg) }));
       return kids;
     }),
-    row("PM2.5", (d) => num(d.at7_pm2_5, 0)),
-    row("黄砂", (d) => num(d.at7_dust, 0)),
-    row("花粉（0〜5）", (d) => num(pollenMax(d.pollen), 0)),
+    row("PM2.5", (c) => num(c.pm, 0)),
+    row("黄砂", (c) => num(c.dust, 0)),
+    row("花粉（0〜5）", (c) => num(c.pollen, 0)),
   ];
   current.symptoms.forEach((name, i) => {
-    const tr = row(`${symIcon(name)} ${name}`, (d) => {
-      const w = d.levels ? (d.levels[name] ?? undefined) : undefined;
+    const tr = row(`${symIcon(name)} ${name}`, (c) => {
+      const w = c.levels ? (c.levels[name] ?? undefined) : undefined;
       if (w === undefined) return null;
       return h("span", { className: "face", title: lvText(w), role: "img", ariaLabel: `${name}：${lvText(w)}`, textContent: lvFace(w) });
     }, "sym");
     if (i === 0) tr.classList.add("sep");
     tr.querySelectorAll("td").forEach((td, j) => {
-      const lv = lvNum(days[j].levels?.[name] ?? null);
+      const lv = lvNum(cols[j].levels?.[name] ?? null);
       if (lv != null) td.style.background = `color-mix(in srgb, ${levelColor(lv)} 18%, transparent)`;
       td.classList.add("symcell");
     });
     rows.push(tr);
   });
-  const wrap = document.getElementById("daily-table");
   wrap.replaceChildren(h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows)));
-  wrap.scrollLeft = wrap.scrollWidth;  // 新しい日（右端）から見せる
+  wrap.scrollLeft = wrap.scrollWidth;  // 新しい列（右端）から見せる
 }
 
 // 天気ごとの症状の重さ：記録したときの値で3つに分け、症状の段階の平均を比べる
@@ -541,7 +564,7 @@ let currentPeriod = "month";
 const statusEl = document.getElementById("status");
 async function load(period) {
   currentPeriod = period;
-  document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
+  document.querySelectorAll("button[data-period]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
   statusEl.setAttribute("aria-live", "polite");
   statusEl.textContent = "読み込み中…";
   try {
@@ -619,7 +642,12 @@ document.getElementById("ai-run").addEventListener("click", async (ev) => {
 
 // 段階の色は CSS の変数から取るので、ライト・ダークが切り替わったら描き直す
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (current) renderAll(); });
-document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => load(b.dataset.period)));
+document.querySelectorAll("button[data-period]").forEach((b) => b.addEventListener("click", () => load(b.dataset.period)));
+document.querySelectorAll("button[data-mode]").forEach((b) => b.addEventListener("click", () => {
+  tableMode = b.dataset.mode;
+  document.querySelectorAll("button[data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  renderTable();
+}));
 load("month");
 </script>
 </body>
