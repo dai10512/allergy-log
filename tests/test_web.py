@@ -176,7 +176,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn('action="/app/login"', r.text)
         self.assertIn('action="/app/signup"', r.text)
-        self.assertIn(f"form-action 'self' {DOMAIN}", r.headers["content-security-policy"])  # 転送先の Cognito も許す
+        self.assertIn(f"form-action 'self' {DOMAIN} https://accounts.google.com", r.headers["content-security-policy"])  # 転送先の Cognito と、その先の Google も許す
         self.assertIn('class="brand"', r.text)  # 片側にロゴの面
         self.assertIn(signup.FAVICON, r.text)
         self.assertIn("img-src data:", r.headers["content-security-policy"])
