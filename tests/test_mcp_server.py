@@ -329,7 +329,7 @@ class LevelDescriptionTest(unittest.TestCase):
 
     def test_record_description_has_definitions(self):
         from allergy_log.mcp_server import RECORD_DESCRIPTION
-        for word in ("少しある", "つらい", "開けるのもつらい", "鼻水が止まらない", "null", "「なし」とは別物"):
+        for word in ("少しある", "つらい", "まぶたがちょっと重い", "開けるのもつらい", "鼻水が止まらない", "null", "「なし」とは別物"):
             self.assertIn(word, RECORD_DESCRIPTION)
         self.assertNotIn("ひどい", RECORD_DESCRIPTION)
 
