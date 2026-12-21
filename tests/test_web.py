@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import unittest
 from datetime import date, datetime
@@ -269,6 +270,19 @@ class HttpTest(unittest.TestCase):
         self.assertTrue(any(c.startswith(web.LOGIN_COOKIE + '=""') for c in cookies))  # 途中の Cookie は消す
         self.ensure_mock.assert_not_called()
 
+    def test_callback_saves_email_from_id_token(self):
+        self.post.return_value = (200, json.dumps({"access_token": "AT", "expires_in": 3600,
+                                                   "id_token": id_token(sub=SUB, email="me@example.com")}).encode(),
+                                  "application/json")
+        r = self.callback(self.login_cookie())
+        cookie = next(c for c in r.headers.get_list("set-cookie") if c.startswith(web.EMAIL_COOKIE + "="))
+        self.assertIn("me@example.com", cookie)
+        self.assertIn("HttpOnly", cookie)
+
+    def test_callback_without_id_token_sets_no_email(self):
+        r = self.callback(self.login_cookie())
+        self.assertFalse(any(c.startswith(web.EMAIL_COOKIE + "=") for c in r.headers.get_list("set-cookie")))
+
     def test_callback_unregistered_is_refused_and_deleted(self):
         self.consented_mock.return_value = None
         self.user_mock.return_value = None
@@ -440,12 +454,35 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r.json()["records"], [])
         self.assertEqual(pd.call_args.args[1:], (7, "30"))
 
+    def test_api_returns_email_from_cookie(self):
+        self.c.cookies.set(web.SESSION_COOKIE, "AT")
+        self.c.cookies.set(web.EMAIL_COOKIE, "me@example.com")
+        with mock.patch.object(web, "page_data", return_value={"daily": [], "records": []}):
+            self.assertEqual(self.c.get("/app/api/summary").json()["email"], "me@example.com")
+
     def test_api_db_failure(self):
         self.c.cookies.set(web.SESSION_COOKIE, "AT")
         with mock.patch.object(web, "page_data", side_effect=RuntimeError("db down")):
             r = self.c.get("/app/api/summary")
         self.assertEqual(r.status_code, 503)
         self.assertNotIn("db down", r.text)
+
+
+def id_token(**claims):
+    enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()  # noqa: E731
+    return f"{enc({'alg': 'RS256'})}.{enc({'token_use': 'id', **claims})}.sig"
+
+
+class EmailOfTest(unittest.TestCase):
+    def test_takes_email_only_from_same_person(self):
+        self.assertEqual(web.email_of(id_token(sub="s1", email="a@b.jp"), "s1"), "a@b.jp")
+        self.assertIsNone(web.email_of(id_token(sub="other", email="a@b.jp"), "s1"))  # 別の人
+        self.assertIsNone(web.email_of(id_token(sub="s1", email="a@b.jp", token_use="access"), "s1"))
+        self.assertIsNone(web.email_of(id_token(sub="s1"), "s1"))  # メールなし
+        self.assertIsNone(web.email_of(id_token(sub="s1", email="not-an-email"), "s1"))
+        self.assertIsNone(web.email_of("broken", "s1"))
+        self.assertIsNone(web.email_of("a.!!!.c", "s1"))
+        self.assertIsNone(web.email_of(None, "s1"))
 
 
 class HtmlMarkupTest(unittest.TestCase):
