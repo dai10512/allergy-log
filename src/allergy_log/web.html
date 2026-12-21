@@ -40,6 +40,7 @@
   .side-foot { margin-top: auto; padding: 0 8px; }
   .side-foot .muted { margin: 0 0 8px; }
   .side-foot .muted.err { color: var(--lv2); font-weight: 600; }
+  .who { margin: 0 0 4px; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .logout { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
             background: transparent; color: var(--muted); cursor: pointer; min-height: 32px; }
   .logout:hover { color: var(--text); background: var(--soft); }
@@ -58,7 +59,8 @@
     .menu button { white-space: nowrap; padding: 6px 10px; min-height: 36px; }
     .side-foot { margin: 0; padding: 0; display: flex; align-items: center; gap: 8px; }
     .side-foot .muted { display: none; }
-    .side-foot .muted.err { display: block; }  /* 読み込みの失敗だけは狭い画面でも見せる */
+    .side-foot .muted.err { display: block; }
+    .who { margin: 0; max-width: 45vw; }  /* 読み込みの失敗だけは狭い画面でも見せる */
     main { padding: 0 12px calc(40px + env(safe-area-inset-bottom)); }
     header { position: static; }
   }
@@ -196,6 +198,7 @@
     <li id="menu-start" hidden><button type="button" data-view="start">🚀 <span>はじめの一歩</span></button></li>
   </ul>
   <div class="side-foot">
+    <p class="who" id="who" hidden></p>
     <p class="muted" id="status" aria-live="polite"></p>
     <form method="post" action="/app/logout"><button type="submit" class="logout">ログアウト</button></form>
   </div>
@@ -554,6 +557,10 @@ async function load(period) {
     return;
   }
   statusEl.classList.remove("err");
+  const who = document.getElementById("who");
+  who.textContent = current.email ?? "";
+  who.title = current.email ?? "";
+  who.hidden = !current.email;
   statusEl.textContent = current.home_area ? `住まい：${current.home_area}` : "";
   document.getElementById("home-note").hidden = !!current.home_area || !current.has_any_record;
   document.getElementById("menu-start").hidden = !!current.has_any_record;

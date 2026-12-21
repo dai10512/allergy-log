@@ -57,6 +57,7 @@ SIGNED_OUT_PATH = "/app/signed-out"
 API_PATH = "/app/api/summary"
 ANALYSIS_PATH = "/app/api/analysis"   # POST。Bedrock の Claude に傾向を聞く（BEDROCK_MODEL_ID があるときだけ）
 SESSION_COOKIE = "__Host-al_session"   # __Host-：Secure・Path=/・Domain なしでしか置けない（ほかのサブドメインから上書きさせない）
+EMAIL_COOKIE = "__Host-al_email"       # 画面の左下に出す、ログイン中の人のメールアドレス（表示だけに使う）
 LOGIN_COOKIE = "__Host-al_login"       # ログインの途中の state と code_verifier
 LOGIN_MINUTES = 10
 PERIODS = ("month", "14", "30", "90")
@@ -269,6 +270,25 @@ def exchange_code(s: WebSettings, code: str, verifier: str,
     return tokens
 
 
+def email_of(id_token: object, sub: str) -> str | None:
+    """ID トークンからメールアドレスを取る（画面に出すだけ）。取れなければ None。
+
+    トークンの窓口から TLS で直接受け取ったものなので、署名は確かめない（OpenID Connect Core 3.1.3.7）。
+    念のため、アクセストークンと同じ人（sub）で、ID トークンであることだけ確かめる。"""
+    if not isinstance(id_token, str) or id_token.count(".") != 2:
+        return None
+    try:
+        part = id_token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except ValueError:
+        return None
+    email = claims.get("email") if isinstance(claims, dict) else None
+    if claims.get("token_use") != "id" or claims.get("sub") != sub or not isinstance(email, str) \
+            or len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+", email):
+        return None
+    return email
+
+
 def _set_cookie(resp: Response, name: str, value: str, max_age: int) -> None:
     resp.set_cookie(name, value, max_age=max_age, path="/", secure=True, httponly=True, samesite="lax")
 
@@ -319,6 +339,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         resp = RedirectResponse(go, status_code=303, headers=NO_STORE)
         if go == WELCOME_PATH:  # 切れた・未登録（退会した）人の Cookie は消す
             _clear_cookie(resp, SESSION_COOKIE)
+            _clear_cookie(resp, EMAIL_COOKIE)
         return resp
 
     def unavailable() -> HTMLResponse:
@@ -354,6 +375,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
                 return redirect(go or APP_PATH)
         resp = _html(welcome_page(), csp=form_csp)  # ログインは /app/login から Cognito へ転送する
         _clear_cookie(resp, SESSION_COOKIE)
+        _clear_cookie(resp, EMAIL_COOKIE)
         return resp
 
     def signup_html(error: str | None = None, status: int = 200) -> HTMLResponse:
@@ -489,7 +511,11 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         else:
             resp = RedirectResponse(CONSENT_PATH if account == signup.RECONSENT else APP_PATH, status_code=303,
                                     headers=NO_STORE)
-            _set_cookie(resp, SESSION_COOKIE, token, max(60, min(int(tokens.get("expires_in", 3600)), 24 * 3600)))
+            age = max(60, min(int(tokens.get("expires_in", 3600)), 24 * 3600))
+            _set_cookie(resp, SESSION_COOKIE, token, age)
+            email = email_of(tokens.get("id_token"), sub)
+            if email:
+                _set_cookie(resp, EMAIL_COOKIE, email, age)
         _clear_cookie(resp, LOGIN_COOKIE)
         return resp
 
@@ -498,6 +524,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
             return _html(message_page("ログアウトできませんでした", "このページのボタンから操作してください。"), status=403)
         resp = RedirectResponse(logout_url(s), status_code=303, headers=NO_STORE)
         _clear_cookie(resp, SESSION_COOKIE)
+        _clear_cookie(resp, EMAIL_COOKIE)
         return resp
 
     async def signed_out(request: Request) -> Response:  # noqa: ARG001
@@ -512,10 +539,13 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         if period not in PERIODS:
             return JSONResponse({"error": "期間が違います"}, status_code=400, headers=headers)
 
+        email_of_cookie = request.cookies.get(EMAIL_COOKIE) or None
+
         def load() -> bytes:
             with connect() as conn:
                 data = page_data(conn, user_id, period)
             data["analysis_enabled"] = analyzer is not None
+            data["email"] = email_of_cookie
             return json.dumps(data, default=_json_default, ensure_ascii=False).encode()
         try:
             body = await anyio.to_thread.run_sync(load)
