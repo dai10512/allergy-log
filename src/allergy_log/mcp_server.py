@@ -155,6 +155,7 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status:
             "weather": w["weather_text"], "temperature_c": num(w["temperature"]),
             "humidity_pct": num(w["humidity"]), "wind_speed_ms": num(w["wind_speed"]),
             "wind_dir": dir16(w["wind_direction"]), "pm2_5": num(w["pm2_5"]),
+            "dust": num(w.get("dust")),
         }
     else:
         out["weather_error"] = result.get("weather_error")
@@ -217,6 +218,7 @@ def compact_day(row: dict[str, Any]) -> dict[str, Any]:
         "wind_dir": dir16(row.get("at7_wind_direction")),
         "beaufort": row.get("at7_beaufort"),
         "pm2_5": num(row.get("at7_pm2_5")),
+        "dust": num(row.get("at7_dust")),
     }
     at7 = {k: v for k, v in at7.items() if v is not None}
     if at7:
@@ -248,6 +250,7 @@ def compact_record(row: dict[str, Any]) -> dict[str, Any]:
         "wind_speed_ms": num(row.get("wind_speed")),
         "wind_dir": row.get("wind_dir_16"),
         "pm2_5": num(row.get("pm2_5")),
+        "dust": num(row.get("dust")),
     }
     return {k: v for k, v in rec.items() if v is not None}
 
@@ -273,7 +276,7 @@ def export_data(conn, user_id: int, now: datetime | None = None,  # pii:allow（
         "count": len(rows),
         "legend": ("levels は症状ごとの段階（なし／少しある／つらい。null は値なし＝分からない・参考にならない）。place は答えた場所、"
                    "天気（weather・temperature_c など）はその場所と時刻で取ったもの。値のない項目は入れていない。"
-                   "pressure_hpa は気圧（hPa）、pm2_5・pm10 は μg/m³。座標・花粉・天気の生データは入れていない"),
+                   "pressure_hpa は気圧（hPa）、pm2_5・pm10・dust（黄砂）は μg/m³。座標・花粉・天気の生データは入れていない"),
         "records": [export_record(r) for r in rows],
     }
 
@@ -396,7 +399,7 @@ def records(conn, user_id: int, days: int = 14) -> dict[str, Any]:
         "from": daily[0]["date"] if daily else None,
         "to": daily[-1]["date"] if daily else None,
         "legend": ("levels は症状ごとのその日いちばん重い段階（なし／少しある／つらい。null は値なし＝分からない・参考にならない。値なしは重さの比較に数えない）。記録のない日は levels なし。"
-                   "at7 は朝7時の天気（風向は吹いてくる方角・beaufort は風力 0〜12）、rain_day_mm は1日の雨量。"
+                   "at7 は朝7時の天気（風向は吹いてくる方角・beaufort は風力 0〜12・pm2_5 と dust（黄砂）は μg/m³）、rain_day_mm は1日の雨量。"
                    "forecast に入っている項目は予報の値。"
                    "pollen はその日の花粉指数（0=なし 1=とても低い 2=低い 3=中くらい 4=高い 5=とても高い）。"
                    "types は花粉の種類（イネ科・樹木）、plants は植物（スギなど）。花粉を取っていない日は pollen なし"),
@@ -448,7 +451,7 @@ def _db_error(e: psycopg.Error) -> ToolError:
     return ToolError(f"DB に繋がりません（{type(e).__name__}）。記録用の DB が動いているか確かめる")
 
 
-INSTRUCTIONS = ("アレルギーなどの体調の不調を記録し、その時点の天気（気温・湿度・風・PM2.5）と並べて見るための道具。"
+INSTRUCTIONS = ("アレルギーなどの体調の不調を記録し、その時点の天気（気温・湿度・風・PM2.5・黄砂）と並べて見るための道具。"
                 "ユーザーが症状を話したら record_symptom で記録する。症状名は list_symptoms の既存の名前にそろえる。"
                 "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。"
                 "天気は、答えた場所（record_symptom の place。出先なら那覇市など）と時刻で取り、場所の話がなければ住まいの市区町村で取る。"
@@ -470,7 +473,7 @@ SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録�
 - 過去の天気に欠け（1時間ごとの分だけ取れなかった など）があれば、同じ名前でもう一度呼ぶと埋まる"""
 
 RECORD_DESCRIPTION = """\
-ユーザーのアレルギーなどの体調の不調を1件記録し、その時刻の天気（気温・湿度・風・PM2.5）も自動で保存する。
+ユーザーのアレルギーなどの体調の不調を1件記録し、その時刻の天気（気温・湿度・風・PM2.5・黄砂）も自動で保存する。
 
 - ユーザーの話（例：「目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ」）から、症状ごとの段階を読み取って items に入れる
 - 段階は「なし」「少しある」「つらい」の言葉で渡す（数字 0〜2 は受け付けず、エラーになる）。定義：
@@ -543,9 +546,9 @@ def set_home_area(
         raise _db_error(e) from None
 
 
-GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ごとの天気（朝7時の天気・気温・湿度・風速・16方位の風向・風力・PM2.5、"
+GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ごとの天気（朝7時の天気・気温・湿度・風速・16方位の風向・風力・PM2.5・黄砂、"
                            "1日の雨量、花粉指数）と、症状ごとのその日いちばん重い段階（なし／少しある／つらい。値なしは null）、最近の記録数件を返す。段階の定義は record_symptom の説明のとおり。"
-                           "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5・花粉 など）を分析したり、最近の様子をまとめたりするときに使う。"
+                           "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5・黄砂・花粉 など）を分析したり、最近の様子をまとめたりするときに使う。"
                            "forecast に入っている値は予報で、あとで確定値に置き換わる。"
                            "日ごとの天気は住まいの分。最近の記録の place は答えた場所で、その天気はその場所で取ったもの。"
                            "home_area は天気を取っている住まいの市区町村（null なら未登録）。"

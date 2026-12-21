@@ -68,7 +68,7 @@ def fetch_hourly(latitude: float, longitude: float, past_days: int = 3) -> list[
         "wind_speed_unit": "ms",
     })
     try:
-        aq = _get_json(AIR_QUALITY_URL, {**params, "hourly": "pm2_5,pm10"})
+        aq = _get_json(AIR_QUALITY_URL, {**params, "hourly": "pm2_5,pm10,dust"})
     except Exception:
         aq = {}
     now = datetime.now(TZ)
@@ -91,6 +91,7 @@ def fetch_hourly(latitude: float, longitude: float, past_days: int = 3) -> list[
             "pressure": h["pressure_msl"][i],
             "pm2_5": a["pm2_5"][j] if j is not None else None,
             "pm10": a["pm10"][j] if j is not None else None,
+            "dust": a["dust"][j] if j is not None and "dust" in a else None,
         })
     return rows
 
@@ -118,7 +119,7 @@ def _fetch_daily(weather_url: str, params: dict[str, Any]) -> list[dict[str, Any
         "wind_speed_unit": "ms",
     })
     try:
-        aq = _get_json(AIR_QUALITY_URL, {**params, "hourly": "pm2_5"})
+        aq = _get_json(AIR_QUALITY_URL, {**params, "hourly": "pm2_5,dust"})
     except Exception:  # 大気の過去データがない期間は PM2.5 を空にする
         aq = {}
 
@@ -128,6 +129,8 @@ def _fetch_daily(weather_url: str, params: dict[str, Any]) -> list[dict[str, Any
     at7 = {k: at_hour(fh, k) for k in ("weather_code", "temperature_2m", "relative_humidity_2m",
                                        "wind_speed_10m", "wind_direction_10m")}
     pm7 = at_hour(ah, "pm2_5")
+    dust = daily_mean(ah, "dust")  # 黄砂（μg/m³）
+    dust7 = at_hour(ah, "dust")
     d = fc["daily"]
     rows = []
     for i, date in enumerate(d["time"]):
@@ -151,6 +154,8 @@ def _fetch_daily(weather_url: str, params: dict[str, Any]) -> list[dict[str, Any
             "at7_wind_speed": at7["wind_speed_10m"].get(date),
             "at7_wind_direction": at7["wind_direction_10m"].get(date),
             "at7_pm2_5": pm7.get(date),
+            "dust_mean": round(dust[date], 1) if date in dust else None,
+            "at7_dust": dust7.get(date),
         })
     return rows
 
@@ -168,7 +173,7 @@ def fetch_snapshot_at(latitude: float, longitude: float, at) -> dict[str, Any]:
         "wind_speed_unit": "ms",
     })
     try:
-        aq = _get_json(AIR_QUALITY_URL, {**base, "hourly": "pm2_5,pm10"})
+        aq = _get_json(AIR_QUALITY_URL, {**base, "hourly": "pm2_5,pm10,dust"})
     except Exception:  # 大気だけ取れなくても、天気は残す（PM2.5・PM10 は空）
         aq = {}
 
@@ -191,6 +196,7 @@ def fetch_snapshot_at(latitude: float, longitude: float, at) -> dict[str, Any]:
         "pressure": pick(h, "pressure_msl"),
         "pm2_5": pick(a, "pm2_5"),
         "pm10": pick(a, "pm10"),
+        "dust": pick(a, "dust") if "dust" in a else None,
         "pollen": None,
         "source": "open-meteo-hourly",
         "raw": {"forecast": fc, "air_quality": aq},
@@ -211,7 +217,7 @@ def fetch_snapshot(latitude: float, longitude: float) -> dict[str, Any]:
         air = _get_json(AIR_QUALITY_URL, {
             "latitude": latitude,
             "longitude": longitude,
-            "current": "pm2_5,pm10",
+            "current": "pm2_5,pm10,dust",
             "timezone": "Asia/Tokyo",
         })
     except Exception:  # 大気だけ取れなくても、天気は残す（PM2.5・PM10 は空）
@@ -233,6 +239,7 @@ def fetch_snapshot(latitude: float, longitude: float) -> dict[str, Any]:
         "pressure": cur.get("pressure_msl"),
         "pm2_5": aq.get("pm2_5"),
         "pm10": aq.get("pm10"),
+        "dust": aq.get("dust"),
         "pollen": None,  # Google Pollen API はキーと課金が要るので未対応
         "source": "open-meteo",
         "raw": {"forecast": forecast, "air_quality": air},

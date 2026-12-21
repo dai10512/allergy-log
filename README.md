@@ -87,13 +87,14 @@ docker compose exec -T db psql -U allergy -d allergy_log -1 -v ON_ERROR_STOP=1 -
 - `hourly_weather`：1時間ごとの天気（0〜24時をそのまま。雨・湿度・風・気圧・PM2.5 など）。日ごとの集計や「何時から何時まで」の区切りは、ここから後で決め直せる。`daily.py` が日ごとの天気と一緒に貯める。既存の DB には `db/init/004_hourly_weather.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather` の朝7時の値（`at7_*`）：症状は7時半ごろに出ることが多いので、画面の天気は朝7時を基準にする（雨だけ1日の合計）。風力は `beaufort(m/s)` で求める。既存の DB には `db/init/003_daily_at7.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather`：症状と関係なく、日ごとの天気（雨量・湿度の平均・PM2.5 の平均など）。前日・2日前との比較用
-- `weather_snapshots`：記録時点の気象（症状1件に1件）。天気コード（WMO）・気温・湿度・風速（m/s）・風向（度）・気圧・PM2.5・PM10・花粉（jsonb）・API の応答そのもの（`raw`）
+- `weather_snapshots`：記録時点の気象（症状1件に1件）。天気コード（WMO）・気温・湿度・風速（m/s）・風向（度）・気圧・PM2.5・PM10・黄砂（`dust`）・花粉（jsonb）・API の応答そのもの（`raw`）
+- 黄砂（`012`）：Open-Meteo の Air Quality API の `dust`（μg/m³）。`weather_snapshots.dust`・`hourly_weather.dust`・`daily_weather.dust_mean`／`at7_dust` に、PM2.5 と並べて貯める。今までの記録は空のまま。既存の DB には、**新しいアプリを動かす前に** `db_init --apply 012_dust.sql` を流す（新しいアプリは `dust` の列に書くので、順を逆にすると天気の保存が失敗する）
 - `symptom_with_weather`：上の2つを結合したビュー。風向を16方位に丸めた `wind_dir_16`・記録の場所の名前 `place` 付き
 
 - `daily_pollen`：日ごとの花粉（`010`）。地域（`area_id`）・日・種類ごとに1行。`kind` は `type`（イネ科・樹木の大きな分け方）か `plant`（スギ・ヒノキなどの植物）、`upi` は花粉指数 0〜5（0=なし 1=とても低い 2=低い 3=中くらい 4=高い 5=とても高い。季節外などで値がなければ NULL）。`daily.py` が毎日その日の分を取り、記録のときにその日の分がなければそこでも取る。`get_records` は日ごと（住まい）と最近の記録（答えた場所）に `pollen` を付ける
   - 既存の DB には `db/init/010_daily_pollen.sql` を1回流す（上の「既存の DB にあとから足すとき」。RDS は `infra/app/README.md`）
 
-データの取り先：天気・PM2.5 は Open-Meteo（キー不要。Forecast API と Air Quality API）。花粉は Google Pollen API（下の「花粉」）。`weather_snapshots.pollen` は使わない（花粉は `daily_pollen` に地域・日ごとに貯め、読むときに結ぶ）。
+データの取り先：天気・PM2.5・黄砂は Open-Meteo（キー不要。Forecast API と Air Quality API）。花粉は Google Pollen API（下の「花粉」）。`weather_snapshots.pollen` は使わない（花粉は `daily_pollen` に地域・日ごとに貯め、読むときに結ぶ）。
 
 ### 花粉（Google Pollen API）
 

@@ -203,7 +203,7 @@ function renderToday(data) {
     h("div", { className: "muted", textContent: `今日 ${md(t.day)}（${dow(t.day)}）・朝7時の天気${t.at7_is_forecast ? "（予報）" : ""}` }),
     h("div", { className: "big", textContent: `${wxIcon(t.at7_weather_code)} ${t.at7_weather_text ?? "—"}　${fmt(t.at7_temperature)}℃` }),
     h("div", { className: "mid", textContent: `💨 ${windText(t)}` }),
-    h("div", { className: "muted", textContent: `湿度 ${fmt(t.at7_humidity, 0)}%・PM2.5 ${fmt(t.at7_pm2_5)}・雨（1日${t.day_is_forecast ? "・予報" : ""}）${fmt(t.precipitation_sum)}mm` }));
+    h("div", { className: "muted", textContent: `湿度 ${fmt(t.at7_humidity, 0)}%・PM2.5 ${fmt(t.at7_pm2_5)}・黄砂 ${fmt(t.at7_dust)}・雨（1日${t.day_is_forecast ? "・予報" : ""}）${fmt(t.precipitation_sum)}mm` }));
   const sym = h("div", { className: "sym" }, h("div", { className: "muted", textContent: "今日の症状" }));
   if (latest) {
     const chips = h("div", { className: "chips" });
@@ -256,6 +256,7 @@ function renderTable(data) {
     ...(showExtra ? [
       [item("🌡️", "気温 ℃", "気温"), (d) => fmt(d.at7_temperature)],
       [item("😷", "PM2.5", "PM2.5"), (d) => fmt(d.at7_pm2_5)],
+      [item("🏜️", "黄砂 μg/m³", "黄砂"), (d) => fmt(d.at7_dust)],
     ] : []),
   ];
 
