@@ -676,7 +676,7 @@ async function load(period) {
   document.querySelectorAll("button[data-period]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.period == period));
   document.getElementById("load-err").hidden = true;
   mainEl.classList.remove("load-failed");
-  document.getElementById("ai-out").textContent = "";  // 期間が変わったら、前の答えは消す
+  aiReset();  // 期間が変わったら、AI の待ちを止めて前の答えを消す
 }
 document.getElementById("load-retry").addEventListener("click", () => load(retryPeriod));
 
@@ -709,20 +709,38 @@ document.getElementById("mcp-copy").addEventListener("click", async () => {
 });
 
 // AI に傾向を聞く（答えは textContent で入れる）
+const AI_TIMEOUT_MS = 60000;
+let aiCtl = null;
+// 期間が変わったとき：待っている分析を止め、ボタンを戻し、前の答えを消す
+function aiReset() {
+  if (aiCtl) { aiCtl.abort(); aiCtl = null; }
+  document.getElementById("ai-run").disabled = false;
+  document.getElementById("ai-out").textContent = "";
+}
 document.getElementById("ai-run").addEventListener("click", async (ev) => {
   const btn = ev.currentTarget, out = document.getElementById("ai-out"), period = currentPeriod;
+  if (aiCtl) aiCtl.abort();
+  const ctl = new AbortController();
+  aiCtl = ctl;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, AI_TIMEOUT_MS);
   btn.disabled = true;
   out.textContent = "読み取っています…（数十秒かかることがあります）";
   try {
-    const res = await fetch(`/app/api/analysis?period=${encodeURIComponent(period)}`, { method: "POST", credentials: "same-origin" });
+    const res = await fetch(`/app/api/analysis?period=${encodeURIComponent(period)}`, { method: "POST", credentials: "same-origin", signal: ctl.signal });
     if (res.status === 401) { location.assign("/app/login"); return; }
-    const data = await res.json();
-    if (period !== currentPeriod) return;  // 待っている間に期間を変えた
-    out.textContent = res.ok ? data.text : (data.error || "分析できませんでした");
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* JSON でない応答 */ }
+    if (ctl !== aiCtl || period !== currentPeriod) return;  // 待っている間に期間を変えた
+    const text = data && typeof data.text === "string" ? data.text.trim() : "";
+    out.textContent = res.ok && text ? text : ((data && data.error) || "分析できませんでした。しばらくしてから、もう一度押してください");
   } catch (e) {
-    out.textContent = "分析できませんでした。しばらくしてから、もう一度押してください";
+    if (ctl !== aiCtl) return;  // 期間の切り替えなどで中止した（ボタンは aiReset が戻す）
+    out.textContent = timedOut ? "時間がかかりすぎたので止めました。しばらくしてから、もう一度押してください"
+      : "分析できませんでした。しばらくしてから、もう一度押してください";
   } finally {
-    btn.disabled = false;
+    clearTimeout(timer);
+    if (aiCtl === ctl) { aiCtl = null; btn.disabled = false; }
   }
 });
 
