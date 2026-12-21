@@ -170,6 +170,7 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
         return {"symptom_log_id": log_id, "weather": None, "weather_error": type(e).__name__}
     summary = {k: snap[k] for k in ("observed_at", "weather_text", "temperature", "humidity",
                                     "wind_speed", "wind_direction", "pm2_5")}
+    summary["dust"] = snap.get("dust")
     return {"symptom_log_id": log_id, "weather": summary}
 
 

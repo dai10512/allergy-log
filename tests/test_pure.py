@@ -236,6 +236,22 @@ class LevelHelpersTest(unittest.TestCase):
         self.assertEqual(r.localize_row({"levels": None, "max_level": None}), {"levels": None, "max_level": None})
 
 
+class DustMigrationTest(unittest.TestCase):
+    """012（黄砂）の SQL の形。"""
+
+    def test_dust_columns_and_view(self):
+        from allergy_log.db_init import INIT_DIR, init_files
+        self.assertEqual(init_files()[-1].name, "012_dust.sql")
+        sql = (INIT_DIR / "012_dust.sql").read_text()
+        for col in ("weather_snapshots ADD COLUMN IF NOT EXISTS dust", "hourly_weather    ADD COLUMN IF NOT EXISTS dust",
+                    "ADD COLUMN IF NOT EXISTS dust_mean", "ADD COLUMN IF NOT EXISTS at7_dust"):
+            self.assertIn(col, sql)
+        self.assertIn("CREATE OR REPLACE VIEW symptom_with_weather", sql)
+        self.assertNotIn("DROP VIEW", sql)
+        # ビューの列は最後に足すことしかできない
+        self.assertLess(sql.index("a.name AS place"), sql.index("w.dust"))
+
+
 class MigrationFileTest(unittest.TestCase):
     """011 の SQL の形（DB に繋がずに確かめられる範囲。実際の流れ方は README の手順で docker で確かめる）。"""
 
@@ -245,7 +261,7 @@ class MigrationFileTest(unittest.TestCase):
 
     def test_is_last_and_has_no_record_ids(self):
         from allergy_log.db_init import init_files
-        self.assertEqual(init_files()[-1].name, "011_symptom_level_enum.sql")
+        self.assertIn("011_symptom_level_enum.sql", [f.name for f in init_files()])
         import re
         self.assertNotRegex(self.sql, r"\bid\s*=\s*\d")  # 特定の記録の id を書かない
 

@@ -27,7 +27,7 @@ MAX_TOTAL_PER_DAY = 100         # 全員の合計の1日（24時間）の上限�
 MIN_DAYS_WITH_RECORDS = 3       # これより少ないと、分析しない（偶然の差しか出ない）
 
 SYSTEM = """あなたは、花粉症・アレルギーの症状の記録を、本人と一緒に見返す手伝いをします。
-渡すのは、本人の日ごとの症状の段階（なし・少しある＝気になるが普段どおり過ごせる・つらい＝日常に差し支える。値なしの症状は渡していません）と、その日の朝7時の天気・雨・花粉の指数（0〜5）です。
+渡すのは、本人の日ごとの症状の段階（なし・少しある＝気になるが普段どおり過ごせる・つらい＝日常に差し支える。値なしの症状は渡していません）と、その日の朝7時の天気（wind_from_deg は風が吹いてくる方角の角度で 0=北・90=東、pm2_5 と dust＝黄砂は μg/m³）・雨・花粉の指数（0〜5）です。風向き・PM2.5・黄砂も、症状との関係を見てください。
 
 次の形で、日本語で短く答えてください（全体で400字くらいまで）。
 - 見えた傾向：2〜4点。どの天気・花粉のときに、どの症状が重いか。件数が少ないものは「まだ少ない」と添える
@@ -95,7 +95,8 @@ def build_input(data: Mapping) -> dict:
             continue
         day = {"day": str(d["day"]), "levels": levels}
         for key, name in (("at7_temperature", "temp_c"), ("at7_humidity", "humidity"),
-                          ("at7_wind_speed", "wind_ms"), ("at7_pm2_5", "pm2_5"),
+                          ("at7_wind_speed", "wind_ms"), ("at7_wind_direction", "wind_from_deg"),
+                          ("at7_pm2_5", "pm2_5"), ("at7_dust", "dust"),
                           ("precipitation_sum", "rain_mm"), ("at7_weather_text", "weather")):
             if d.get(key) is not None:
                 v = d[key]

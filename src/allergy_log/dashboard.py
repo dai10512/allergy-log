@@ -92,7 +92,7 @@ items AS (  -- 日ごと・症状ごとの、いちばん重い段階
 )
 SELECT d.day, it.levels, w.precipitation_sum,
        w.at7_weather_code, w.at7_weather_text, w.at7_temperature, w.at7_humidity, w.at7_wind_speed,
-       w.at7_wind_direction, beaufort(w.at7_wind_speed) AS at7_beaufort, w.at7_pm2_5,
+       w.at7_wind_direction, beaufort(w.at7_wind_speed) AS at7_beaufort, w.at7_pm2_5, w.at7_dust,
        -- その日のうちに取った値は予報（あとの取得で確定値に上書きされる）。接続のタイムゾーンは日本時間
        w.fetched_at < (d.day + 1)::timestamptz AS day_is_forecast,              -- 雨（1日）
        w.fetched_at < (d.day + time '07:00')::timestamptz AS at7_is_forecast   -- 朝7時の値
@@ -106,7 +106,7 @@ ORDER BY d.day
 # day は日本時間の日付（画面で「今日の記録か」を見分けるのに使う）
 RECENT_SQL = """
 SELECT id, recorded_at, (recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, levels, max_level, medication_status, note,
-       place, area_id, weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5
+       place, area_id, weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5, dust
 FROM symptom_with_weather
 WHERE user_id = %(user_id)s
 ORDER BY recorded_at DESC

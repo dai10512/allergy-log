@@ -320,6 +320,7 @@ function renderCharts(sym) {
   const metrics = [
     { title: sym ? `${sym}（その日いちばん重い）` : "症状（その日いちばん重い）", val: (d) => dayLevel(d, sym), bar: true, lo: 0, hi: 2 },
     { title: "PM2.5（朝7時・μg/m³）", val: (d) => d.at7_pm2_5, digits: 0 },
+    { title: "黄砂（朝7時・μg/m³）", val: (d) => d.at7_dust, digits: 0 },
     { title: "気温（朝7時・℃）", val: (d) => d.at7_temperature, digits: 0 },
     { title: "湿度（朝7時・%）", val: (d) => d.at7_humidity, digits: 0 },
     { title: "風速（朝7時・m/s）", val: (d) => d.at7_wind_speed, digits: 0 },
@@ -422,6 +423,7 @@ const FACTORS = [
   { name: "💧 湿度", val: (r) => r.humidity, unit: "%", digits: 0 },
   { name: "💨 風速", val: (r) => r.wind_speed, unit: "m/s", digits: 1 },
   { name: "😷 PM2.5", val: (r) => r.pm2_5, unit: "", digits: 1 },
+  { name: "🏜️ 黄砂", val: (r) => r.dust, unit: "", digits: 1 },
   { name: "🌲 花粉", val: (r) => pollenMax(r.pollen), unit: "", digits: 0 },
 ];
 const MIN_POINTS = 9;  // これより少ないと3つに分けても1つ2件ほどで、比べる意味がない
@@ -491,11 +493,11 @@ function renderRecords() {
       chip.style.background = `color-mix(in srgb, ${levelColor(lvNum(lv))} 16%, transparent)`;
       chips.append(chip);
     }
-    const hasWx = r.temperature != null || r.humidity != null || r.wind_speed != null || r.pm2_5 != null;
+    const hasWx = r.temperature != null || r.humidity != null || r.wind_speed != null || r.pm2_5 != null || r.dust != null;
     const wx = hasWx ? h("div", { className: "wxline" },
       `${wxIcon(r.weather_code)} ${r.weather_text ?? ""}　`,
       h("b", { textContent: `${fmt(r.temperature)}℃` }), `　💧${fmt(r.humidity, 0)}%`,
-      `　💨${r.wind_dir_16 ? r.wind_dir_16 + " " : ""}${fmt(r.wind_speed)}m/s`, `　😷PM2.5 ${fmt(r.pm2_5)}`)
+      `　💨${r.wind_dir_16 ? r.wind_dir_16 + " " : ""}${fmt(r.wind_speed)}m/s`, `　😷PM2.5 ${fmt(r.pm2_5)}`, `　🏜️黄砂 ${fmt(r.dust)}`)
       : h("div", { className: "meta", textContent: "天気なし（取れなかった）" });
     const pl = pollenText(r.pollen);
     out.push(h("div", { className: "rec" },
