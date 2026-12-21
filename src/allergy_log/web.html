@@ -25,13 +25,43 @@
   html { -webkit-text-size-adjust: 100%; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
-  main { max-width: 1040px; margin: 0 auto; padding: 0 16px calc(40px + env(safe-area-inset-bottom)); }
+  /* 管理画面の形：左にメニュー、右に中身。狭い画面ではメニューが上の横並びになる */
+  .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; }
+  .side { position: sticky; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; gap: 16px;
+          background: var(--card); border-right: 1px solid var(--line);
+          padding: calc(16px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom)); }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; padding: 0 8px; }
+  .brand .logo { width: 28px; height: 28px; flex: none; }
+  .menu { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .menu button { width: 100%; text-align: left; border: 0; background: transparent; color: var(--muted); font: inherit;
+                 padding: 9px 12px; border-radius: 8px; cursor: pointer; min-height: 40px; display: flex; gap: 8px; align-items: center; }
+  .menu button:hover { background: var(--soft); color: var(--text); }
+  .menu button[aria-current="page"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); font-weight: 600; }
+  .side-foot { margin-top: auto; padding: 0 8px; }
+  .side-foot .muted { margin: 0 0 8px; }
+  .side-foot .muted.err { color: var(--lv2); font-weight: 600; }
+  .logout { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
+            background: transparent; color: var(--muted); cursor: pointer; min-height: 32px; }
+  .logout:hover { color: var(--text); background: var(--soft); }
+  main { min-width: 0; max-width: 1200px; width: 100%; padding: 0 24px calc(40px + env(safe-area-inset-bottom)); }
   header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent);
            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
            display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-           padding: calc(12px + env(safe-area-inset-top)) 0 12px; }
-  h1 { font-size: 19px; margin: 0; display: flex; align-items: center; gap: 8px; }
-  h1 .logo { width: 26px; height: 26px; flex: none; }
+           padding: calc(14px + env(safe-area-inset-top)) 0 10px; }
+  h1 { font-size: 20px; margin: 0; }
+  @media (max-width: 819px) {
+    .shell { grid-template-columns: minmax(0, 1fr); }
+    .side { position: sticky; z-index: 6; height: auto; flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap;
+            border-right: 0; border-bottom: 1px solid var(--line); padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
+    .brand { flex: 1; }
+    .menu { flex-direction: row; overflow-x: auto; order: 3; flex-basis: 100%; }  /* メニューは2段目に全幅で並べ、項目が切れないようにする */
+    .menu button { white-space: nowrap; padding: 6px 10px; min-height: 36px; }
+    .side-foot { margin: 0; padding: 0; display: flex; align-items: center; gap: 8px; }
+    .side-foot .muted { display: none; }
+    .side-foot .muted.err { display: block; }  /* 読み込みの失敗だけは狭い画面でも見せる */
+    main { padding: 0 12px calc(40px + env(safe-area-inset-bottom)); }
+    header { position: static; }
+  }
   h2 { font-size: 15px; margin: 0; }
   .seg { display: inline-flex; background: var(--soft); border-radius: 10px; padding: 3px; }
   .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px;
@@ -54,7 +84,7 @@
   @media (max-width: 559px) { .chip { padding: 5px 10px; font-size: 13px; } }
 
   /* 毎日の表：日付が横に進む。行は上に天気（朝7時）、区切りの下に症状。同じ日は縦の1列にそろう */
-  .table-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .table-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .more { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; padding: 4px 0; }
   .more:hover { color: var(--text); }
   .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -64,22 +94,24 @@
   th.item { position: sticky; left: 0; z-index: 2; background: var(--card); text-align: left; padding: 6px 10px 6px 0;
             font-weight: 600; font-size: 12px; min-width: 96px; }
   tr.group th.item { color: var(--muted); font-size: 11px; padding-top: 10px; }
-  thead th { font-weight: 600; color: var(--muted); font-size: 11px; line-height: 1.2; border-bottom: 1px solid var(--line); }
-  thead th .dw { display: block; font-weight: 400; font-size: 11px; }
+  thead th { font-weight: 600; color: var(--muted); font-size: 12px; line-height: 1.2; border-bottom: 1px solid var(--line); }
+  thead th .dw { display: block; font-weight: 400; font-size: 12px; }
+  thead th .fcl { display: block; font-weight: 400; font-size: 10px; color: var(--muted); }
+  th.wk, td.wk { border-left: 1px dashed var(--line); }  /* 週の区切り（月曜の左） */
   tr.sep th, tr.sep td { border-top: 2px solid var(--line); }
   td.is-today, th.is-today { background: color-mix(in srgb, var(--rain) 8%, var(--card)); }
   thead th.is-today { color: var(--text); }
   .wx { font-size: 18px; line-height: 1; }
   .arrow { display: block; margin: 0 auto 2px; width: 14px; color: var(--wind); font-weight: 700; }
   .strong { font-weight: 700; color: var(--wind); }
-  .dir { display: block; font-size: 11px; color: var(--muted); letter-spacing: -0.5px; }
+  .dir { display: block; font-size: 12px; color: var(--muted); }
   .strong-rain { font-weight: 700; color: var(--rain); }
   td.fc, td.fc .strong, td.fc .strong-rain, td.fc .arrow { color: var(--muted); }  /* 予報の値（その日のうちに取ったもの） */
   td.fc .wx { opacity: .55; }
   .face { font-size: 18px; line-height: 1; }
   td.symcell { border-radius: 6px; }
   .blank { color: var(--muted); font-weight: 700; }
-  @media (max-width: 559px) { th, td { min-width: 36px; } th.item { min-width: 90px; font-size: 11px; padding-right: 6px; } .pc { display: none; } }
+  @media (max-width: 559px) { th, td { min-width: 36px; } th.item { min-width: 90px; font-size: 12px; padding-right: 6px; } .pc { display: none; } }
   @media (min-width: 560px) { .sp { display: none; } }
 
   button.ghost { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer;
@@ -104,8 +136,8 @@
   .showmore { margin-top: 10px; width: 100%; }
 
   /* 傾向 */
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 10px; }
-  .tile { background: var(--soft); border-radius: 10px; padding: 10px 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 6px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
   .tile .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
   .tile .v small { font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 2px; }
   .sub { font-size: 13px; font-weight: 600; margin: 18px 0 2px; }
@@ -121,8 +153,6 @@
   .bin .val { text-align: right; }
   .insight { grid-column: 1 / -1; font-size: 13px; margin: 0; padding: 8px 10px; border-radius: 8px;
              background: color-mix(in srgb, var(--accent) 10%, transparent); }
-  .readout { font-size: 12px; min-height: 1.6em; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  #charts { display: grid; gap: 2px; }
   .chart { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
   .chart .grid { stroke: var(--line); stroke-width: 1; }
   .chart .axis { fill: var(--muted); font-size: 11px; }
@@ -132,6 +162,7 @@
   .chart .guide { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
   .chart .b0 { fill: var(--lv0); } .chart .b1 { fill: var(--lv1); } .chart .b2 { fill: var(--lv2); }
   .legend { font-size: 11px; margin: 8px 0 0; }
+  .daily-legend { font-size: 12px; margin: 0 0 8px; }
   .start h2 { margin-bottom: 6px; }
   .start ol { margin: 8px 0 0; padding-left: 22px; }
   .start li { margin-bottom: 10px; }
@@ -147,7 +178,7 @@
   .who form { margin: 0; }
   .who button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line);
                 background: var(--card); color: var(--text); cursor: pointer; min-height: 32px; }
-  .ai { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+  .ai h2 { margin-bottom: 4px; }
   .ai button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
                background: var(--soft); color: var(--text); cursor: pointer; min-height: 40px; }
   .ai button:disabled { opacity: .6; cursor: progress; }
@@ -155,64 +186,88 @@
 </style>
 </head>
 <body>
+<div class="shell">
+<nav class="side" aria-label="メニュー">
+  <div class="brand">{LOGO}<span>allergy-log</span></div>
+  <ul class="menu">
+    <li><button type="button" data-view="trend" aria-current="page">📈 <span>推移</span></button></li>
+    <li><button type="button" data-view="factors">🌤️ <span>天気との関係</span></button></li>
+    <li><button type="button" data-view="records">📋 <span>記録の一覧</span></button></li>
+    <li id="menu-start" hidden><button type="button" data-view="start">🚀 <span>はじめの一歩</span></button></li>
+  </ul>
+  <div class="side-foot">
+    <p class="muted" id="status" aria-live="polite"></p>
+    <form method="post" action="/app/logout"><button type="submit" class="logout">ログアウト</button></form>
+  </div>
+</nav>
 <main>
   <header>
-    <h1>{LOGO}症状と天気の記録</h1>
+    <h1 id="view-title">推移</h1>
     <div class="seg" role="group" aria-label="期間">
       <button data-period="month" aria-pressed="true">今月</button>
       <button data-period="14" aria-pressed="false">2週間</button>
       <button data-period="30" aria-pressed="false">30日</button>
       <button data-period="90" aria-pressed="false">90日</button>
     </div>
-    <div class="who"><form method="post" action="/app/logout"><button type="submit">ログアウト</button></form></div>
   </header>
-  <p class="muted" id="status" aria-live="polite"></p>
   <p class="notice" id="home-note" hidden>住まいが未登録のため、天気が付きません。Claude に「住まいは〇〇市」と伝えてください。</p>
-  <section class="card start" id="start-card" hidden>
-    <h2>はじめの一歩</h2>
-    <p class="muted">症状は claude.ai で Claude に話して記録します。この画面は、記録を天気と並べて見るためのものです。</p>
-    <ol>
-      <li>claude.ai の設定のコネクタ（設定 → コネクタ）から、カスタムコネクタを追加します。URL はこれです。
-        <div class="url"><span>URL：</span><code id="mcp-url"></code><button type="button" id="mcp-copy" aria-label="接続用の URL をコピー">コピー</button><span id="mcp-copy-status" role="status"></span></div></li>
-      <li>Claude に「住まいは〇〇市」と伝えます（天気を付けるため）。</li>
-      <li>症状を話します。例：「目が少しかゆい、薬はまだ」</li>
-    </ol>
-  </section>
-  <section class="card" id="trend-card">
-    <div class="table-head">
-      <h2>傾向</h2>
-      <div class="filters"><label>症状 <select id="trend-sym" aria-label="傾向を見る症状"></select></label></div>
-    </div>
+
+  <section class="view" id="view-trend" data-title="推移">
     <div class="tiles" id="tiles"></div>
-    <div class="sub">毎日の推移</div>
-    <div class="readout" id="readout" aria-live="polite"></div>
-    <div id="charts"></div>
-    <div class="sub">天気ごとの症状の重さ</div>
-    <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（なし＝0・少しある＝1・つらい＝2 として平均。値なしは数えない。かっこは件数）。</p>
-    <div class="factors" id="factors"></div>
-    <p class="muted legend">記録が少ないうちは偶然の差が大きく出ます。原因を決めるものではなく、当たりをつけるための目安です。</p>
-    <div class="ai" id="ai" hidden>
-      <div class="sub">AI に傾向を聞く</div>
+    <div class="card">
+      <div class="table-head"><h2>毎日の表</h2><span class="muted">天気は朝7時の値。薄い字は予報</span></div>
+      <p class="muted legend daily-legend">症状：🙂 なし　😣 少しある　😫 つらい　— 記録なし ／ 風の矢印は風が吹いていく向き（「南西」の風なら ↗）</p>
+      <div class="table-wrap" id="daily-table"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-factors" data-title="天気との関係" hidden>
+    <div class="card">
+      <div class="table-head">
+        <h2>天気ごとの症状の重さ</h2>
+        <div class="filters"><label>症状 <select id="factor-sym" aria-label="天気との関係を見る症状"></select></label></div>
+      </div>
+      <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（なし＝0・少しある＝1・つらい＝2 として平均。値なしは数えない。かっこは件数）。</p>
+      <div class="factors" id="factors"></div>
+      <p class="muted legend">記録が少ないうちは偶然の差が大きく出ます。原因を決めるものではなく、当たりをつけるための目安です。</p>
+    </div>
+    <div class="card ai" id="ai" hidden>
+      <h2>AI に傾向を聞く</h2>
       <p class="muted">この期間の日ごとの集計（症状の段階・天気・花粉）だけを Amazon Bedrock の Claude に渡して、読み取ってもらいます。メモ・薬・場所は渡しません。</p>
       <button type="button" id="ai-run">傾向を聞く</button>
       <p class="ai-out" id="ai-out" aria-live="polite"></p>
     </div>
   </section>
 
-  <section class="card" id="records-card">
-    <div class="table-head">
-      <h2>記録の一覧 <span class="muted" id="rec-count"></span></h2>
-      <div class="filters">
-        <select id="rec-sym" aria-label="症状でしぼる"></select>
-        <label><input type="checkbox" id="rec-severe"> つらいだけ</label>
+  <section class="view" id="view-records" data-title="記録の一覧" hidden>
+    <div class="card">
+      <div class="table-head">
+        <h2>記録 <span class="muted" id="rec-count"></span></h2>
+        <div class="filters">
+          <select id="rec-sym" aria-label="症状でしぼる"></select>
+          <label><input type="checkbox" id="rec-severe"> つらいだけ</label>
+        </div>
       </div>
+      <div class="list" id="records"></div>
+      <button class="ghost showmore" id="rec-more" type="button" hidden>もっと見る</button>
     </div>
-    <div class="list" id="records"></div>
-    <button class="ghost showmore" id="rec-more" type="button" hidden>もっと見る</button>
+  </section>
+
+  <section class="view" id="view-start" data-title="はじめの一歩" hidden>
+    <div class="card start">
+      <p class="muted">症状は claude.ai で Claude に話して記録します。この画面は、記録を天気と並べて見るためのものです。</p>
+      <ol>
+        <li>claude.ai の設定のコネクタ（設定 → コネクタ）から、カスタムコネクタを追加します。URL はこれです。
+          <div class="url"><span>URL：</span><code id="mcp-url"></code><button type="button" id="mcp-copy" aria-label="接続用の URL をコピー">コピー</button><span id="mcp-copy-status" role="status"></span></div></li>
+        <li>Claude に「住まいは〇〇市」と伝えます（天気を付けるため）。</li>
+        <li>症状を話します。例：「目が少しかゆい、薬はまだ」</li>
+      </ol>
+    </div>
   </section>
 
   <footer>自分の記録を見返すためのものです。医療の助言ではありません。<span id="pollen-src"></span></footer>
 </main>
+</div>
 
 <script>
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -274,7 +329,7 @@ const svgEl = (tag, attrs = {}) => {
 };
 
 function fillSymSelects() {
-  for (const [id, all] of [["trend-sym", "どれか（いちばん重いもの）"], ["rec-sym", "すべての症状"]]) {
+  for (const [id, all] of [["factor-sym", "どれか（いちばん重いもの）"], ["rec-sym", "すべての症状"]]) {
     const el = document.getElementById(id), keep = el.value;
     el.replaceChildren(h("option", { value: "", textContent: all }),
                        ...current.symptoms.map((n) => h("option", { value: n, textContent: n })));
@@ -285,16 +340,15 @@ function fillSymSelects() {
 function renderAll() {
   fillSymSelects();
   renderTrend();
+  renderFactors(document.getElementById("factor-sym").value);
   renderRecords();
   document.getElementById("pollen-src").textContent = current.pollen_source ? `　花粉：${current.pollen_source}` : "";
 }
 
 // ---------- 傾向 ----------
 function renderTrend() {
-  const sym = document.getElementById("trend-sym").value;
-  renderTiles(sym);
-  renderCharts(sym);
-  renderFactors(sym);
+  renderTiles("");
+  renderTable();
 }
 
 function renderTiles(sym) {
@@ -313,109 +367,72 @@ function renderTiles(sym) {
     tile("症状なしの日", days.length - any, "日", null));
 }
 
-// 毎日の推移：同じ横軸（日付）の小さなグラフを縦に並べる。縦軸はグラフごと（2つの目盛りを1つに重ねない）
-let charts = [], chartDays = [], hoverIndex = null;
-function renderCharts(sym) {
+// 毎日の表：天気予報の表のように、日付が横に進む。上に天気（朝7時）、区切りの下に症状。同じ日は縦の1列にそろう
+const ARROW_FROM = (deg) => (deg + 180) % 360;  // 風向きは「吹いてくる方角」。矢印は風が流れていく向きに描く
+function renderTable() {
   const days = current.daily;
-  const metrics = [
-    { title: sym ? `${sym}（その日いちばん重い）` : "症状（その日いちばん重い）", val: (d) => dayLevel(d, sym), bar: true, lo: 0, hi: 2 },
-    { title: "PM2.5（朝7時・μg/m³）", val: (d) => d.at7_pm2_5, digits: 0 },
-    { title: "黄砂（朝7時・μg/m³）", val: (d) => d.at7_dust, digits: 0 },
-    { title: "気温（朝7時・℃）", val: (d) => d.at7_temperature, digits: 0 },
-    { title: "湿度（朝7時・%）", val: (d) => d.at7_humidity, digits: 0 },
-    { title: "風速（朝7時・m/s）", val: (d) => d.at7_wind_speed, digits: 0 },
-    { title: "花粉（いちばん高い指数・0〜5）", val: (d) => pollenMax(d.pollen), lo: 0, hi: 5 },
-  ].filter((m, i) => i === 0 || days.some((d) => m.val(d) != null));
-  const box = document.getElementById("charts");
-  const W = Math.max(280, Math.round(box.clientWidth || 600));
-  const padL = 34, padR = 8, plotH = 52, top = 18;
-  const step = (W - padL - padR) / days.length;
-  const x = (i) => padL + (i + 0.5) * step;
-  chartDays = days;
-  charts = metrics.map((m, mi) => {
-    const last = mi === metrics.length - 1;
-    const H = top + plotH + (last ? 18 : 8);
-    const vals = days.map(m.val);
-    const got = vals.filter((v) => v != null);
-    let lo = m.lo ?? Math.floor(Math.min(...got)), hi = m.hi ?? Math.ceil(Math.max(...got));
-    if (!got.length) { lo = 0; hi = 1; }
-    if (hi === lo) hi = lo + 1;
-    const y = (v) => top + plotH - (v - lo) / (hi - lo) * plotH;
-    const svg = svgEl("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": m.title });
-    svg.append(svgEl("text", { class: "ttl", x: 0, y: 11 }));
-    svg.lastChild.textContent = m.title;
-    for (const v of [lo, hi]) {
-      svg.append(svgEl("line", { class: "grid", x1: padL, x2: W - padR, y1: y(v), y2: y(v) }));
-      const t = svgEl("text", { class: "axis", x: padL - 6, y: y(v) + 3.5, "text-anchor": "end" });
-      t.textContent = m.bar ? FACE[v] : v;
-      svg.append(t);
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  const cell = (d, ...kids) => {
+    const td = h("td", {}, ...kids);
+    if (d.day === today) td.classList.add("is-today");
+    if (dow(d.day) === "月") td.classList.add("wk");
+    return td;
+  };
+  const row = (label, fn, cls) => {
+    const tr = h("tr", cls ? { className: cls } : {}, h("th", { className: "item", scope: "row", textContent: label }));
+    for (const d of days) {
+      const td = cell(d, ...[].concat(fn(d) ?? h("span", { className: "blank", textContent: "—" })));
+      if (d.at7_is_forecast && cls !== "sym") td.classList.add("fc");
+      tr.append(td);
     }
-    if (m.bar) {
-      const bw = Math.max(2, Math.min(14, step * 0.6));
-      vals.forEach((v, i) => {
-        if (v == null) return;
-        const hh = Math.max(3, y(lo) - y(v));  // 「なし」も細い棒で見せる
-        svg.append(svgEl("rect", { class: `b${v}`, x: x(i) - bw / 2, y: y(lo) - hh, width: bw, height: hh, rx: Math.min(3, bw / 2) }));
-      });
-    } else {
-      let d = "", pen = false;
-      vals.forEach((v, i) => {
-        if (v == null) { pen = false; return; }
-        d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
-        const alone = (i === 0 || vals[i - 1] == null) && (i === vals.length - 1 || vals[i + 1] == null);
-        if (alone) svg.append(svgEl("circle", { class: "dot", cx: x(i), cy: y(v), r: 4 }));
-        pen = true;
-      });
-      if (d) svg.prepend(svgEl("path", { class: "line", d }));
-    }
-    if (last) {  // 日付は一番下のグラフにだけ（最初・真ん中・最後）
-      for (const i of [...new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])]) {
-        const t = svgEl("text", { class: "axis", x: x(i), y: H - 3, "text-anchor": i === 0 ? "start" : i === days.length - 1 ? "end" : "middle" });
-        t.textContent = md(days[i].day);
-        svg.append(t);
+    return tr;
+  };
+  const num = (v, digits = 0, strong) => v == null ? null : h("span", strong ? { className: strong } : {}, fmt(v, digits));
+  const head = h("tr", {}, h("th", { className: "item", textContent: "" }),
+    ...days.map((d) => { const th = h("th", { scope: "col" }, md(d.day), h("span", { className: "dw", textContent: dow(d.day) }));
+                          if (d.at7_is_forecast) th.append(h("span", { className: "fcl", textContent: "予報" }));
+                          if (d.day === today) th.classList.add("is-today");
+                          if (dow(d.day) === "月") th.classList.add("wk");
+                          return th; }));
+  const rows = [
+    row("天気（朝7時）", (d) => d.at7_weather_code == null ? null : h("span", { className: "wx", title: d.at7_weather_text ?? "", textContent: wxIcon(d.at7_weather_code) })),
+    row("気温 ℃", (d) => num(d.at7_temperature, 0)),
+    row("湿度 %", (d) => num(d.at7_humidity, 0)),
+    row("雨 mm（1日）", (d) => d.precipitation_sum == null ? null : num(d.precipitation_sum, 0, d.precipitation_sum >= 1 ? "strong-rain" : null)),
+    row("風 m/s・向き", (d) => {
+      if (d.at7_wind_speed == null) return null;
+      const kids = [];
+      if (d.at7_wind_direction != null) {
+        const ar = h("span", { className: "arrow", textContent: "↑", title: `${dir16(d.at7_wind_direction)}の風` });
+        ar.style.transform = `rotate(${ARROW_FROM(d.at7_wind_direction)}deg)`;
+        kids.push(ar);
       }
-    }
-    const guide = svgEl("line", { class: "guide", x1: 0, x2: 0, y1: top - 2, y2: top + plotH, visibility: "hidden" });
-    svg.append(guide);
-    const hit = svgEl("rect", { x: padL, y: 0, width: W - padL - padR, height: H, fill: "transparent" });
-    const at = (ev) => {
-      const r = svg.getBoundingClientRect();
-      return Math.max(0, Math.min(days.length - 1, Math.floor(((ev.clientX - r.left) * W / r.width - padL) / step)));
-    };
-    hit.addEventListener("pointermove", (ev) => setHover(at(ev)));
-    hit.addEventListener("pointerdown", (ev) => setHover(at(ev)));
-    hit.addEventListener("pointerleave", () => setHover(null));
-    svg.append(hit);
-    return { svg, guide, x, m };
+      kids.push(num(d.at7_wind_speed, 0, d.at7_wind_speed >= 5 ? "strong" : null));
+      if (d.at7_wind_direction != null) kids.push(h("span", { className: "dir", textContent: dir16(d.at7_wind_direction) }));
+      return kids;
+    }),
+    row("PM2.5", (d) => num(d.at7_pm2_5, 0)),
+    row("黄砂", (d) => num(d.at7_dust, 0)),
+    row("花粉（0〜5）", (d) => num(pollenMax(d.pollen), 0)),
+  ];
+  current.symptoms.forEach((name, i) => {
+    const tr = row(`${symIcon(name)} ${name}`, (d) => {
+      const w = d.levels ? (d.levels[name] ?? undefined) : undefined;
+      if (w === undefined) return null;
+      return h("span", { className: "face", title: lvText(w), role: "img", ariaLabel: `${name}：${lvText(w)}`, textContent: lvFace(w) });
+    }, "sym");
+    if (i === 0) tr.classList.add("sep");
+    tr.querySelectorAll("td").forEach((td, j) => {
+      const lv = lvNum(days[j].levels?.[name] ?? null);
+      if (lv != null) td.style.background = `color-mix(in srgb, ${levelColor(lv)} 18%, transparent)`;
+      td.classList.add("symcell");
+    });
+    rows.push(tr);
   });
-  box.replaceChildren(...charts.map((c) => c.svg));
-  box.dataset.w = W;
-  setHover(hoverIndex);
+  const wrap = document.getElementById("daily-table");
+  wrap.replaceChildren(h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows)));
+  wrap.scrollLeft = wrap.scrollWidth;  // 新しい日（右端）から見せる
 }
-
-// 指した日の値を、すべてのグラフの縦線と、上の1行に出す（指していなければ今日）
-function setHover(i) {
-  hoverIndex = i;
-  const idx = i ?? chartDays.length - 1;
-  const d = chartDays[idx];
-  if (!d) return;
-  for (const c of charts) {
-    c.guide.setAttribute("x1", c.x(idx));
-    c.guide.setAttribute("x2", c.x(idx));
-    c.guide.setAttribute("visibility", i == null ? "hidden" : "visible");
-  }
-  const parts = charts.map((c, ci) => {
-    const v = c.m.val(d);
-    if (ci === 0) return v == null ? "症状 記録なし" : `症状 ${FACE[v]} ${LEVEL[v]}`;
-    return `${c.m.title.split("（")[0]} ${v == null ? "—" : fmt(v, c.m.digits ?? 1)}`;
-  });
-  document.getElementById("readout").textContent = `${md(d.day)}（${dow(d.day)}）　${parts.join("　")}`;
-}
-
-new ResizeObserver(() => {
-  const box = document.getElementById("charts");
-  if (current && Math.abs((+box.dataset.w || 0) - box.clientWidth) > 4) renderCharts(document.getElementById("trend-sym").value);
-}).observe(document.getElementById("charts"));
 
 // 天気ごとの症状の重さ：記録したときの値で3つに分け、症状の段階の平均を比べる
 const FACTORS = [
@@ -512,7 +529,7 @@ function renderRecords() {
   more.hidden = rows.length <= recShown;
   more.textContent = `もっと見る（残り ${Math.max(0, rows.length - recShown)} 件）`;
 }
-document.getElementById("trend-sym").addEventListener("change", renderTrend);
+document.getElementById("factor-sym").addEventListener("change", (ev) => renderFactors(ev.target.value));
 for (const id of ["rec-sym", "rec-severe"])
   document.getElementById(id).addEventListener("change", () => { recShown = PAGE; renderRecords(); });
 document.getElementById("rec-more").addEventListener("click", () => { recShown += PAGE; renderRecords(); });
@@ -533,16 +550,31 @@ async function load(period) {
   } catch (e) {
     statusEl.setAttribute("aria-live", "assertive");  // 失敗だけはすぐ読み上げる
     statusEl.textContent = "読み込めませんでした。時間をおいて開き直してください。";
+    statusEl.classList.add("err");
     return;
   }
+  statusEl.classList.remove("err");
   statusEl.textContent = current.home_area ? `住まい：${current.home_area}` : "";
   document.getElementById("home-note").hidden = !!current.home_area || !current.has_any_record;
-  document.getElementById("start-card").hidden = !!current.has_any_record;
+  document.getElementById("menu-start").hidden = !!current.has_any_record;
+  if (!current.has_any_record && !viewChosen) showView("start");
   document.getElementById("ai").hidden = !current.analysis_enabled;
   document.getElementById("ai-out").textContent = "";  // 期間が変わったら、前の答えは消す
   recShown = PAGE;
   renderAll();
 }
+
+// メニュー：1度に1つの画面だけを見せる
+let viewChosen = false;
+function showView(name) {
+  document.querySelectorAll(".view").forEach((v) => { v.hidden = v.id !== `view-${name}`; });
+  document.querySelectorAll(".menu button").forEach((b) => {
+    if (b.dataset.view === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  document.getElementById("view-title").textContent = document.getElementById(`view-${name}`).dataset.title;
+  if (name === "trend" && current) renderTable();  // 隠れている間は幅が取れないので、見せてから描き直す
+}
+document.querySelectorAll(".menu button").forEach((b) => b.addEventListener("click", () => { viewChosen = true; showView(b.dataset.view); }));
 
 // はじめの一歩：コネクタの URL はこのサイトの origin から作る
 const mcpUrl = `${location.origin}/mcp`;
