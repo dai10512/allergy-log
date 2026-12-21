@@ -51,7 +51,7 @@
            padding: calc(14px + env(safe-area-inset-top)) 0 10px; }
   h1 { font-size: 20px; margin: 0; }
   @media (max-width: 819px) {
-    .shell { grid-template-columns: minmax(0, 1fr); }
+    .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }  /* 中身が少ないとき、上のメニューが縦に伸びないように */
     .side { position: sticky; z-index: 6; height: auto; flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap;
             border-right: 0; border-bottom: 1px solid var(--line); padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
     .brand { flex: 1; }
@@ -181,10 +181,11 @@
   .empty { color: var(--muted); padding: 12px 0; text-align: center; font-size: 13px; }
   footer { color: var(--muted); font-size: 12px; margin-top: 18px; text-align: center; }
   :focus-visible { outline: 2px solid var(--rain); outline-offset: 2px; }
-  .who { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-  .who form { margin: 0; }
-  .who button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line);
-                background: var(--card); color: var(--text); cursor: pointer; min-height: 32px; }
+  .who[hidden] { display: none; }  /* 空のときは場所も取らない */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* 表の列：カーソルを合わせた（スマホではタップした）列を薄く強調する */
+  .col-hl { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 12%, transparent); }
+  @media (max-width: 559px) { .seg button { min-height: 44px; } }
   .ai h2 { margin-bottom: 4px; }
   .ai button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
                background: var(--soft); color: var(--text); cursor: pointer; min-height: 40px; }
@@ -477,13 +478,19 @@ function renderTable() {
     return tr;
   };
   const num = (v, digits = 0, strong) => v == null ? null : h("span", strong ? { className: strong } : {}, fmt(v, digits));
-  const head = h("tr", {}, h("th", { className: "item", textContent: "" }),
+  const head = h("tr", {}, h("th", { className: "item", scope: "col" }, h("span", { className: "sr", textContent: "項目" })),
     ...cols.map((c) => { const th = h("th", { scope: "col" }, md(c.day), h("span", { className: "dw", textContent: c.sub }));
                          if (c.src) th.append(h("span", { className: "fcl", textContent: c.src }));
                          if (c.fc) th.append(h("span", { className: "fcl", textContent: c.fcl ?? "予報" }));
                          return mark(th, c); }));
   const rows = [
-    row(byRec ? "天気（記録時）" : "天気（朝）", (c) => c.code == null ? null : h("span", { className: "wx", title: c.text ?? "", textContent: wxIcon(c.code) })),
+    row(byRec ? "天気（記録時）" : "天気（朝）", (c) => {
+      if (c.code == null) return null;
+      const el = h("span", { className: "wx", title: c.text ?? "", textContent: wxIcon(c.code) });
+      el.setAttribute("role", "img");
+      el.setAttribute("aria-label", c.text || "天気");
+      return el;
+    }),
     row("気温 ℃", (c) => num(c.temp, 0)),
     row("湿度 %", (c) => num(c.hum, 0)),
     row("雨 mm（1日）", (c) => c.rain == null ? null : num(c.rain, 0, (c.rain >= 1 ? "strong-rain" : "") + (c.rainFc ? " dim" : ""))),  // 予報の雨は薄い字
@@ -491,7 +498,8 @@ function renderTable() {
       if (c.wspd == null) return null;
       const kids = [];
       if (c.wdeg != null) {
-        const ar = h("span", { className: "arrow", textContent: "↑", title: `${dir16(c.wdeg)}の風` });
+        const ar = h("span", { className: "arrow", textContent: "↑" });
+        ar.setAttribute("aria-hidden", "true");  // 向きは下の文字で読める
         ar.style.transform = `rotate(${ARROW_FROM(c.wdeg)}deg)`;
         kids.push(ar);
       }
@@ -518,7 +526,9 @@ function renderTable() {
     });
     rows.push(tr);
   });
-  wrap.replaceChildren(h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows)));
+  const table = h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows));
+  table.querySelectorAll("tr").forEach((tr) => [...tr.children].forEach((cell, i) => { if (i) cell.dataset.col = i; }));  // 列の強調に使う
+  wrap.replaceChildren(table);
   wrap.scrollLeft = wrap.scrollWidth;  // 新しい列（右端）から見せる
 }
 
@@ -582,7 +592,7 @@ function renderFactors(sym) {
 }
 
 // ---------- 記録の一覧 ----------
-const PAGE = 30;
+const PAGE = window.matchMedia("(max-width: 559px)").matches ? 10 : 30;  // スマホは長くなるので、最初の件数を少なめに
 let recShown = PAGE;
 function renderRecords() {
   const sym = document.getElementById("rec-sym").value, severe = document.getElementById("rec-severe").checked;
@@ -624,16 +634,43 @@ function renderRecords() {
   more.hidden = rows.length <= recShown;
   more.textContent = `もっと見る（残り ${Math.max(0, rows.length - recShown)} 件）`;
 }
+// 表の列の強調：マウスは合わせた列、タッチはタップした列（もう一度タップで外す）
+let hlCol = null;
+function highlightCol(col) {
+  const wrap = document.getElementById("daily-table");
+  wrap.querySelectorAll(".col-hl").forEach((el) => el.classList.remove("col-hl"));
+  hlCol = col;
+  if (col != null) wrap.querySelectorAll(`[data-col="${col}"]`).forEach((el) => el.classList.add("col-hl"));
+}
+{
+  const wrap = document.getElementById("daily-table");
+  const colOf = (ev) => ev.target.closest?.("[data-col]")?.dataset.col ?? null;
+  wrap.addEventListener("pointerover", (ev) => { if (ev.pointerType === "mouse") highlightCol(colOf(ev)); });
+  wrap.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse") highlightCol(null); });
+  wrap.addEventListener("click", (ev) => {
+    if (ev.pointerType === "mouse") return;
+    const c = colOf(ev);
+    highlightCol(c === hlCol ? null : c);
+  });
+}
 document.getElementById("factor-sym").addEventListener("change", (ev) => renderFactors(ev.target.value));
 for (const id of ["rec-sym", "rec-severe"])
   document.getElementById(id).addEventListener("change", () => { recShown = PAGE; renderRecords(); });
-document.getElementById("rec-more").addEventListener("click", () => { recShown += PAGE; renderRecords(); });
+document.getElementById("rec-more").addEventListener("click", () => {
+  recShown += PAGE;
+  renderRecords();
+  if (document.getElementById("rec-more").hidden) {  // ボタンが消えるときは、フォーカスを一覧の最後の項目に移す
+    const last = [...document.querySelectorAll("#records .rec")].pop();
+    if (last) { last.tabIndex = -1; last.focus(); }
+  }
+});
 
 let currentPeriod = "month";  // 画面に出ている（読み込みに成功した）期間
 const statusEl = document.getElementById("status");
 const mainEl = document.querySelector("main");
 let loadSeq = 0, loadCtl = null, retryPeriod = "month";
 
+class LoadError extends Error { constructor(text) { super(text); this.text = text; } }  // 画面に出してよい文を持つ
 // 失敗の理由を文にして投げる（401 はログインへ送って null を返す）
 async function fetchSummary(period, signal) {
   let res;
@@ -641,17 +678,17 @@ async function fetchSummary(period, signal) {
     res = await fetch(`/app/api/summary?period=${encodeURIComponent(period)}`, { credentials: "same-origin", signal });
   } catch (e) {
     if (e.name === "AbortError") throw e;
-    throw new Error("通信できませんでした。ネットワークにつながっているか確かめてください。");
+    throw new LoadError("通信できませんでした。ネットワークにつながっているか確かめてください。");
   }
   if (res.status === 401) { location.assign("/app/login"); return null; }  // ログインが切れた
   let data = null;
   try { data = await res.json(); } catch (e) { /* JSON でない（502 の HTML など） */ }
   if (!res.ok) {
-    if (data && typeof data.error === "string" && data.error) throw new Error(data.error);
-    throw new Error(res.status === 503 ? "サーバーがいま混み合っているか、停止中です（503）。しばらくしてから、もう一度お試しください。"
+    if (data && typeof data.error === "string" && data.error) throw new LoadError(data.error);
+    throw new LoadError(res.status === 503 ? "サーバーがいま混み合っているか、停止中です（503）。しばらくしてから、もう一度お試しください。"
       : `サーバーから正しい応答が返りませんでした（${res.status}）。しばらくしてから、もう一度お試しください。`);
   }
-  if (!data || typeof data !== "object") throw new Error("サーバーから想定外の応答が返りました。しばらくしてから、もう一度お試しください。");
+  if (!data || typeof data !== "object") throw new LoadError("サーバーから想定外の応答が返りました。しばらくしてから、もう一度お試しください。");
   return data;
 }
 
@@ -680,7 +717,8 @@ async function load(period) {
   } catch (e) {
     if (seq !== loadSeq) return;  // 中止された（新しい読み込みが始まった）
     // 選択は成功するまで確定しない。ボタンの状態も期間も、そのまま
-    showLoadError(current ? `期間を切り替えられませんでした。${e.message}（表示は今の期間のままです）` : e.message, period, !!current);
+    const why = e instanceof LoadError ? e.text : "予期しないエラーが起きました。";
+    showLoadError(current ? `期間を切り替えられませんでした。${why}（表示は今の期間のままです）` : why, period, !!current);
     return;
   }
   if (seq !== loadSeq || data === null) return;
