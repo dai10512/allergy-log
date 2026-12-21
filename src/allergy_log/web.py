@@ -39,6 +39,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import pollen, repository, signup
+from .weather import weather_text
 from .analysis import AnalysisError, Analyzer
 from .auth import CognitoSettings, CognitoTokenVerifier
 from .dashboard import _json_default, summary
@@ -145,7 +146,58 @@ def page_data(conn, user_id: int, period: str) -> dict:
     home = repository.user_area(conn, user_id)
     data["home_area"] = home.name if home else None
     attach_pollen(conn, home, data)
+    attach_morning(conn, home, data)
     return data
+
+
+# 朝（7時の前後2時間＝5〜9時の5つの正時）の天気の重みつき平均。日ごとの表で、その時間に記録がない日に使う
+# 7時に近いほど重くする：7時は3、6時・8時は2、5時・9時は1（前後1時間と、1〜2時間では意味合いが違うため）
+# 風向きは角度をそのまま平均すると北をまたいで狂うので、向きの単位ベクトルの平均から角度に戻す。天気は平均できないので7時の値
+MORNING_SQL = """
+WITH h AS (
+    SELECT (time AT TIME ZONE 'Asia/Tokyo')::date AS day,
+           3 - abs(extract(hour FROM time AT TIME ZONE 'Asia/Tokyo') - 7) AS w,
+           extract(hour FROM time AT TIME ZONE 'Asia/Tokyo') AS hour,
+           temperature, humidity, wind_speed, wind_direction, pm2_5, dust, weather_code
+    FROM hourly_weather
+    WHERE area_id = %(area_id)s
+      AND (time AT TIME ZONE 'Asia/Tokyo')::date BETWEEN %(start)s AND %(end)s
+      AND extract(hour FROM time AT TIME ZONE 'Asia/Tokyo') BETWEEN 5 AND 9
+)
+SELECT day,
+       round(sum(w * temperature) / nullif(sum(w) FILTER (WHERE temperature IS NOT NULL), 0), 1) AS temperature,
+       round(sum(w * humidity) / nullif(sum(w) FILTER (WHERE humidity IS NOT NULL), 0)) AS humidity,
+       round(sum(w * wind_speed) / nullif(sum(w) FILTER (WHERE wind_speed IS NOT NULL), 0), 1) AS wind_speed,
+       CASE WHEN count(wind_direction) > 0 THEN
+         round(((degrees(atan2(sum(w * sin(radians(wind_direction))), sum(w * cos(radians(wind_direction))))) + 360)::numeric % 360))
+       END AS wind_direction,
+       round(sum(w * pm2_5) / nullif(sum(w) FILTER (WHERE pm2_5 IS NOT NULL), 0), 1) AS pm2_5,
+       round(sum(w * dust) / nullif(sum(w) FILTER (WHERE dust IS NOT NULL), 0), 1) AS dust,
+       max(weather_code) FILTER (WHERE hour = 7) AS weather_code
+FROM h
+GROUP BY day
+"""
+
+
+def attach_morning(conn, home, data: dict) -> None:
+    """日ごとに am: {5〜9時の平均} を付ける。住まいがない・読めない（012 を流す前の DB など）ときは付けない。"""
+    if not home or not data["daily"]:
+        return
+    try:
+        with conn.cursor(row_factory=dict_row) as cur:
+            rows = cur.execute(MORNING_SQL, {"area_id": home.id, "start": data["daily"][0]["day"],
+                                             "end": data["daily"][-1]["day"]}).fetchall()
+    except Exception:  # noqa: BLE001
+        log.warning("朝の平均の天気を読めませんでした。7時の値だけで出します")
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    by_day = {str(r["day"]): r for r in rows}
+    for d in data["daily"]:
+        if r := by_day.get(str(d["day"])):
+            d["am"] = {**{k: v for k, v in r.items() if k != "day"}, "weather_text": weather_text(r.get("weather_code"))}
 
 
 def attach_pollen(conn, home, data: dict) -> None:

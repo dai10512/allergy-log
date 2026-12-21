@@ -375,16 +375,42 @@ function renderTiles(sym) {
 }
 
 // 毎日の表：天気予報の表のように、横に進む。上に天気、区切りの下に症状。同じ列は同じ時点の値
-//  1日ごと：1日1列。天気は朝7時の値、症状はその日の記録をまとめたもの
+//  1日ごと：1日1列。朝の1時点にそろえる（pickMorning）
 //  記録ごと：記録1件で1列。天気も症状も、記録したときの値（記録の時刻がばらばらでも、天気と症状の時点がそろう）
 const ARROW_FROM = (deg) => (deg + 180) % 360;  // 風向きは「吹いてくる方角」。矢印は風が流れていく向きに描く
 let tableMode = "day";
 const hm = (iso) => new Date(iso).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
+const MORNING = 7 * 60, NEAR = 120;  // 朝7時と、近いと見なす幅（前後2時間＝5:00〜9:00。両端を含む）
+const minutesJst = (iso) => { const [hh, mm] = hm(iso).split(":").map(Number); return hh * 60 + mm; };
+const dirDeg = (d16) => { const i = DIRS16.indexOf(d16); return i < 0 ? null : i * 22.5; };
+// 1日ごとの列：次の順で1つ選ぶ
+//  1. 5:00〜9:00 の記録のうち、7:00 との差がいちばん小さいもの（同じ差なら早いほう）。天気も症状もその記録の値
+//  2. なければ、天気は 5〜9時の重みつき平均（am。7時に近いほど重い）、症状はその日の記録をまとめたもの
+//  3. 平均もなければ（今日・予報など）、天気は7時の値
+function pickMorning(d, recs) {
+  let best = null, bestDiff = Infinity;
+  for (const r of recs) {
+    const t = minutesJst(r.recorded_at), diff = Math.abs(t - MORNING);
+    if (diff <= NEAR && (diff < bestDiff || (diff === bestDiff && t < minutesJst(best.recorded_at)))) { best = r; bestDiff = diff; }
+  }
+  const base = { day: d.day, sub: dow(d.day), wk: dow(d.day) === "月", rain: d.precipitation_sum };
+  if (best) return { ...base, src: hm(best.recorded_at).replace(/^0/, ""), fc: false, code: best.weather_code, text: best.weather_text,
+    temp: best.temperature, hum: best.humidity, wspd: best.wind_speed, wdeg: dirDeg(best.wind_dir_16),
+    pm: best.pm2_5, dust: best.dust, pollen: pollenMax(best.pollen ?? d.pollen), levels: best.levels };
+  const am = d.am;
+  if (am && !d.at7_is_forecast) return { ...base, src: "平均", fc: false, code: am.weather_code, text: am.weather_text,
+    temp: am.temperature, hum: am.humidity, wspd: am.wind_speed, wdeg: am.wind_direction,
+    pm: am.pm2_5, dust: am.dust, pollen: pollenMax(d.pollen), levels: d.levels };
+  return { ...base, src: "7時", fc: d.at7_is_forecast, code: d.at7_weather_code, text: d.at7_weather_text,
+    temp: d.at7_temperature, hum: d.at7_humidity, wspd: d.at7_wind_speed, wdeg: d.at7_wind_direction,
+    pm: d.at7_pm2_5, dust: d.at7_dust, pollen: pollenMax(d.pollen), levels: d.levels };
+}
 function tableColumns() {
-  if (tableMode === "day") return current.daily.map((d) => ({
-    day: d.day, sub: dow(d.day), wk: dow(d.day) === "月", fc: d.at7_is_forecast, code: d.at7_weather_code, text: d.at7_weather_text,
-    temp: d.at7_temperature, hum: d.at7_humidity, rain: d.precipitation_sum, wspd: d.at7_wind_speed, wdeg: d.at7_wind_direction,
-    pm: d.at7_pm2_5, dust: d.at7_dust, pollen: pollenMax(d.pollen), levels: d.levels }));
+  if (tableMode === "day") {
+    const recsByDay = {};
+    for (const r of current.records) (recsByDay[r.day] ??= []).push(r);
+    return current.daily.map((d) => pickMorning(d, recsByDay[d.day] ?? []));
+  }
   const rain = Object.fromEntries(current.daily.map((d) => [d.day, d.precipitation_sum]));
   let last = null;
   return [...current.records].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at)).map((r) => {
@@ -398,7 +424,8 @@ function tableColumns() {
 function renderTable() {
   const byRec = tableMode === "rec";
   const cols = tableColumns();
-  document.getElementById("table-note").textContent = byRec ? "天気は記録したときの値" : "天気は朝7時の値。薄い字は予報";
+  document.getElementById("table-note").textContent = byRec ? "天気は記録したときの値"
+    : "時刻＝5〜9時で7時に近い記録。平均＝その時間に記録がない日の5〜9時の平均（7時に近いほど重く）。薄い字は予報";
   const wrap = document.getElementById("daily-table");
   if (!cols.length) { wrap.replaceChildren(h("p", { className: "empty", textContent: "この期間の記録はまだありません" })); return; }
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
@@ -419,10 +446,11 @@ function renderTable() {
   const num = (v, digits = 0, strong) => v == null ? null : h("span", strong ? { className: strong } : {}, fmt(v, digits));
   const head = h("tr", {}, h("th", { className: "item", textContent: "" }),
     ...cols.map((c) => { const th = h("th", { scope: "col" }, md(c.day), h("span", { className: "dw", textContent: c.sub }));
+                         if (c.src) th.append(h("span", { className: "fcl", textContent: c.src }));
                          if (c.fc) th.append(h("span", { className: "fcl", textContent: "予報" }));
                          return mark(th, c); }));
   const rows = [
-    row(byRec ? "天気（記録時）" : "天気（朝7時）", (c) => c.code == null ? null : h("span", { className: "wx", title: c.text ?? "", textContent: wxIcon(c.code) })),
+    row(byRec ? "天気（記録時）" : "天気（朝）", (c) => c.code == null ? null : h("span", { className: "wx", title: c.text ?? "", textContent: wxIcon(c.code) })),
     row("気温 ℃", (c) => num(c.temp, 0)),
     row("湿度 %", (c) => num(c.hum, 0)),
     row("雨 mm（1日）", (c) => c.rain == null ? null : num(c.rain, 0, c.rain >= 1 ? "strong-rain" : null)),
