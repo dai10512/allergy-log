@@ -459,7 +459,18 @@ class HtmlMarkupTest(unittest.TestCase):
     def test_onboarding_elements_and_single_script_style(self):
         text = web.HTML.read_text(encoding="utf-8")
         self.assertIn("はじめの一歩", text)
-        self.assertIn('id="start-card"', text)
+        self.assertIn('id="view-start"', text)
+        self.assertIn('id="menu-start"', text)
+
+    def test_admin_layout_menu_and_daily_table(self):
+        text = web.HTML.read_text(encoding="utf-8")
+        self.assertIn('<nav class="side"', text)  # 左のメニュー
+        for v in ("trend", "factors", "records", "start"):
+            self.assertIn(f'data-view="{v}"', text)
+            self.assertIn(f'id="view-{v}"', text)
+        self.assertIn('id="daily-table"', text)  # 天気予報のような毎日の表
+        self.assertIn("風 m/s・向き", text)  # 風速と風向きは1つの行にまとめる
+        self.assertNotIn('style="', text)  # CSP で style 属性は効かない
         self.assertIn('id="home-note"', text)
         self.assertIn("住まいが未登録のため、天気が付きません", text)
         self.assertEqual(text.count("<script>"), 1)
