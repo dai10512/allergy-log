@@ -178,6 +178,11 @@ def _sha256(text: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
 
 
+# Cognito は Google でのログインを、そのまま Google の画面へ転送する。
+# ブラウザ（Chrome など）は form-action を転送先にも当てるので、Google も許さないとボタンを押しても何も起きない
+GOOGLE_LOGIN = "https://accounts.google.com"
+
+
 def page(s: WebSettings) -> tuple[str, str]:
     """web.html と、その CSP。<script> と <style>（1つずつ）のハッシュだけを許す（style="" も外のスクリプトも動かない）。"""
     text = HTML.read_text(encoding="utf-8").replace("{FAVICON}", signup.FAVICON).replace("{LOGO}", signup.LOGO_SVG)
@@ -338,7 +343,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         return _html(text, csp=csp)
 
     form_csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; "
-                f"form-action 'self' {s.login_domain}")  # ログイン・新規登録・ログアウトは Cognito へ転送する
+                f"form-action 'self' {s.login_domain} {GOOGLE_LOGIN}")  # ログイン・新規登録・ログアウトは Cognito へ転送する
 
     async def welcome(request: Request) -> Response:
         if request.cookies.get(SESSION_COOKIE):  # ログイン済みなら、そのまま行き先へ
