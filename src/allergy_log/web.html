@@ -231,6 +231,7 @@
         </div>
         <span class="muted" id="table-note"></span></div>
       <p class="muted legend daily-legend">症状：🙂 なし　😣 少しある　😫 つらい　— 記録なし ／ 風の矢印は風が吹いていく向き（「南西」の風なら ↗）</p>
+      <p class="notice trunc" hidden>記録が多いため、新しい 1000 件までで集計しています。それより前の記録は、この表に入っていないことがあります。</p>
       <div class="table-wrap" id="daily-table"></div>
     </div>
   </section>
@@ -242,6 +243,7 @@
         <div class="filters"><label>症状 <select id="factor-sym" aria-label="天気との関係を見る症状"></select></label></div>
       </div>
       <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（なし＝0・少しある＝1・つらい＝2 として平均。値なしは数えない。かっこは件数）。</p>
+      <p class="notice trunc" hidden>記録が多いため、新しい 1000 件までで比べています。それより前の記録は入っていません。</p>
       <div class="factors" id="factors"></div>
       <p class="muted legend">記録が少ないうちは偶然の差が大きく出ます。原因を決めるものではなく、当たりをつけるための目安です。</p>
     </div>
@@ -356,6 +358,7 @@ function renderAll() {
   renderTrend();
   renderFactors(document.getElementById("factor-sym").value);
   renderRecords();
+  document.querySelectorAll(".trunc").forEach((el) => { el.hidden = !current.records_truncated; });  // 1000 件を超えたとき、表と比べるものにも注意を出す
   document.getElementById("pollen-src").textContent = current.pollen_source ? `　花粉：${current.pollen_source}` : "";
 }
 
