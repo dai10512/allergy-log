@@ -131,6 +131,23 @@ class PollenForRecordTest(unittest.TestCase):
         f1.assert_called_once()
         f2.assert_not_called()
 
+    def test_failure_is_not_remembered(self):  # 一時の通信エラーで、その日の花粉をあきらめない（Issue #52）
+        _, f1, _, _ = self.call([], fetch_error=OSError("timeout"))
+        got = [{"kind": "type", "code": "GRASS", "upi": 2}]
+        rows, f2, _, _ = self.call([], fetched=got)
+        f1.assert_called_once()
+        f2.assert_called_once()
+        self.assertEqual(rows, got)
+
+    def test_save_failure_is_not_remembered(self):
+        conn = mock.MagicMock()
+        with mock.patch("allergy_log.repository.pollen_by_day", return_value={}), \
+             mock.patch("allergy_log.repository.upsert_daily_pollen", side_effect=RuntimeError("db")), \
+             mock.patch("allergy_log.pollen.fetch_today", return_value=[{"kind": "type"}]):
+            self.assertEqual(pollen_for_record(conn, area_id=5, latitude=26.6, longitude=128.0, day=TODAY,
+                                               api_key="k", today=TODAY), [])
+        self.assertNotIn((5, TODAY), record._pollen_tried)
+
     def test_rollback_failure_is_quiet(self):
         conn = mock.MagicMock()
         conn.rollback.side_effect = RuntimeError("closed")

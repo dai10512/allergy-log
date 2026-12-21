@@ -16,7 +16,7 @@ from .config import TZ, get_config, parse_jst
 
 MEDICATION_STATUSES = ("before", "after", "none", "unknown")
 RECORD_POLLEN_TIMEOUT_SEC = 8  # 記録のときの花粉の取得。claude.ai のツール呼び出しを長く待たせない
-_pollen_tried: set[tuple[int, object]] = set()  # 記録のときに取りに行った (area_id, 日)。空・失敗でも同じ日は1回だけ
+_pollen_tried: set[tuple[int, object]] = set()  # 記録のときに取れた (area_id, 日)。空（対象外の地域など）も含む。失敗は覚えない
 
 
 def _quiet_rollback(conn) -> None:
@@ -118,16 +118,16 @@ def pollen_for_record(conn, *, area_id: int | None, latitude: float | None, long
         return []
     if have or not api_key or latitude is None or longitude is None or day != (today or datetime.now(TZ).date()):
         return have
-    if (area_id, day) in _pollen_tried:  # 取れなかった（対象外の地域・通信エラー）日に、記録のたびに待たせない
+    if (area_id, day) in _pollen_tried:  # 空で返った（対象外の地域など）日に、記録のたびに待たせない
         return []
-    _pollen_tried.add((area_id, day))
     try:
         rows = pollen.fetch_today(latitude, longitude, api_key, day, timeout=RECORD_POLLEN_TIMEOUT_SEC)
         repository.upsert_daily_pollen(conn, area_id, rows)
         conn.commit()
-    except Exception:  # 通信エラーなど。症状は残し、花粉だけあきらめる（夜の daily.py でもう一度取る）
+    except Exception:  # 通信エラーなど。症状は残し、花粉だけあきらめる。覚えないので、次の記録でまた取りに行く
         _quiet_rollback(conn)
         return []
+    _pollen_tried.add((area_id, day))  # 取れた（空を含む）。行があれば次からは DB から読む
     return rows
 
 

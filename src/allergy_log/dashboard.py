@@ -294,6 +294,8 @@ def main() -> None:
     Handler.latitude, Handler.longitude = cfg.latitude, cfg.longitude
     Handler.user_id = cfg.user_id
     page()  # <script>・<style> の数がおかしければ、起動の時点で止める
+    from .db_init import warn_pending_in_background  # 流していない SQL があればログに警告（起動は止めない）
+    warn_pending_in_background(cfg.database_url)
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"dashboard: http://{HOST}:{PORT}")
     server.serve_forever()

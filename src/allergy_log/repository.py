@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -12,6 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+log = logging.getLogger(__name__)
 
 # 症状の段階。DB は ENUM symptom_level（none < mild < severe）。入出力（MCP・画面）は日本語の言葉。値なし（None）は
 # 「薬のあとなどで分からない・参考にならない」で、「なし」とは別物（集計・グラフ・分析では数えない）
@@ -33,8 +35,16 @@ def level_from_word(value: Any) -> str | None:
 
 
 def level_word(db_value: str | None) -> str | None:
-    """DB の値を言葉にする（None はそのまま None）。"""
-    return None if db_value is None else LEVEL_WORDS[db_value]
+    """DB の値を言葉にする（None はそのまま None）。知らない値は、落とさずに None（値なし）にしてログに警告する。
+
+    ENUM に値を足して、ここを直し忘れたときや、古い jsonb に残った値など。1件のせいで画面・MCP 全体を落とさない。
+    """
+    if db_value is None:
+        return None
+    word = LEVEL_WORDS.get(db_value)
+    if word is None:
+        log.warning("知らない段階の値です。値なしとして扱います（%r）", db_value)
+    return word
 
 
 def words_of_levels(levels: dict[str, str | None] | None) -> dict[str, str | None] | None:

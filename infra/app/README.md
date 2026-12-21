@@ -31,11 +31,11 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
    docker push <ecr_repository_url>:<image_tag>
    ```
 6. ✅ `terraform apply`（RDS は作るのに10分ほどかかる）
-7. ✅ 表を作る（1回だけ。`job` のタスクの命令を差し替えて動かす）
+7. ✅ 表を作る（`job` のタスクの命令を差し替えて動かす。新しい DB でも、出すたびの `--migrate` と同じ命令でよい）
    ```
    aws ecs run-task --cluster <cluster_name> --task-definition <job_task_definition> --launch-type FARGATE \
      --network-configuration "<run_task_network>" \
-     --overrides '{"containerOverrides":[{"name":"job","command":["python","-m","allergy_log.db_init"]}]}'
+     --overrides '{"containerOverrides":[{"name":"job","command":["python","-m","allergy_log.db_init","--migrate"]}]}'
    ```
 8. claude.ai のカスタムコネクタに `mcp_url` を入れ、Google でログインする。`terraform.tfvars` に `cognito_public_client_id`・`cognito_login_domain`（`infra/cognito` の output の `cognito_public_client_id`・`login_domain`）を入れていれば URL だけで繋がる。入れていなければ、「詳細設定」に Cognito のクライアント ID とシークレット（`terraform output -raw client_secret`）も入れる
 9. ✅ 自分の Cognito の `sub` を owner に結び付ける（7 の命令を `["python","-m","allergy_log.db_init","--cognito-sub","<sub>"]` にする）
@@ -43,14 +43,22 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 
 ログは CloudWatch Logs の `log_group`（30日で消える）。
 
-### 動いている DB に、あとから足した SQL を流す（例：`009_signup_consent.sql`）
+### 本番に出すとき（毎回）：`db_init --migrate` を流す
 
-`db_init` は空の DB にしか流さないので、足した1つだけを `--apply` で流す。新しいイメージを出す**前に**流す（新しいコードは新しい表を使う）。
+新しいイメージを出すときは、**毎回**、アプリを入れ替える**前に** `--migrate` を流す（新しいコードは新しい表・列を使う）。
+まだ流していない `db/init/*.sql` だけを番号順に、1つずつ取引で流し、`schema_migrations` に記録する。流すものがなければ何もしない（何度流しても安全）。
 
 1. RDS の手動スナップショットを取る（`aws rds create-db-snapshot`）
-2. 7 の命令を `["python","-m","allergy_log.db_init","--apply","009_signup_consent.sql"]` にして動かす（今のイメージに 009 が入っていなければ、先に新しいイメージを push し、`job` のタスク定義だけ新しいタグにする）
-3. 新しいイメージで `terraform apply`（ALB のルールも足される）
-4. claude.ai でつなぎ直し、同意画面で同意する（009 のあと、同意していない人は 401 になる。owner も1回だけ同意が要る）
+2. 新しいイメージを push し、`job` のタスク定義だけ新しいタグにする（`--migrate` は、そのイメージに入っている `db/init` を流す）
+3. 7 の命令を `["python","-m","allergy_log.db_init","--migrate"]` にして動かし、ログで「〇個を流しました」か「流すものはありません」を確かめる
+   - 流す前に何が流れるか見るだけなら `["python","-m","allergy_log.db_init","--status"]`（何も変えない）
+   - 「流せません」で止まったら、何も変えていない。ログに出た足りないファイルを確かめる（判定できない DB には勝手に流さない）
+4. 新しいイメージで `terraform apply`
+5. 起動のログに「まだ流していない SQL があります」が出ていないことを確かめる（出ていれば 3 を忘れている。起動は止まらない）
+
+- `schema_migrations` がまだない DB（記録を始める前から動いている DB）では、初めの `--migrate` が、今ある表・列・型から、どこまで流れているかを判定して記録を埋め、足りないものだけを流す
+- `--apply <ファイル>`（1つだけ流す）も残してあり、流したものは記録する。ふだんは使わない
+- 009 のあとは、claude.ai でつなぎ直し、同意画面で同意する（同意していない人は 401 になる。owner も1回だけ同意が要る）
 
 ### 花粉（Google Pollen API）の鍵を渡す
 
@@ -58,7 +66,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 
 1. ✅ 秘密を作る（値は鍵の文字列そのまま）：`aws secretsmanager create-secret --name allergy-log/google-pollen-api-key --secret-string file://<鍵だけを書いたファイル>`（鍵をコマンドの履歴に残さない）
 2. `terraform.tfvars` に `pollen_api_key_secret_arn = "<1 の ARN>"` を書く
-3. ✅ 既存の DB に `010_daily_pollen.sql` を流す（上の「動いている DB に、あとから足した SQL を流す」と同じ手順。`--apply 010_daily_pollen.sql`）
+3. ✅ 既存の DB に `010_daily_pollen.sql` を流す（上の「本番に出すとき（毎回）」の `--migrate`）
 4. ✅ 新しいイメージで `terraform apply`（MCP サーバーと `job` のタスクに `GOOGLE_POLLEN_API_KEY` が渡り、実行ロールがこの秘密を読めるようになる）
 
 `pollen_api_key_secret_arn` が空なら、今までどおり花粉なし（天気だけ）。秘密を自分の KMS キーで暗号化するなら、実行ロールに `kms:Decrypt` も要る（既定のキーなら要らない）。

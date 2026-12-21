@@ -40,7 +40,7 @@ from starlette.responses import PlainTextResponse
 from . import area as areas
 from . import pollen, repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
-from . import account, analysis, oauth_dcr, signup, web
+from . import account, analysis, db_init, oauth_dcr, signup, web
 from .oauth_dcr import DcrSettings, parse_dcr_settings
 from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
@@ -884,6 +884,7 @@ def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSett
 
 def main() -> None:
     _cfg()  # 設定がおかしければ、起動の時点で止める（メッセージは stderr に出る）。.env もここで読み込まれる
+    db_init.warn_pending_in_background(_cfg().database_url)  # 流していない SQL があればログに警告（起動は止めない）
     if use_http(sys.argv[1:], os.environ):
         port = parse_port(os.environ.get("MCP_PORT"))
         cs = parse_settings(os.environ, port)

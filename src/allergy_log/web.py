@@ -169,7 +169,8 @@ SELECT day,
        round(sum(w * humidity) / nullif(sum(w) FILTER (WHERE humidity IS NOT NULL), 0)) AS humidity,
        round(sum(w * wind_speed) / nullif(sum(w) FILTER (WHERE wind_speed IS NOT NULL), 0), 1) AS wind_speed,
        CASE WHEN count(wind_direction) > 0 THEN
-         round(((degrees(atan2(sum(w * sin(radians(wind_direction))), sum(w * cos(radians(wind_direction))))) + 360)::numeric % 360))
+         -- 剰余は mod() で書く（パーセント記号は psycopg が値の置き換えの印と取り違える。コメントの中でも）。丸めて 360 になったら 0 にする
+         mod(round(mod((degrees(atan2(sum(w * sin(radians(wind_direction))), sum(w * cos(radians(wind_direction))))) + 360)::numeric, 360)), 360)
        END AS wind_direction,
        round(sum(w * pm2_5) / nullif(sum(w) FILTER (WHERE pm2_5 IS NOT NULL), 0), 1) AS pm2_5,
        round(sum(w * dust) / nullif(sum(w) FILTER (WHERE dust IS NOT NULL), 0), 1) AS dust,
@@ -188,7 +189,7 @@ def attach_morning(conn, home, data: dict) -> None:
             rows = cur.execute(MORNING_SQL, {"area_id": home.id, "start": data["daily"][0]["day"],
                                              "end": data["daily"][-1]["day"]}).fetchall()
     except Exception:  # noqa: BLE001
-        log.warning("朝の平均の天気を読めませんでした。7時の値だけで出します")
+        log.warning("朝の平均の天気を読めませんでした。7時の値だけで出します", exc_info=True)
         try:
             conn.rollback()
         except Exception:  # noqa: BLE001
@@ -207,7 +208,7 @@ def attach_pollen(conn, home, data: dict) -> None:
         pairs += [(r["area_id"], r["day"]) for r in data["records"] if r["area_id"] is not None]
         by_day = repository.pollen_by_day(conn, pairs)
     except Exception:  # noqa: BLE001  010 をまだ流していない DB など。花粉なしで出す
-        log.warning("花粉を読めませんでした。花粉なしで出します")
+        log.warning("花粉を読めませんでした。花粉なしで出します", exc_info=True)
         try:
             conn.rollback()
         except Exception:  # noqa: BLE001
@@ -403,7 +404,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         try:
             return await anyio.to_thread.run_sync(where_to, request.cookies.get(SESSION_COOKIE))
         except Exception as e:  # noqa: BLE001
-            log.warning("同意を確かめられませんでした（%s）", type(e).__name__)
+            log.warning("同意を確かめられませんでした（%s）", type(e).__name__, exc_info=True)
             return unavailable()
 
     async def app_page(request: Request) -> Response:
@@ -468,7 +469,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         try:
             await anyio.to_thread.run_sync(save)
         except Exception as e:  # noqa: BLE001
-            log.warning("ページでの同意を残せませんでした（%s）", type(e).__name__)
+            log.warning("ページでの同意を残せませんでした（%s）", type(e).__name__, exc_info=True)
             return signup_html("しばらくしてから、もう一度お試しください。", status=503)
         resp = RedirectResponse(authorize_url(s, state, challenge), status_code=303, headers=NO_STORE)
         _set_cookie(resp, LOGIN_COOKIE, f"{state}.{verifier}", LOGIN_MINUTES * 60)
@@ -509,7 +510,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         try:
             saved = await anyio.to_thread.run_sync(save)
         except Exception as e:  # noqa: BLE001
-            log.warning("ページでの同意を残せませんでした（%s）", type(e).__name__)
+            log.warning("ページでの同意を残せませんでした（%s）", type(e).__name__, exc_info=True)
             return consent_html("しばらくしてから、もう一度お試しください。", status=503)
         if not saved:  # 退会した直後など
             return redirect(WELCOME_PATH)
@@ -551,7 +552,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         try:
             account = await anyio.to_thread.run_sync(finish)
         except Exception as e:  # noqa: BLE001  DB が落ちているなど
-            log.warning("ページのログインで、登録を確かめられませんでした（%s）", type(e).__name__)
+            log.warning("ページのログインで、登録を確かめられませんでした（%s）", type(e).__name__, exc_info=True)
             return _html(message_page("ログインできませんでした", "しばらくしてから、もう一度ログインしてください。",
                                       (WELCOME_PATH, "ログイン画面へ")), status=503)
         if account == signup.UNREGISTERED:  # 同意せずにログインした。できたばかりの Cognito のユーザーを消す
@@ -602,7 +603,7 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         try:
             body = await anyio.to_thread.run_sync(load)
         except Exception as e:  # noqa: BLE001
-            log.warning("記録を読めませんでした（%s）", type(e).__name__)
+            log.warning("記録を読めませんでした（%s）", type(e).__name__, exc_info=True)
             return JSONResponse({"error": "記録を読めませんでした。しばらくしてから開き直してください"}, status_code=503,
                                 headers=headers)
         return Response(body, media_type="application/json", headers=headers)
