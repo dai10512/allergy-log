@@ -381,8 +381,8 @@ def routes(s: DcrSettings, decode: Callable[[str], Mapping], connect: Callable[[
                 conn.commit()
         try:
             await anyio.to_thread.run_sync(save)
-        except Exception as e:  # noqa: BLE001  DB の文は出さない
-            log.warning("同意を残せませんでした（%s）", type(e).__name__)
+        except Exception as e:  # noqa: BLE001  画面には DB の文を出さない（ログには原因を残す）
+            log.warning("同意を残せませんでした（%s）", type(e).__name__, exc_info=True)
             return html_response(error_page("いまログインできません。少し待ってからやり直してください"), 503)
         return RedirectResponse(cognito_authorize_url(params, s), status_code=303, headers=NO_STORE)
 
