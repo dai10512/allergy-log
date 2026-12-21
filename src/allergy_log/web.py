@@ -169,7 +169,8 @@ SELECT day,
        round(sum(w * humidity) / nullif(sum(w) FILTER (WHERE humidity IS NOT NULL), 0)) AS humidity,
        round(sum(w * wind_speed) / nullif(sum(w) FILTER (WHERE wind_speed IS NOT NULL), 0), 1) AS wind_speed,
        CASE WHEN count(wind_direction) > 0 THEN
-         round(((degrees(atan2(sum(w * sin(radians(wind_direction))), sum(w * cos(radians(wind_direction))))) + 360)::numeric % 360))
+         -- 剰余は mod() で書く（パーセント記号は psycopg が値の置き換えの印と取り違える。コメントの中でも）。丸めて 360 になったら 0 にする
+         mod(round(mod((degrees(atan2(sum(w * sin(radians(wind_direction))), sum(w * cos(radians(wind_direction))))) + 360)::numeric, 360)), 360)
        END AS wind_direction,
        round(sum(w * pm2_5) / nullif(sum(w) FILTER (WHERE pm2_5 IS NOT NULL), 0), 1) AS pm2_5,
        round(sum(w * dust) / nullif(sum(w) FILTER (WHERE dust IS NOT NULL), 0), 1) AS dust,
