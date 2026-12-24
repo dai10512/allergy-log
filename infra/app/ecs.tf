@@ -1,7 +1,24 @@
 # ECS（Fargate・ARM）。MCP サーバーを1台常に動かし、天気の取得（daily）と表の作成（db_init）は同じイメージで1回きりのタスクにする
 
+# どの版を出すかは、配信（scripts/deploy_ecs.py。main へのマージで GitHub Actions が動かす）が決める。
+# Terraform は、今動いているイメージを読んでそのまま使う。apply しても、前の版に戻ることはない。
+# 初めて作るとき（まだサービスがない）だけ、var.initial_image_tag のイメージを使う
+data "aws_ecs_service" "running" {
+  count        = var.initial_image_tag == "" ? 1 : 0
+  cluster_arn  = "arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.name}"
+  service_name = "${var.name}-mcp"
+}
+
+data "aws_ecs_container_definition" "running" {
+  count           = var.initial_image_tag == "" ? 1 : 0
+  task_definition = data.aws_ecs_service.running[0].task_definition
+  container_name  = "mcp"
+}
+
 locals {
-  image      = "${aws_ecr_repository.this.repository_url}:${var.image_tag}"
+  initial_image = "${aws_ecr_repository.this.repository_url}:${var.initial_image_tag}"
+  image         = var.initial_image_tag == "" ? data.aws_ecs_container_definition.running[0].image : local.initial_image
+
   public_url = "https://${aws_cloudfront_distribution.this.domain_name}/mcp"
   db_secret  = aws_db_instance.this.master_user_secret[0].secret_arn
 
@@ -132,6 +149,7 @@ resource "aws_ecs_task_definition" "mcp" {
   memory                   = var.task_memory
   execution_role_arn       = aws_iam_role.execution.arn
   task_role_arn            = aws_iam_role.task.arn
+  track_latest             = true # 配信が登録した新しい版を、今の状態として読む
 
   runtime_platform {
     operating_system_family = "LINUX"
@@ -205,6 +223,7 @@ resource "aws_ecs_task_definition" "job" {
   cpu                      = 256
   memory                   = 512
   execution_role_arn       = aws_iam_role.execution.arn
+  track_latest             = true # 配信が登録した新しい版を、今の状態として読む
 
   runtime_platform {
     operating_system_family = "LINUX"

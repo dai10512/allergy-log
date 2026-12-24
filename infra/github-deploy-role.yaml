@@ -1,0 +1,136 @@
+# GitHub Actions が、main へのマージで allergy-log を本番に出すための IAM ロール（OIDC。長く使う AWS の鍵は作らない）。
+# 使えるのは、このリポジトリの main ブランチだけ。できるのは scripts/deploy_ecs.py と deploy.yml がすることだけ。
+# 作るのは scripts/setup-github-deploy.sh。GitHub の OIDC プロバイダーはアカウントに1つで、ほかのアプリと共用するので、
+# このスタックには入れない（このスタックを消しても、ほかのアプリの配信は止まらない）。
+AWSTemplateFormatVersion: "2010-09-09"
+Description: GitHub Actions deploy role for allergy-log (ECR, ECS, RDS snapshot, EventBridge Scheduler)
+
+Parameters:
+  # infra/app の var.name
+  AppName:
+    Type: String
+    Default: allergy-log
+  # OIDC の sub のリポジトリの部分。このリポジトリは GitHub の「変わらない subject」（名前@ID）を使う。
+  # 確かめ方：gh api repos/dai10512/allergy-log/actions/oidc/customization/sub の sub_claim_prefix
+  Repository:
+    Type: String
+    Default: dai10512@38497198/allergy-log@1500214502
+
+Resources:
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${AppName}-github-deploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${Repository}:ref:refs/heads/main
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # イメージを push する（この2つは、IAM でリソースを絞れない）
+              - Sid: Login
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: ReadTaskDefinitions
+                Effect: Allow
+                Action: ecs:DescribeTaskDefinition
+                Resource: "*"
+              - Sid: PushImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:DescribeImages
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource: !Sub arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${AppName}
+              # タスク定義の新しい版を登録する。TagResource は、登録と同時に付けるときだけ
+              - Sid: RegisterTaskDefinitions
+                Effect: Allow
+                Action: ecs:RegisterTaskDefinition
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AppName}-*
+              - Sid: TagNewTaskDefinitions
+                Effect: Allow
+                Action: ecs:TagResource
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AppName}-*
+                Condition:
+                  StringEquals:
+                    ecs:CreateAction: RegisterTaskDefinition
+              # db_init を1回きりのタスクで動かす
+              - Sid: RunJob
+                Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AppName}-job:*
+                Condition:
+                  ArnEquals:
+                    ecs:cluster: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/${AppName}
+              - Sid: WatchJob
+                Effect: Allow
+                Action: ecs:DescribeTasks
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${AppName}/*
+              # アプリを入れ替える
+              - Sid: UpdateApp
+                Effect: Allow
+                Action:
+                  - ecs:DescribeServices
+                  - ecs:UpdateService
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/${AppName}/${AppName}-mcp
+              # SQL を流す前のスナップショット。消す権限は渡さない
+              - Sid: TakeSnapshot
+                Effect: Allow
+                Action:
+                  - rds:AddTagsToResource
+                  - rds:CreateDBSnapshot
+                Resource:
+                  - !Sub arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${AppName}
+                  - !Sub arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:snapshot:${AppName}-before-*
+              - Sid: WatchSnapshot
+                Effect: Allow
+                Action: rds:DescribeDBSnapshots
+                Resource:
+                  - !Sub arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${AppName}
+                  - !Sub arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:snapshot:*
+              # 毎日の天気の取得を、新しい版に向ける
+              - Sid: PointSchedule
+                Effect: Allow
+                Action:
+                  - scheduler:GetSchedule
+                  - scheduler:UpdateSchedule
+                Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/${AppName}-daily-weather
+              # 今と同じロールだけを、同じ相手にだけ渡せる（ほかのロールを付けたタスクは作れない）
+              - Sid: PassTaskRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-ecs-execution
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-ecs-task
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: ecs-tasks.amazonaws.com
+              - Sid: PassSchedulerRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-scheduler
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: scheduler.amazonaws.com
+
+Outputs:
+  RoleArn:
+    Description: GitHub のリポジトリ変数 AWS_ROLE_ARN に入れる
+    Value: !GetAtt DeployRole.Arn

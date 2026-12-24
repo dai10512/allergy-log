@@ -5,6 +5,7 @@ RDS は外から繋げない場所に置くので、psql の代わりに、同�
 使い方:
     PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --migrate                # まだ流していないものを番号順に流す（本番に出すたびに打つ）
     PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --status                 # 流していないものを出すだけ（何も変えない）
+    PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --check                  # 同じく何も変えず、流すものがあれば終了コード 10（自動の配信が使う）
     PYTHONPATH=src .venv/bin/python -m allergy_log.db_init                          # 空の DB に表を作る（あれば何もしない）
     PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --cognito-sub <sub>      # owner に Cognito の sub を結び付ける
     PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --apply 012_dust.sql     # 1つだけ流す（流したものは記録する）
@@ -27,6 +28,8 @@ from .config import PROJECT_ROOT, get_config
 INIT_DIR = PROJECT_ROOT / "db" / "init"
 SUB_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LOCK_KEY = 7_350_011  # --migrate を2つ同時に動かさないための pg_advisory_lock の番号（ほかで使わない値）
+
+CHECK_PENDING = 10  # --check で、--migrate の要る DB だったときの終了コード（scripts/deploy_ecs.py が読む。1 は失敗なので避ける）
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +191,11 @@ def plan(conn, files: list[Path]) -> Plan:
     return judge(names, marker_states(conn, names))
 
 
+def needs_migrate(p: Plan) -> bool:
+    """--migrate を流す要があるか。流す SQL がなくても、記録の表がなければ作るので、要る。"""
+    return bool(p.pending) or not p.recorded
+
+
 def _record(cur, names: list[str]) -> None:
     cur.execute(CREATE_RECORDS_SQL)
     for name in names:
@@ -319,15 +327,17 @@ def main() -> None:
     g = p.add_mutually_exclusive_group()
     g.add_argument("--migrate", action="store_true", help="まだ流していない db/init/*.sql を番号順に流して記録する")
     g.add_argument("--status", action="store_true", help="流したもの・流していないものを出すだけ（何も変えない）")
+    g.add_argument("--check", action="store_true",
+                   help=f"--status と同じ（何も変えない）。流すものがあれば、終了コード {CHECK_PENDING} で終わる")
     g.add_argument("--apply", metavar="FILE", help="表がある DB に、db/init の FILE（例：012_dust.sql）だけを流す")
     p.add_argument("--cognito-sub", type=check_sub, help="owner に結び付ける Cognito の sub")
     a = p.parse_args()
-    if a.cognito_sub and (a.apply or a.status):
-        p.error("--cognito-sub は --apply・--status と一緒に使えません")
+    if a.cognito_sub and (a.apply or a.status or a.check):
+        p.error("--cognito-sub は --apply・--status・--check と一緒に使えません")
     cfg = get_config()
     files = init_files()
     with repository.connect(cfg.database_url, connect_timeout=10) as conn:
-        if a.status:
+        if a.status or a.check:
             st = plan(conn, files)
             conn.rollback()
             print(f"記録の表: {'あり' if st.recorded else 'なし（今ある表から判定）'}")
@@ -335,6 +345,8 @@ def main() -> None:
             print(f"流していない: {', '.join(st.pending) or 'なし'}")
             if st.problems:
                 raise _stop(st)
+            if a.check and needs_migrate(st):
+                raise SystemExit(CHECK_PENDING)
             return
         if a.apply:
             apply_one(conn, a.apply, files)

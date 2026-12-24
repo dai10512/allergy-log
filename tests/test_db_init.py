@@ -9,7 +9,7 @@ from unittest import mock
 
 from allergy_log import config
 from allergy_log.db_init import (INIT_DIR, MARKERS, OUT_OF_ORDER_OK, apply_one, check_sub, init_files, judge,
-                                  plan_from_records)
+                                  needs_migrate, plan_from_records)
 
 
 class InitFilesTest(unittest.TestCase):
@@ -101,6 +101,11 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual((p.pending, p.problems), (["011_symptom_level_enum.sql"], []))
         self.assertTrue(plan_from_records(NAMES, {NAMES[0], NAMES[2]}).problems)
         self.assertEqual(OUT_OF_ORDER_OK, {"011_symptom_level_enum.sql"})
+
+    def test_needs_migrate(self):
+        self.assertFalse(needs_migrate(plan_from_records(NAMES, set(NAMES))))
+        self.assertTrue(needs_migrate(plan_from_records(NAMES, set(NAMES[:-1]))))
+        self.assertTrue(needs_migrate(judge(NAMES, self.states(set(NAMES)))))  # 記録の表を作るため
 
 
 class CheckSubTest(unittest.TestCase):

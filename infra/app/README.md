@@ -21,16 +21,16 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 ## 手順（✅ は AWS に変更が出る。実行の前に確かめる）
 
 1. ✅ `infra/cognito/` を apply し、`terraform output` の値を控える
-2. `cp terraform.tfvars.example terraform.tfvars` で値を入れる（`image_tag` は、これから push するタグ）
+2. `cp terraform.tfvars.example terraform.tfvars` で値を入れる（`initial_image_tag` は、これから push するタグ。初めて作るときだけ入れる）
 3. `terraform init` → `terraform validate` → `terraform plan`
 4. ✅ ECR だけ先に作る：`terraform apply -target=aws_ecr_repository.this -target=aws_ecr_lifecycle_policy.this`
 5. ✅ イメージを作って push する（リポジトリの根から）
    ```
    aws ecr get-login-password --profile <プロファイル> | docker login --username AWS --password-stdin <ecr_repository_url のホスト>
-   docker build --platform linux/arm64 -t <ecr_repository_url>:<image_tag> .
-   docker push <ecr_repository_url>:<image_tag>
+   docker build --platform linux/arm64 -t <ecr_repository_url>:<initial_image_tag> .
+   docker push <ecr_repository_url>:<initial_image_tag>
    ```
-6. ✅ `terraform apply`（RDS は作るのに10分ほどかかる）
+6. ✅ `terraform apply`（RDS は作るのに10分ほどかかる）。終わったら、`terraform.tfvars` の `initial_image_tag` を消す（下の「本番に出す」）
 7. ✅ 表を作る（`job` のタスクの命令を差し替えて動かす。新しい DB でも、出すたびの `--migrate` と同じ命令でよい）
    ```
    aws ecs run-task --cluster <cluster_name> --task-definition <job_task_definition> --launch-type FARGATE \
@@ -43,18 +43,44 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 
 ログは CloudWatch Logs の `log_group`（30日で消える）。
 
-### 本番に出すとき（毎回）：`db_init --migrate` を流す
+### 本番に出す（main にマージしたら自動）
 
-新しいイメージを出すときは、**毎回**、アプリを入れ替える**前に** `--migrate` を流す（新しいコードは新しい表・列を使う）。
-まだ流していない `db/init/*.sql` だけを番号順に、1つずつ取引で流し、`schema_migrations` に記録する。流すものがなければ何もしない（何度流しても安全）。
+`main` にマージすると、GitHub Actions（`.github/workflows/deploy.yml`）が、テストのあとに本番へ出す。手で打つものはない。
+プルリクエストではテスト・Terraform の確かめ・ARM のイメージ作りだけが動く。
 
-1. RDS の手動スナップショットを取る（`aws rds create-db-snapshot`）
-2. 新しいイメージを push し、`job` のタスク定義だけ新しいタグにする（`--migrate` は、そのイメージに入っている `db/init` を流す）
-3. 7 の命令を `["python","-m","allergy_log.db_init","--migrate"]` にして動かし、ログで「〇個を流しました」か「流すものはありません」を確かめる
-   - 流す前に何が流れるか見るだけなら `["python","-m","allergy_log.db_init","--status"]`（何も変えない）
-   - 「流せません」で止まったら、何も変えていない。ログに出た足りないファイルを確かめる（判定できない DB には勝手に流さない）
-4. 新しいイメージで `terraform apply`
-5. 起動のログに「まだ流していない SQL があります」が出ていないことを確かめる（出ていれば 3 を忘れている。起動は止まらない）
+順番（`scripts/deploy_ecs.py`）。どこかで失敗したら、その先へは進まない：
+
+1. イメージを作って push し、`job` のタスク定義だけを新しいイメージにする
+2. `db_init --check` で、まだ流していない SQL があるか見る。あれば、RDS の手動スナップショット（`allergy-log-before-<日時>`）を取ってから `--migrate` を流す。なければ、どちらも飛ばす
+   - ここで失敗したら、アプリは前の版のまま。ログは CloudWatch Logs（場所は Actions の画面に出る）
+3. アプリを入れ替え、立ち上がるまで待つ。立ち上がらなければ、ECS が前の版に戻し、配信は失敗になる（流した SQL は戻らない）
+4. 毎日の天気の取得も、新しいイメージに向ける
+
+- **SQL は、前の版のアプリが動いている間に流れる。** 列や表を足すのは安全。列を消す・型を変えるなら、2回のマージに分ける（先にコードが使わないようにし、次で消す）
+- 文書だけのマージでは、イメージが変わらないので何も出さない（タグは、イメージの中身を最後に変えたコミット）
+- スナップショットは自動では消さない（消す権限も渡していない）。いらなくなったら手で消す
+- 今の `main` をもう一度出す：`gh workflow run deploy.yml --ref main`
+- 前の版に戻す：`git revert` してマージする。急ぐなら `AWS_PROFILE=<プロファイル> python scripts/deploy_ecs.py <ecr_repository_url>:<前のタグ>`（`boto3` が要る。ECR には新しい10個が残っている）
+
+#### 最初の1回だけ（Mac で）
+
+```
+sh scripts/setup-github-deploy.sh
+```
+
+AWS にログインし、GitHub 用の IAM ロール（`infra/github-deploy-role.yaml`。CloudFormation）を作り、ARN を GitHub の変数 `AWS_ROLE_ARN` に入れて、今の `main` を出す。何度打ってもよい。
+
+- 長く使う AWS の鍵は作らない（OIDC で、配信のたびに1時間だけの権限をもらう）。使えるのは、このリポジトリの `main` ブランチだけ
+- できるのは、上の順番に要ることだけ。スナップショット・記録・ほかの AWS の設定は消せない。ただし、アプリと同じ権限のタスクは動かせるので、`main` に入れるコードには気をつける
+- GitHub の OIDC プロバイダーは AWS アカウントに1つで、ほかのアプリと共用する。あればそのまま使い、このロールを消しても残る
+- 変数 `AWS_ROLE_ARN` を消すと、配信は止まり、テストだけが動く。ロールも消すなら `aws cloudformation delete-stack --stack-name allergy-log-github-deploy`
+
+#### Terraform との分担
+
+版（イメージ）は配信が、それ以外の設定（環境変数・メモリなど）は Terraform が決める。`terraform apply` は、今動いているイメージを読んでそのまま使うので、前の版に戻ることはない。
+前に使っていた `terraform.tfvars` の `image_tag` は、もう読まない（残っていると警告が出るだけ。消してよい）。`initial_image_tag` は、作り終えたら消す（残すと、そのタグに戻ってしまう）。配信が動いている間は `terraform apply` をしない。
+
+#### `db_init` の決まり
 
 - `schema_migrations` がまだない DB（記録を始める前から動いている DB）では、初めの `--migrate` が、今ある表・列・型から、どこまで流れているかを判定して記録を埋め、足りないものだけを流す
 - `--apply <ファイル>`（1つだけ流す）も残してあり、流したものは記録する。ふだんは使わない
@@ -66,8 +92,8 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 
 1. ✅ 秘密を作る（値は鍵の文字列そのまま）：`aws secretsmanager create-secret --name allergy-log/google-pollen-api-key --secret-string file://<鍵だけを書いたファイル>`（鍵をコマンドの履歴に残さない）
 2. `terraform.tfvars` に `pollen_api_key_secret_arn = "<1 の ARN>"` を書く
-3. ✅ 既存の DB に `010_daily_pollen.sql` を流す（上の「本番に出すとき（毎回）」の `--migrate`）
-4. ✅ 新しいイメージで `terraform apply`（MCP サーバーと `job` のタスクに `GOOGLE_POLLEN_API_KEY` が渡り、実行ロールがこの秘密を読めるようになる）
+3. ✅ 既存の DB に `010_daily_pollen.sql` を流す（main へのマージで自動で流れる）
+4. ✅ `terraform apply`（MCP サーバーと `job` のタスクに `GOOGLE_POLLEN_API_KEY` が渡り、実行ロールがこの秘密を読めるようになる）
 
 `pollen_api_key_secret_arn` が空なら、今までどおり花粉なし（天気だけ）。秘密を自分の KMS キーで暗号化するなら、実行ロールに `kms:Decrypt` も要る（既定のキーなら要らない）。
 
@@ -83,7 +109,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 
 ### 退会（`delete_my_account`）
 
-MCP サーバーのタスクには、タスクロール `<name>-ecs-task` を付ける。できるのは、このユーザープールの `cognito-idp:AdminDeleteUser` だけ（退会で、その人の Cognito のユーザーを消す。`src/allergy_log/account.py`）。新しいイメージ（`boto3` 入り）と一緒に `terraform apply` で足される。
+MCP サーバーのタスクには、タスクロール `<name>-ecs-task` を付ける。できるのは、このユーザープールの `cognito-idp:AdminDeleteUser` だけ（退会で、その人の Cognito のユーザーを消す。`src/allergy_log/account.py`）。`terraform apply` で足される。
 
 - Cognito を消せないと、DB も消さずにエラーを返す（何も消えない）
 - Cognito を消したあとに DB のコミットが失敗したときだけ、`users` の行が残ることがある。トークンが切れる前（最大1時間）なら、もう一度呼べば消える（Cognito にもういなくても成功として扱う）。切れたら、ログ（「手で消す」）に出る `users.id` の行と記録を SQL で消す
