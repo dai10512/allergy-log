@@ -31,7 +31,7 @@ psql "postgresql://allergy:<パスワード>@127.0.0.1:5432/allergy_log"   # Mac
 ### 既存の DB にあとから足すとき（`--migrate`）
 
 `db/init/*.sql` は、ボリュームが空の初回起動のときだけ自動で流れる。それより前に作った DB や、あとから SQL を足したときは、
-**毎回** `db_init --migrate` を流す（本番に出すときも同じ。`infra/app/README.md`）。まだ流していないものだけを番号順に、1つずつ取引で流し、
+手元の DB では**毎回** `db_init --migrate` を流す（本番は、main へのマージで自動で流れる。`infra/app/README.md` の「本番に出す」）。まだ流していないものだけを番号順に、1つずつ取引で流し、
 `schema_migrations`（ファイル名・流した時刻）に記録する。何度流しても安全。
 
 ```sh

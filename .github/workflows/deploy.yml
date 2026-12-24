@@ -1,0 +1,121 @@
+# プルリクエストではテストだけ。main へのマージでは、テストのあとに本番（ECS）へ出す。
+# 本番に出す段は、リポジトリの変数 AWS_ROLE_ARN があるときだけ動く（最初の準備：scripts/setup-github-deploy.sh）。
+# 変数がないあいだは、テストだけが動く。
+name: test-and-deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      db:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # 試験の間だけの空の DB なので、パスワードは要らない
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      # 本番の DB に自動で流すので、db_init の通しの試験（本物の Postgres）も毎回動かす
+      - name: Tests
+        env:
+          PYTHONPATH: src
+          ALLERGY_LOG_PG_URL: postgresql://postgres@127.0.0.1:5432/postgres
+        run: |
+          python -m unittest discover -s tests
+          python -m unittest tests.integration.test_db_migrate tests.integration.test_morning_sql
+
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        dir: [infra/app, infra/cognito]
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform fmt -check -diff
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  # マージの前に、本番と同じ ARM のイメージが作れて、読み込めることを確かめる
+  image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --platform linux/arm64 -t allergy-log:ci .
+      - run: >-
+          docker run --rm --read-only allergy-log:ci
+          python -c "import allergy_log.mcp_server, allergy_log.daily, allergy_log.db_init"
+
+  deploy:
+    needs: [test, terraform]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    # 1つずつ出す。出している途中で次のマージが来ても、止めずに待たせる
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # 下でタグを決めるのに、履歴が要る
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-northeast-1' }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      # タグは、イメージの中身を最後に変えたコミット。文書だけのマージではタグが変わらず、配信は何もしない
+      - name: Decide the image tag
+        id: image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          tag=$(git log -1 --format=%H -- Dockerfile .dockerignore requirements.txt src db/init | cut -c1-12)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "uri=$REGISTRY/allergy-log:$tag" >> "$GITHUB_OUTPUT"
+      # タグは上書きできないので、もうあれば作らない。provenance を付けると1回で何個にも数えられ、残す10個から早く消える
+      - name: Build and push the image
+        env:
+          TAG: ${{ steps.image.outputs.tag }}
+          URI: ${{ steps.image.outputs.uri }}
+        run: |
+          if aws ecr describe-images --repository-name allergy-log --image-ids "imageTag=$TAG" >/dev/null 2>&1; then
+            echo "$TAG はもう push してあります"
+            exit 0
+          fi
+          docker build --platform linux/arm64 --provenance=false -t "$URI" .
+          docker push "$URI"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install "$(grep '^boto3==' requirements.txt)"
+      - name: Deploy to ECS
+        env:
+          URI: ${{ steps.image.outputs.uri }}
+        run: python scripts/deploy_ecs.py "$URI"

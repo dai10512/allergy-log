@@ -14,9 +14,10 @@ variable "name" {
   default     = "allergy-log"
 }
 
-variable "image_tag" {
-  description = "ECR に push したイメージのタグ（例：git のコミットの短い ID）。上書きできないタグにしているので、作り直したら新しいタグにする"
+variable "initial_image_tag" {
+  description = "初めて作るときだけ入れる、ECR に push したイメージのタグ。2回目からは空にする（空なら、今動いているイメージのまま。版を上げるのは配信の仕事）"
   type        = string
+  default     = ""
 }
 
 # ---- Cognito（infra/cognito の terraform output の値） ----

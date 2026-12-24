@@ -14,6 +14,7 @@ import io
 import os
 import unittest
 import uuid
+from unittest import mock
 
 URL = os.environ.get("ALLERGY_LOG_PG_URL")
 
@@ -143,6 +144,25 @@ class MigrateTest(unittest.TestCase):
         self.assertIn("012_dust.sql", logs.output[0])
         self.migrate(url)
         self.assertEqual(self.db_init.warn_pending(url), [])
+
+    def test_check_exit_code(self):
+        """--check は何も変えず、流すものがあれば CHECK_PENDING で終わる（scripts/deploy_ecs.py が読む）。"""
+        url = self.new_db()
+        self.assertEqual(self.check(url), self.db_init.CHECK_PENDING)
+        with self.db_init.repository.connect(url) as conn:
+            self.assertFalse(self.db_init.has_records_table(conn))
+        self.migrate(url)
+        self.assertEqual(self.check(url), 0)
+
+    def check(self, url: str) -> int:
+        cfg = mock.Mock(database_url=url)
+        with mock.patch.object(self.db_init, "get_config", return_value=cfg), \
+                mock.patch("sys.argv", ["db_init", "--check"]), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                self.db_init.main()
+            except SystemExit as e:
+                return e.code
+        return 0
 
 
 if __name__ == "__main__":
