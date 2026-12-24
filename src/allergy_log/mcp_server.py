@@ -22,7 +22,7 @@ import sys
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 import psycopg
@@ -46,8 +46,7 @@ from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
 from .dashboard import summary
 from .daily import RECENT_DAYS, collect_daily_weather
-from .record import (MEDICATION_STATUSES, NO_AREA, check_recorded_at, pollen_for_record, record_place,
-                     record_symptom, validate)
+from .record import NO_AREA, check_recorded_at, pollen_for_record, record_place, record_symptom, validate
 
 MAX_NAME = 30    # 症状名の長さの上限（画面と同じ）
 MAX_NOTE = 200   # メモの長さの上限（画面と同じ）
@@ -95,7 +94,7 @@ def clean_items(items: Any) -> dict[str, str | None]:
         cleaned[key] = repository.level_from_word(level)
     if not cleaned:
         raise ValueError("症状が1つもありません（症状がない日は「なし」で記録する）")
-    validate(cleaned, "unknown")
+    validate(cleaned)
     return cleaned
 
 
@@ -120,8 +119,8 @@ def parse_recorded_at(text: str | None, now: datetime | None = None) -> datetime
     return dt
 
 
-def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status: str = "before",
-              note: str | None = None, recorded_at: str | None = None, place: str | None = None,
+def do_record(conn, cfg: Config, *, user_id: int, items: Any, note: str | None = None,
+              recorded_at: str | None = None, place: str | None = None,
               coordinates=areas.coordinates) -> dict[str, Any]:
     """入力を確かめて、user_id の人の分として1件記録し、保存した内容と天気の要約を返す。
 
@@ -129,12 +128,10 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status:
     place が決まらなければ areas.AreaError（候補つき）で、何も書き込まない。
     """
     cleaned = clean_items(items)
-    if medication_status not in MEDICATION_STATUSES:
-        raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
     at = parse_recorded_at(recorded_at)
     area, loc = record_place(conn, user_id, cfg, place, coordinates=coordinates)
-    result = record_symptom(conn, user_id=user_id, items=cleaned, medication_status=medication_status,
-                            note=clean_note(note), recorded_at=at, area_id=area.id if area else None,
+    result = record_symptom(conn, user_id=user_id, items=cleaned, note=clean_note(note), recorded_at=at,
+                            area_id=area.id if area else None,
                             latitude=loc[0] if loc else None, longitude=loc[1] if loc else None)
     log_id = result["symptom_log_id"]
     saved_at = conn.execute("SELECT recorded_at FROM symptom_logs WHERE id = %s AND user_id = %s",
@@ -143,7 +140,6 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, medication_status:
         "id": log_id,
         "recorded_at": saved_at.astimezone(TZ).isoformat(timespec="minutes"),
         "levels": repository.words_of_levels(cleaned),
-        "medication_status": medication_status,
         "place": area.name if area else None,
         "note": clean_note(note),
     }
@@ -241,7 +237,6 @@ def compact_record(row: dict[str, Any]) -> dict[str, Any]:
         "recorded_at": row["recorded_at"].astimezone(TZ).isoformat(timespec="minutes")
         if isinstance(row["recorded_at"], datetime) else row["recorded_at"],
         "levels": row.get("levels"),
-        "medication_status": row.get("medication_status"),
         "place": row.get("place"),
         "note": row.get("note"),
         "weather": row.get("weather_text"),
@@ -256,10 +251,14 @@ def compact_record(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def export_record(row: dict[str, Any]) -> dict[str, Any]:
-    """書き出し用の1件。最近の記録の形に、薬の名前・気圧・PM10 を足す。"""
+    """書き出し用の1件。最近の記録の形に、気圧・PM10 と、前の記録の薬の前後・薬の名前を足す。
+
+    薬の前後（medication_status）はもう記録しないので、前の記録に入っているときだけ出す（unknown は出さない）。
+    """
     rec = compact_record(row)
-    extra = {"medicine_name": row.get("medicine_name"), "pressure_hpa": num(row.get("pressure")),
-             "pm10": num(row.get("pm10"))}
+    med = row.get("medication_status")
+    extra = {"medication_status": None if med == "unknown" else med, "medicine_name": row.get("medicine_name"),
+             "pressure_hpa": num(row.get("pressure")), "pm10": num(row.get("pm10"))}
     return {**rec, **{k: v for k, v in extra.items() if v is not None}}
 
 
@@ -276,6 +275,7 @@ def export_data(conn, user_id: int, now: datetime | None = None,  # pii:allow（
         "count": len(rows),
         "legend": ("levels は症状ごとの段階（なし／少しある／つらい。null は値なし＝分からない・参考にならない）。place は答えた場所、"
                    "天気（weather・temperature_c など）はその場所と時刻で取ったもの。値のない項目は入れていない。"
+                   "medication_status は前の記録だけにある薬の前後（before／after／none。今は記録しない）。"
                    "pressure_hpa は気圧（hPa）、pm2_5・pm10・dust（黄砂）は μg/m³。座標・花粉・天気の生データは入れていない"),
         "records": [export_record(r) for r in rows],
     }
@@ -313,20 +313,17 @@ def _not_found(record_id: int) -> ValueError:
 
 
 def do_update_record(conn, *, user_id: int, record_id: int, items: Any = None,  # pii:allow（user_id は DB の中の番号）
-                     medication_status: str | None = None, note: str | None = None) -> dict[str, Any]:
-    """その人の記録1件の、段階・薬の前後・メモを直し、直したあとの記録を返す。
+                     note: str | None = None) -> dict[str, Any]:
+    """その人の記録1件の、段階・メモを直し、直したあとの記録を返す。
 
     items を渡すと段階を丸ごと入れ替える（渡さなかった症状は消える）。note は "" でメモを消す。None の項目は変えない。
     時刻・場所は直せない（天気を取り直すことになるため。消して記録し直す）。
     """
-    if items is None and medication_status is None and note is None:
-        raise ValueError("直す項目（items・medication_status・note）を1つ以上渡す")
+    if items is None and note is None:
+        raise ValueError("直す項目（items・note）を1つ以上渡す")
     cleaned = clean_items(items) if items is not None else None
-    if medication_status is not None and medication_status not in MEDICATION_STATUSES:
-        raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
     new_note = clean_note(note) if note is not None else None
     if not repository.update_symptom_log(conn, user_id, record_id, items=cleaned,
-                                         medication_status=medication_status,
                                          note=new_note, set_note=note is not None):
         conn.rollback()
         raise _not_found(record_id)
@@ -459,7 +456,7 @@ INSTRUCTIONS = ("アレルギーなどの体調の不調を記録し、その時
                 "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。"
                 "自分の記録をすべて見たい・取っておきたいと言われたら export_my_records、"
                 "すべて消したいとはっきり言われたときだけ delete_my_records を使う。"
-                "記録1件の段階・薬・メモの直しは update_record、1件消すのは delete_record。")
+                "記録1件の段階・メモの直しは update_record、1件消すのは delete_record。")
 # 退会の道具を載せるとき（HTTP）だけ足す
 DELETE_ACCOUNT_INSTRUCTIONS = "退会したい（アカウントごと消したい）とはっきり言われたときだけ delete_my_account を使う。"
 
@@ -475,15 +472,15 @@ SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録�
 RECORD_DESCRIPTION = """\
 ユーザーのアレルギーなどの体調の不調を1件記録し、その時刻の天気（気温・湿度・風・PM2.5・黄砂）も自動で保存する。
 
-- ユーザーの話（例：「目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ」）から、症状ごとの段階を読み取って items に入れる
+- ユーザーの話（例：「目がすごくかゆい、鼻はちょっと詰まってる」）から、症状ごとの段階を読み取って items に入れる
 - 段階は「なし」「少しある」「つらい」の言葉で渡す（数字 0〜2 は受け付けず、エラーになる）。定義：
   - 全般：なし＝その症状が出ていない、少しある＝気になるが普段どおり過ごせる、つらい＝日常に差し支える
   - 目：少しある＝目に違和感がある・まぶたがちょっと重い、つらい＝開けるのもつらい
   - 鼻：少しある＝詰まっているが、薬を使わなくてもまあまあ生活できる、つらい＝両方詰まっていて、ほとんど呼吸ができない
-  - 値なし：薬を飲んだあとなどで、その症状が分からない・参考にならないときは、記録しないのではなく、段階を null にして記録する（「なし」とは別物。集計・グラフ・分析では数えない）
+  - 値なし：薬が効いていそう・分からない・参考にならない症状は、記録しないのではなく、段階を null にして記録する（「なし」とは別物。集計・グラフ・分析では数えない）
 - 段階は言葉から読み取る。ユーザーが数字で言っても（例：「目は2」「鼻は1」）、その数字を段階にしない。ユーザーは「1=問題なし・2=ちょっと悪い」のように、この道具とは違う数え方で話すことがある。数字に言葉が添えてあれば言葉で決める。言葉がなく数字だけなら、記録する前に「なし・少しある・つらいのどれか」を確かめる
 - 症状名は、先に list_symptoms で既存の名前を見て、意味が同じならその名前を使う（例：「目がかゆい」→ 既存の「目のかゆみ」）。新しい症状だけ新しい名前にする
-- medication_status：薬を飲む前（「薬はまだ」「これから飲む」）= before、飲んだ後 = after、飲んでいない・飲まない = none。薬の話が出てこなければ before（飲んだと言われたときだけ after）
+- 薬を使ったか、薬の前か後かは、ユーザーに聞かない。ユーザーが自分から薬を使ったと話したら、その薬が効いていそうな症状（点鼻薬なら鼻、目薬なら目など）は null にし、ほかの症状だけ段階を記録する
 - place：答えた場所の市区町村（政令市は区）。例：「那覇市」「横浜市港北区」。住まい以外にいると分かるときだけ渡し、住まいにいる・場所の話がないなら省略する（住まいになる）。町名・駅名・施設名は渡さず市区町村までにする。同じ名前が複数ある・政令市の名前だけのときは候補つきのエラーで何も記録されないので、ユーザーに選んでもらって呼び直す
 - recorded_at：「30分前」「今朝8時ごろ」など過去の話なら、その時刻を ISO 8601（例：2026-12-17T08:00、時差なしは日本時間）で渡す。今なら省略する。未来や1年より前は記録できない
 - 症状や段階があいまいなときだけ、記録する前にユーザーに確かめる（段階が数字だけのときは、上のとおり必ず確かめる）。はっきりしていれば確かめずに記録してよい
@@ -495,9 +492,7 @@ RECORD_DESCRIPTION = """\
 def record_symptom_tool(
     items: Annotated[dict[str, Any], Field(json_schema_extra=LEVEL_SCHEMA,
         description="症状ごとの段階の言葉。例: {\"目のかゆみ\": \"つらい\", \"鼻づまり\": \"少しある\", \"くしゃみ\": null}。"
-                    "なし／少しある／つらい。分からない・参考にならない（薬のあとなど）は null（なしとは別物）。数字 0〜2 は不可")],
-    medication_status: Annotated[Literal["before", "after", "none", "unknown"], Field(
-        description="薬を飲む前(before。既定)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")] = "before",
+                    "なし／少しある／つらい。薬が効いていそう・分からない・参考にならないときは null（なしとは別物）。数字 0〜2 は不可")],
     note: Annotated[str | None, Field(description="メモ（任意・200文字まで）。症状の補足など")] = None,
     recorded_at: Annotated[str | None, Field(
         description="症状が出た時刻（ISO 8601。時差なしは日本時間）。省略すると今")] = None,
@@ -506,8 +501,8 @@ def record_symptom_tool(
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
-            return do_record(conn, _cfg(), user_id=_user_id(conn), items=items, medication_status=medication_status,
-                             note=note, recorded_at=recorded_at, place=place)
+            return do_record(conn, _cfg(), user_id=_user_id(conn), items=items, note=note,
+                             recorded_at=recorded_at, place=place)
     except areas.AreaError as e:
         raise ToolError(_area_message(e)) from None
     except (OSError, LookupError, json.JSONDecodeError):  # 住所検索に繋がらない・応答が壊れている・座標が見つからない
@@ -565,7 +560,7 @@ def get_records(
         raise _db_error(e) from None
 
 
-EXPORT_DESCRIPTION = ("ユーザー自身の記録を、すべて書き出す（古い順。時刻・場所・症状ごとの段階・薬・メモと、その時の天気）。"
+EXPORT_DESCRIPTION = ("ユーザー自身の記録を、すべて書き出す（古い順。時刻・場所・症状ごとの段階・メモと、その時の天気。前の記録に薬の前後・薬の名前があれば、それも）。"
                       "ユーザーが自分のデータを見たい・取っておきたい・ほかに移したいと言ったときに使う。"
                       "count_only=true なら件数だけを返す（delete_my_records の前に件数を伝えるときは、こちらで足りる）。"
                       "ほかの人の記録は入らない。座標・花粉・天気の生データは入らない。")
@@ -588,12 +583,12 @@ DELETE_ACCOUNT_DESCRIPTION = f"""ユーザーを退会させる：記録・住�
 - 戻り値：消した記録の件数（deleted_records）・ログインのアカウントを消せたか（login_deleted）・利用者への説明（result）"""
 
 
-UPDATE_DESCRIPTION = """ユーザー自身の記録1件の、症状の段階・薬の前後・メモを直す。
+UPDATE_DESCRIPTION = """ユーザー自身の記録1件の、症状の段階・メモを直す。
 
-- ユーザーが「さっきの記録、目は『少しある』だった」「薬は飲んだ後だった」のように、記録の直しを頼んだときに使う
+- ユーザーが「さっきの記録、目は『少しある』だった」のように、記録の直しを頼んだときに使う
 - record_id は get_records の recent（最近の数件）か、古い記録なら export_my_records の id。どの記録か分からなければ、時刻と段階を見せてユーザーに確かめる
 - items を渡すと、その記録の段階を丸ごと入れ替える（渡さなかった症状は消える）。1つだけ直すときも、残す症状を全部入れる。段階は record_symptom と同じ言葉（なし／少しある／つらい。分からなければ null。定義も同じ）で渡す。null は「値なし」として症状を残す。症状そのものを消すには、その症状を items に入れない
-- medication_status の読み取りも record_symptom と同じ（薬はまだ・これから飲む = before、飲んだ後 = after、飲まない = none）
+- 薬が効いていそうな症状は、record_symptom と同じく null にする（薬の前か後かは聞かない）
 - 渡さなかった項目は変わらない。note に空文字を渡すとメモを消す
 - 時刻・場所は直せない（天気がその時刻と場所のものなので）。直したいときは delete_record で消して、record_symptom で記録し直す
 - 戻り値：直したあとの記録（levels は段階の言葉。値なしは null）"""
@@ -610,14 +605,11 @@ def update_record(
     record_id: Annotated[StrictInt, Field(description="直す記録の id", ge=1, le=MAX_ID)],
     items: Annotated[dict[str, Any] | None, Field(json_schema_extra=LEVEL_SCHEMA,
         description="新しい段階の言葉（丸ごと入れ替える）。例: {\"目のかゆみ\": \"少しある\", \"鼻づまり\": \"なし\", \"くしゃみ\": null}（null は値なし）。省略すると変えない")] = None,
-    medication_status: Annotated[Literal["before", "after", "none", "unknown"] | None, Field(
-        description="薬を飲む前(before)・飲んだ後(after)・飲んでいない(none)・不明(unknown)。省略すると変えない")] = None,
     note: Annotated[str | None, Field(description="新しいメモ（200文字まで）。空文字で消す。省略すると変えない")] = None,
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
-            return do_update_record(conn, user_id=_user_id(conn), record_id=record_id, items=items,
-                                    medication_status=medication_status, note=note)
+            return do_update_record(conn, user_id=_user_id(conn), record_id=record_id, items=items, note=note)
     except ValueError as e:
         raise ToolError(str(e)) from None
     except psycopg.Error as e:

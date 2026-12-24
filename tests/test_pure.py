@@ -44,16 +44,12 @@ class ParseItemsTest(unittest.TestCase):
 
 class ValidateTest(unittest.TestCase):
     def test_ok(self):
-        validate({"目のかゆみ": "severe", "鼻づまり": "none", "鼻水": "mild", "くしゃみ": None}, "before")
+        validate({"目のかゆみ": "severe", "鼻づまり": "none", "鼻水": "mild", "くしゃみ": None})
 
     def test_numbers_and_bool_are_rejected(self):
         for bad in (0, 1, 2, True, 1.0, "つらい", "ひどい"):  # DB の値（none/mild/severe）か None だけ
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                validate({"目のかゆみ": bad}, "before")
-
-    def test_bad_status(self):
-        with self.assertRaises(ValueError):
-            validate({"目のかゆみ": "mild"}, "later")
+                validate({"目のかゆみ": bad})
 
 
 class CheckRecordedAtTest(unittest.TestCase):
@@ -121,10 +117,10 @@ class NormalizeParsedTest(unittest.TestCase):
     def test_valid(self):
         raw = {"items": [{"symptom": " 目のかゆみ ", "level": "つらい"}, {"symptom": "鼻水", "level": "なし"},
                          {"symptom": "くしゃみ", "level": None}],
-               "medication_status": "before", "note": " 朝から ", "minutes_ago": 30,
+               "note": " 朝から ", "minutes_ago": 30,
                "place": " 町田市 "}
         self.assertEqual(normalize_parsed(raw), {"items": {"目のかゆみ": "つらい", "鼻水": "なし", "くしゃみ": None},
-                                                 "medication_status": "before", "note": "朝から",
+                                                 "note": "朝から",
                                                  "minutes_ago": 30, "place": "町田市"})
 
     def test_drops_bad_values(self):
@@ -135,9 +131,9 @@ class NormalizeParsedTest(unittest.TestCase):
                          {"symptom": "鼻水", "level": "ひどい"},
                          {"symptom": "咳"},  # level がない
                          "くしゃみ"],
-               "medication_status": "maybe", "note": "  ", "minutes_ago": True,
+               "medication_status": "after", "note": "  ", "minutes_ago": True,
                "place": 13}
-        self.assertEqual(normalize_parsed(raw), {"items": {}, "medication_status": "before",
+        self.assertEqual(normalize_parsed(raw), {"items": {},
                                                  "note": None, "minutes_ago": 0, "place": None})
 
     def test_minutes_are_clamped(self):
@@ -146,7 +142,7 @@ class NormalizeParsedTest(unittest.TestCase):
         self.assertEqual(normalize_parsed({"minutes_ago": "30"})["minutes_ago"], 0)
 
     def test_missing_fields(self):
-        self.assertEqual(normalize_parsed({}), {"items": {}, "medication_status": "before",
+        self.assertEqual(normalize_parsed({}), {"items": {},
                                                 "note": None, "minutes_ago": 0, "place": None})
 
     def test_place_is_trimmed(self):

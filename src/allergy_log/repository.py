@@ -269,9 +269,8 @@ def user_record(conn, user_id: int, record_id: int) -> dict[str, Any] | None:
 
 
 def update_symptom_log(conn, user_id: int, record_id: int, *, items: dict[str, str | None] | None = None,
-                       medication_status: str | None = None, note: str | None = None,
-                       set_note: bool = False) -> bool:
-    """その人の記録1件の、段階（items を丸ごと入れ替え）・薬の前後・メモを直す。None の項目は変えない。
+                       note: str | None = None, set_note: bool = False) -> bool:
+    """その人の記録1件の、段階（items を丸ごと入れ替え）・メモを直す。None の項目は変えない。
 
     メモは set_note=True のときだけ note（None なら消す）に置き換える。
     古い severity 列（CLI・Lambda の昔の記録だけが持つ）は触らない。画面と MCP の段階は symptom_items から計算する。
@@ -287,9 +286,6 @@ def update_symptom_log(conn, user_id: int, record_id: int, *, items: dict[str, s
         args.append([k for k, v in items.items() if v in ("mild", "severe")])
         conn.execute("DELETE FROM symptom_items WHERE symptom_log_id = %s", (record_id,))
         insert_symptom_items(conn, record_id, items)
-    if medication_status is not None:
-        sets.append("medication_status = %s")
-        args.append(medication_status)
     if set_note:
         sets.append("note = %s")
         args.append(note)
@@ -327,19 +323,22 @@ def insert_symptom_items(conn, symptom_log_id: int, items: dict[str, str | None]
 
 def insert_symptom(conn, *, user_id: int, symptoms: list[str], severity: int | None,
                    note: str | None = None, recorded_at: datetime | None = None,
-                   medication_status: str = "before", medicine_name: str | None = None,
+                   medicine_name: str | None = None,
                    medicine_taken_at: datetime | None = None, area_id: int | None = None) -> int:
-    """症状を1件入れる。area_id は答えた場所（areas.id）。None は場所なし（住まいも未登録）。"""
+    """症状を1件入れる。area_id は答えた場所（areas.id）。None は場所なし（住まいも未登録）。
+
+    medication_status（薬の前後）はもう記録しない。列は前の記録のために残してあり、新しい行は DB の既定（unknown）になる。
+    """
     row = conn.execute(
         """
         INSERT INTO symptom_logs
             (user_id, recorded_at, symptoms, severity, note,
-             medication_status, medicine_name, medicine_taken_at, area_id)
-        VALUES (%s, COALESCE(%s, now()), %s, %s, %s, %s, %s, %s, %s)
+             medicine_name, medicine_taken_at, area_id)
+        VALUES (%s, COALESCE(%s, now()), %s, %s, %s, %s, %s, %s)
         RETURNING id
         """,
         (user_id, recorded_at, symptoms, severity, note,
-         medication_status, medicine_name, medicine_taken_at, area_id),
+         medicine_name, medicine_taken_at, area_id),
     ).fetchone()
     return row[0]
 

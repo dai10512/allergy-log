@@ -70,7 +70,7 @@ BASE_HEADERS = {"X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", "X-
 
 # 期間の中の記録すべて（新しい順）。天気は記録したときのもの（weather_snapshots）
 RECORDS_SQL = """
-SELECT id, recorded_at, (recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, levels, max_level, medication_status, note,
+SELECT id, recorded_at, (recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, levels, max_level, note,
        place, area_id, weather_code, weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5, dust
 FROM symptom_with_weather
 WHERE user_id = %(user_id)s AND recorded_at >= %(start)s::date::timestamptz

@@ -225,7 +225,7 @@ class McpHttpTest(unittest.TestCase):
                 self.assertIsInstance(r.structured_content["symptoms"], list)
 
                 r = await c.call_tool("record_symptom", {
-                    "items": {"くしゃみ": "少しある"}, "medication_status": "none", "note": "HTTP の試験"})
+                    "items": {"くしゃみ": "少しある"}, "note": "HTTP の試験"})
                 self.assertFalse(r.is_error, r.content)
                 saved = r.structured_content
                 saved_id = saved["id"]

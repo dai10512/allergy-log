@@ -116,9 +116,15 @@ class UserIsolationTest(unittest.TestCase):
         keep = mcp_server.do_record(self.conn, self.cfg, user_id=self.other, items={"鼻水": "つらい"})
         theirs = mcp_server.do_record(self.conn, self.cfg, user_id=self.owner, items={"目のかゆみ": "つらい"})
 
-        # 直す：段階は丸ごと入れ替え、薬とメモも。渡さない項目は変わらない
+        # 薬の前後は記録しない：新しい行は DB の既定（unknown）。前の記録の値は、直しても残る
+        self.assertEqual(self.conn.execute("SELECT medication_status FROM symptom_logs WHERE id = %s",
+                                           (mine["id"],)).fetchone()[0], "unknown")
+        self.conn.execute("UPDATE symptom_logs SET medication_status = 'after' WHERE id = %s", (mine["id"],))
+        self.conn.commit()
+
+        # 直す：段階は丸ごと入れ替え、メモも。渡さない項目は変わらない
         out = mcp_server.do_update_record(self.conn, user_id=self.other, record_id=mine["id"],
-                                          items={"くしゃみ": "少しある"}, medication_status="after")
+                                          items={"くしゃみ": "少しある"})
         self.assertEqual(out["levels"], {"くしゃみ": "少しある"})
         self.assertEqual(out["medication_status"], "after")
         self.assertEqual(out["note"], "直す前")

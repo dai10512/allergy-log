@@ -100,7 +100,7 @@ def seed(conn, days: int = 90, rng: random.Random | None = None) -> dict:
             items = {s: level_for(d, base[s], rng) for s in rng.sample(SYMPTOMS, rng.randint(2, 4))}
             log_id = repository.insert_symptom(
                 conn, user_id=user_id, symptoms=list(items), severity=None, note=rng.choice(NOTES), recorded_at=at,
-                medication_status=rng.choice(["before", "before", "after", "none"]), area_id=area.id)
+                area_id=area.id)
             repository.insert_symptom_items(conn, log_id, items)
             shift = (at.hour - 7) / 15  # 昼に向けて少し暖かく・乾く
             repository.insert_weather_snapshot(conn, log_id, {

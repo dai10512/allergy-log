@@ -105,7 +105,7 @@ ORDER BY d.day
 
 # day は日本時間の日付（画面で「今日の記録か」を見分けるのに使う）
 RECENT_SQL = """
-SELECT id, recorded_at, (recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, levels, max_level, medication_status, note,
+SELECT id, recorded_at, (recorded_at AT TIME ZONE 'Asia/Tokyo')::date AS day, levels, max_level, note,
        place, area_id, weather_text, temperature, humidity, wind_speed, wind_dir_16, pm2_5, dust
 FROM symptom_with_weather
 WHERE user_id = %(user_id)s
@@ -249,11 +249,10 @@ class Handler(BaseHTTPRequestHandler):
                     raw_items = body.get("items") or {}
                     if not isinstance(raw_items, dict):
                         return self._json(400, {"error": "items は {症状: 段階} の形で送ってください"})
-                    med = body.get("medication_status", "before")
                     try:
                         items = {str(k).strip()[:30]: repository.level_from_word(v)  # 言葉 → DB の値。数字は ValueError
                                  for k, v in raw_items.items() if str(k).strip()}
-                        validate(items, med)
+                        validate(items)
                         if not items:
                             raise ValueError("症状が1つもありません")
                         recorded_at = parse_jst(str(body["recorded_at"])) if body.get("recorded_at") else None
@@ -273,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                     except (OSError, LookupError, ValueError):  # 住所検索に繋がらない・応答が壊れている
                         conn.rollback()
                         return self._json(502, {"error": "場所の位置を取れませんでした。少し待つか、場所を空にして記録する"})
-                    result = record_symptom(conn, user_id=user_id, items=items, medication_status=med, note=note,
+                    result = record_symptom(conn, user_id=user_id, items=items, note=note,
                                             recorded_at=recorded_at, area_id=area.id if area else None,
                                             latitude=loc[0] if loc else None, longitude=loc[1] if loc else None)
                     result["place"] = area.name if area else None
