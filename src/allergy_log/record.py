@@ -1,7 +1,7 @@
 """「症状を記録する」処理。CLI・Lambda・将来の MCP サーバーから、同じ record_symptom を呼ぶ。
 
 使い方（ローカル）:
-    PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=つらい,鼻づまり=少しある" --medication before
+    PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=つらい,鼻づまり=少しある"
 """
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from . import area as areas
 from . import pollen, repository, weather
 from .config import TZ, get_config, parse_jst
 
-MEDICATION_STATUSES = ("before", "after", "none", "unknown")
 RECORD_POLLEN_TIMEOUT_SEC = 8  # 記録のときの花粉の取得。claude.ai のツール呼び出しを長く待たせない
 _pollen_tried: set[tuple[int, object]] = set()  # 記録のときに取れた (area_id, 日)。空（対象外の地域など）も含む。失敗は覚えない
 
@@ -45,10 +44,8 @@ def parse_items(text: str) -> dict[str, str | None]:
     return items
 
 
-def validate(items: dict[str, str | None] | None, medication_status: str) -> None:
+def validate(items: dict[str, str | None] | None) -> None:
     """DB の型（symptom_level）に当たる前に、入力（DB の値 none/mild/severe か None）を確かめる（Lambda で 400 相当を返すため）。"""
-    if medication_status not in MEDICATION_STATUSES:
-        raise ValueError(f"medication_status は {'/'.join(MEDICATION_STATUSES)}: {medication_status}")
     for name, level in (items or {}).items():
         if not str(name).strip() or (level is not None and level not in repository.LEVEL_NAMES):
             raise ValueError(f"症状の段階は {repository.LEVEL_HELP}: {name}")
@@ -136,7 +133,7 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
                    symptoms: list[str] | None = None, severity: int | None = None,
                    note: str | None = None,
                    recorded_at: datetime | None = None,
-                   medication_status: str = "before", medicine_name: str | None = None,
+                   medicine_name: str | None = None,
                    medicine_taken_at: datetime | None = None, area_id: int | None = None) -> dict[str, Any]:
     """症状を1件、user_id の人の分として入れ、その時点の気象も保存する。
 
@@ -147,13 +144,13 @@ def record_symptom(conn, *, user_id: int, latitude: float | None, longitude: flo
     items は症状ごとの段階（DB の値 none/mild/severe。None は値なし）。symptoms は省略すると、items のうち少しある・つらいの名前になる。
     """
     items = items or {}
-    validate(items, medication_status)
+    validate(items)
     check_recorded_at(recorded_at)
     if symptoms is None:
         symptoms = [k for k, v in items.items() if v in ("mild", "severe")]
     log_id = repository.insert_symptom(
         conn, user_id=user_id, symptoms=symptoms, severity=severity, note=note, recorded_at=recorded_at,
-        medication_status=medication_status, medicine_name=medicine_name,
+        medicine_name=medicine_name,
         medicine_taken_at=medicine_taken_at, area_id=area_id)
     repository.insert_symptom_items(conn, log_id, items)
     conn.commit()  # 症状はここで確定させる
@@ -182,8 +179,6 @@ def main() -> None:
     p.add_argument("--note")
     p.add_argument("--place", help="答えた場所の市区町村（政令市は区）。省略時は住まい。例: 那覇市")
     p.add_argument("--recorded-at", help="ISO 8601。省略時は今。時差がなければ日本時間。例: 2026-12-17T08:30")
-    p.add_argument("--medication", default="before", choices=MEDICATION_STATUSES,
-                   help="薬を飲む前(before。既定)・飲んだ後(after)・飲んでいない(none)・不明(unknown)")
     p.add_argument("--medicine-name")
     p.add_argument("--medicine-taken-at", help="ISO 8601。時差がなければ日本時間")
     a = p.parse_args()
@@ -217,7 +212,6 @@ def main() -> None:
             severity=a.severity,
             note=a.note,
             recorded_at=recorded_at,
-            medication_status=a.medication,
             medicine_name=a.medicine_name,
             medicine_taken_at=taken_at,
             area_id=area.id if area else None,

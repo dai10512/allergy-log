@@ -4,8 +4,8 @@
 ただし画面の 🎤 はブラウザの音声認識を使うので、端末の中で認識できないときは、音声がブラウザの音声認識サービス
 （Chrome なら Google）に送られる。
 
-例: 「目がすごくかゆい、鼻はちょっと詰まってる、薬はまだ」
-  → {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}
+例: 「目がすごくかゆい、鼻はちょっと詰まってる」
+  → {"items": {"目のかゆみ": 2, "鼻づまり": 1}, "note": null, "minutes_ago": 0, "place": null}
 
 LLM は読み間違えることがあるので、結果はそのまま保存せず、画面で確かめてから記録する。
 """
@@ -20,7 +20,6 @@ from typing import Any
 from .config import load_dotenv
 from .area import MAX_QUERY
 from . import repository
-from .record import MEDICATION_STATUSES
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "qwen2.5:7b"
@@ -51,12 +50,11 @@ SCHEMA = {
                 "required": ["symptom", "level"],
             },
         },
-        "medication_status": {"type": "string", "enum": list(MEDICATION_STATUSES)},
         "note": {"type": ["string", "null"]},
         "minutes_ago": {"type": "integer"},
         "place": {"type": ["string", "null"]},
     },
-    "required": ["items", "medication_status", "note", "minutes_ago", "place"],
+    "required": ["items", "note", "minutes_ago", "place"],
 }
 
 
@@ -68,29 +66,28 @@ def _prompt(known: list[str]) -> str:
   - なし：その症状が出ていない。少しある：気になるが普段どおり過ごせる（少し・やや・軽い）。つらい：日常に差し支える（すごく・かなり・とても）
   - 目：少しある＝目に違和感がある・まぶたがちょっと重い。つらい＝開けるのもつらい
   - 鼻：少しある＝詰まっているが、薬を使わなくてもまあまあ生活できる。つらい＝両方詰まっていて、ほとんど呼吸ができない
-  - 薬のあとなどで、その症状が分からない・参考にならないと話したときは、level を null にする（「なし」とは別物）
+  - 薬を使ったと話したら、その薬が効いていそうな症状（点鼻薬なら鼻、目薬なら目など）は、level を null にする（「なし」とは別物）。ほかの症状は話のとおりの段階にする。分からない・参考にならないと話した症状も null
   - 話の中の数字（例：「目は2」）はこの段階と数え方が違うことがある。数字はそのまま使わず、添えてある言葉で決める（例：「1、問題なし」→「なし」、「2、ちょっと悪い」→「少しある」）。言葉がなく数字だけなら、「少しある」を入れてよい（保存の前に画面で直せる）
   - 症状の名前は、できるだけ既存の名前にそろえる：{names}
   - 既存にない症状（くしゃみ、鼻水、喉の痛み、肌のかゆみなど）は、短い名前で新しく作ってよい
   - 話に出てこない症状は入れない。「〜はない」「〜は大丈夫」と言われたものは「なし」で入れる
-- medication_status: 薬を飲む前なら before、飲んだ後なら after、飲んでいない・飲まないなら none、話に出なければ before（飲んだと言われたときだけ after）
-  - 「薬はまだ」「これから飲む」は before
-- note: 症状の段階や薬で表せない補足があれば短く。なければ null
+- note: 症状の段階で表せない補足があれば短く。なければ null
 - minutes_ago: 症状がいつのことか。「今」「さっきから」なら 0、「30分前」なら 30、「朝起きたとき」など時刻がはっきりしなければ 0
 - place: 住まい以外の場所にいると話したときだけ、その市区町村の名前（例：「那覇にいる」なら 那覇市）。家・住まいにいる、場所の話がないなら null
   - 駅名・施設名・「家」「会社」などはそのまま入れず、市区町村が分からなければ null
 
 推測で症状を足さないこと。
 
-例：「目は大丈夫だけど鼻水がちょっと出てる。薬はまだ」
-→ {{"items": [{{"symptom": "目のかゆみ", "level": "なし"}}, {{"symptom": "鼻水", "level": "少しある"}}], "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}}
+例：「目は大丈夫だけど鼻水がちょっと出てる」
+→ {{"items": [{{"symptom": "目のかゆみ", "level": "なし"}}, {{"symptom": "鼻水", "level": "少しある"}}], "note": null, "minutes_ago": 0, "place": null}}
 （「目は大丈夫」は、目の症状が「なし」）
 
-例：「那覇に来てるけど、くしゃみがひどい。薬は飲んだ」
-→ {{"items": [{{"symptom": "くしゃみ", "level": "つらい"}}], "medication_status": "after", "note": null, "minutes_ago": 0, "place": "那覇市"}}
+例：「那覇に来てるけど、目がかゆくてつらい。鼻は点鼻薬を使った」
+→ {{"items": [{{"symptom": "目のかゆみ", "level": "つらい"}}, {{"symptom": "鼻づまり", "level": null}}], "note": null, "minutes_ago": 0, "place": "那覇市"}}
+（点鼻薬が効いていそうな鼻は null。目は話のとおり）
 
 例：「目は1で問題なし、鼻づまりは2でちょっと悪い」
-→ {{"items": [{{"symptom": "目のかゆみ", "level": "なし"}}, {{"symptom": "鼻づまり", "level": "少しある"}}], "medication_status": "before", "note": null, "minutes_ago": 0, "place": null}}
+→ {{"items": [{{"symptom": "目のかゆみ", "level": "なし"}}, {{"symptom": "鼻づまり", "level": "少しある"}}], "note": null, "minutes_ago": 0, "place": null}}
 （話の中の数字は使わず、「問題なし」→「なし」、「ちょっと悪い」→「少しある」と言葉で決める）"""
 
 
@@ -123,13 +120,11 @@ def normalize_parsed(raw: Any) -> dict[str, Any]:
         level = it.get("level")
         if name and "level" in it and (level is None or (isinstance(level, str) and level in repository.LEVELS)):
             items[name] = level
-    med = raw.get("medication_status")
     note = raw.get("note")
     minutes = raw.get("minutes_ago")
     place = raw.get("place")
     return {
         "items": items,
-        "medication_status": med if med in MEDICATION_STATUSES else "before",
         "note": (str(note).strip()[:200] or None) if note else None,
         "minutes_ago": max(0, min(24 * 60, minutes)) if type(minutes) is int else 0,
         "place": _place(place),

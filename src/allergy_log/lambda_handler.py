@@ -1,6 +1,6 @@
 """将来 AWS Lambda に載せるときの入り口（まだ使わない。形の見本）。
 
-event の例: {"items": {"目のかゆみ": "つらい", "鼻づまり": "少しある"}, "medication_status": "before", "note": "朝から", "place": "那覇市"}（place は省くと住まい）
+event の例: {"items": {"目のかゆみ": "つらい", "鼻づまり": "少しある"}, "note": "朝から", "place": "那覇市"}（place は省くと住まい）
 環境変数: DATABASE_URL（または POSTGRES_*）, LOCATION_LAT・LOCATION_LON（既定の地点。任意）, ALLERGY_LOG_USER_ID（users が2人以上なら必須）
 人は今は環境変数から決める。Function URL に認証を付けるとき（docs/TODO.md の (9)）に、ログインした人に替える
 タイムアウトは、天気の取得（最大30秒×2）を見込んで長めにする。症状は天気より先にコミットされる。
@@ -56,7 +56,6 @@ def handler(event, context):
             raise ValueError("items は {症状: 段階の言葉} の形で渡してください")  # 例: {"目のかゆみ": "つらい", "鼻づまり": "少しある"}（値なしは null）
         if items:  # 言葉（なし／少しある／つらい。null は値なし）を DB の値にする。数字は ValueError
             items = {k: repository.level_from_word(v) for k, v in items.items()}
-        medication_status = event.get("medication_status", "before")
         if not items and not event.get("symptoms"):
             raise ValueError("items（症状と段階）か symptoms のどちらかが要ります")
         symptoms = event.get("symptoms")
@@ -65,7 +64,7 @@ def handler(event, context):
         for key in ("note", "medicine_name", "place", "recorded_at"):
             if event.get(key) is not None and not isinstance(event[key], str):
                 raise ValueError(f"{key} は文字列で渡してください")
-        validate(items, medication_status)
+        validate(items)
         recorded_at = parse_jst(event["recorded_at"]) if event.get("recorded_at") else None
         check_recorded_at(recorded_at)
         severity = int(event["severity"]) if event.get("severity") else None
@@ -96,7 +95,6 @@ def handler(event, context):
             severity=severity,
             note=event.get("note"),
             recorded_at=recorded_at,
-            medication_status=medication_status,
             medicine_name=event.get("medicine_name"),
             area_id=area.id if area else None,
             latitude=loc[0] if loc else None,

@@ -280,7 +280,7 @@
         <li>claude.ai の設定のコネクタ（設定 → コネクタ）から、カスタムコネクタを追加します。URL はこれです。
           <div class="url"><span>URL：</span><code id="mcp-url"></code><button type="button" id="mcp-copy" aria-label="接続用の URL をコピー">コピー</button><span id="mcp-copy-status" role="status"></span></div></li>
         <li>Claude に「住まいは〇〇市」と伝えます（天気を付けるため）。</li>
-        <li>症状を話します。例：「目が少しかゆい、薬はまだ」</li>
+        <li>症状を話します。例：「目が少しかゆい、鼻は大丈夫」</li>
       </ol>
     </div>
   </section>
@@ -310,7 +310,6 @@ const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /く
 const wxIcon = (c) => c == null ? "" : c === 0 ? "☀️" : c === 1 ? "🌤️" : c === 2 ? "⛅" : c === 3 ? "☁️"
   : c <= 48 ? "☁️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "❄️" : c <= 82 ? "🌦️" : c <= 86 ? "🌨️" : "⛈️";
 const levelColor = (lv) => lv == null ? css("--muted") : css(`--lv${Math.max(0, Math.min(2, Math.round(lv)))}`);
-const MED = { before: "薬を飲む前", after: "薬を飲んだ後", none: "薬なし", unknown: null };
 const DIRS16 = ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"];
 const dir16 = (deg) => deg == null ? "—" : DIRS16[Math.round(deg / 22.5) % 16];
 const BEAUFORT = ["静穏","至軽風","軽風","軟風","和風","疾風","雄風","強風","疾強風","大強風","全強風","暴風","颶風"];
@@ -625,7 +624,7 @@ function renderRecords() {
     out.push(h("div", { className: "rec" },
       h("div", { className: "when" }, tm, r.place ? h("span", { className: "muted", textContent: r.place }) : null),
       h("div", {}, chips,
-        r.note || MED[r.medication_status] ? h("div", { className: "meta", textContent: [MED[r.medication_status], r.note].filter(Boolean).join("・") }) : null),
+        r.note ? h("div", { className: "meta", textContent: r.note }) : null),
       h("div", {}, wx, pl ? h("div", { className: "meta", textContent: `🌲 花粉 ${pl}` }) : null)));
   }
   if (!rows.length) out.push(h("p", { className: "empty", textContent: current.records.length ? "しぼり込みに合う記録がありません" : current.has_any_record ? "この期間の記録はまだありません" : "まだ記録がありません" }));

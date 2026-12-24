@@ -104,7 +104,7 @@ class CompactTest(unittest.TestCase):
                "wind_speed": None, "wind_dir_16": "北", "pm2_5": Decimal("12.3")}
         self.assertEqual(compact_record(row), {
             "id": 5, "recorded_at": "2026-12-17T08:00+09:00", "levels": {"鼻水": 1},
-            "medication_status": "before", "place": "東京都町田市", "weather": "晴れ", "temperature_c": 5.0,
+            "place": "東京都町田市", "weather": "晴れ", "temperature_c": 5.0,
             "humidity_pct": 60, "wind_dir": "北", "pm2_5": 12.3})
 
 
@@ -203,6 +203,8 @@ class ExportDeleteTest(unittest.TestCase):
                "pm10": None, "temperature": Decimal("8.5")}
         rec = export_record(row)
         self.assertEqual(rec["medicine_name"], "抗ヒスタミン")
+        self.assertEqual(rec["medication_status"], "after")  # 前の記録の値は書き出しに残す
+        self.assertNotIn("medication_status", export_record({**row, "medication_status": "unknown"}))  # 今の記録
         self.assertEqual(rec["pressure_hpa"], 1012.3)
         self.assertEqual(rec["temperature_c"], 8.5)
         self.assertNotIn("pm10", rec)
@@ -243,7 +245,7 @@ class ExportDeleteTest(unittest.TestCase):
         from allergy_log.mcp_server import do_update_record
         conn = mock.MagicMock()
         with mock.patch("allergy_log.repository.update_symptom_log") as u:
-            for kwargs in ({}, {"items": {}}, {"items": {"目": 3}}, {"items": {"目": "ひどい"}}, {"medication_status": "later"},
+            for kwargs in ({}, {"items": {}}, {"items": {"目": 3}}, {"items": {"目": "ひどい"}},
                            {"note": "あ" * 201}):
                 with self.assertRaises(ValueError):
                     do_update_record(conn, user_id=1, record_id=5, **kwargs)
@@ -314,7 +316,6 @@ class ExportDeleteTest(unittest.TestCase):
         self.assertEqual(tools["update_record"].input_schema["required"], ["record_id"])
         self.assertEqual(props["record_id"]["minimum"], 1)
         self.assertIn("null", str(props["items"]))
-        self.assertIn("after", str(props["medication_status"]))
         self.assertEqual(sorted(tools["delete_record"].input_schema["required"]),
                          ["expected_recorded_at", "record_id"])
 
@@ -332,6 +333,17 @@ class LevelDescriptionTest(unittest.TestCase):
         for word in ("少しある", "つらい", "まぶたがちょっと重い", "開けるのもつらい", "薬を使わなくても", "ほとんど呼吸ができない", "null", "「なし」とは別物"):
             self.assertIn(word, RECORD_DESCRIPTION)
         self.assertNotIn("ひどい", RECORD_DESCRIPTION)
+
+    def test_does_not_ask_medication(self):
+        """薬の前後は聞かない・受け取らない。薬が効いていそうな症状は null にする。"""
+        import asyncio
+
+        from allergy_log.mcp_server import RECORD_DESCRIPTION, mcp
+        self.assertIn("ユーザーに聞かない", RECORD_DESCRIPTION)
+        self.assertIn("薬が効いていそうな症状（点鼻薬なら鼻、目薬なら目など）は null", RECORD_DESCRIPTION)
+        for tool in asyncio.run(mcp.list_tools()):
+            self.assertNotIn("medication_status", tool.input_schema.get("properties", {}), tool.name)
+            self.assertNotIn("medication_status", tool.description, tool.name)
 
     def test_schema_takes_words(self):
         import asyncio

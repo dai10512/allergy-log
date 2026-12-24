@@ -55,7 +55,7 @@ class McpStdioTest(unittest.TestCase):
             self.assertEqual(r.structured_content, {"symptoms": []})  # 空の DB から始める
 
             r = await c.call_tool("record_symptom", {
-                "items": {"目のかゆみ": "つらい", "鼻づまり": "少しある"}, "medication_status": "before", "note": "試験"})
+                "items": {"目のかゆみ": "つらい", "鼻づまり": "少しある"}, "note": "試験"})
             self.assertFalse(r.is_error, r.content)
             saved = r.structured_content
             self.assertEqual(saved["levels"], {"目のかゆみ": "つらい", "鼻づまり": "少しある"})
@@ -63,8 +63,7 @@ class McpStdioTest(unittest.TestCase):
 
             # 入力の誤りは、道具のエラー（is_error）として返り、記録されない
             for bad in ({"items": {}}, {"items": {"目のかゆみ": 2}}, {"items": {"目のかゆみ": True}},
-                        {"items": {"目のかゆみ": "少しある"}, "recorded_at": "2999-01-01T00:00"},
-                        {"items": {"目のかゆみ": "少しある"}, "medication_status": "later"}):
+                        {"items": {"目のかゆみ": "少しある"}, "recorded_at": "2999-01-01T00:00"}):
                 r = await c.call_tool("record_symptom", bad)
                 self.assertTrue(r.is_error, bad)
 
