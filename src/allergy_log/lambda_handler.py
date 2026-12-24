@@ -86,7 +86,7 @@ def handler(event, context):
         except (OSError, LookupError, ValueError) as e:  # 住所検索に繋がらない・応答が壊れている（JSONDecodeError を含む）
             _log_failure("場所の取得", e)
             conn.rollback()
-            return {"statusCode": 502, "error": "場所の市区町村の位置を取れませんでした。place を省けば住まいで記録できます"}
+            return {"statusCode": 502, "error": "場所の位置を取れませんでした。place を省けば住まいで記録できます"}
         result = record_symptom(
             conn,
             user_id=user_id,

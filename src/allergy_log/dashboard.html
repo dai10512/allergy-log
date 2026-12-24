@@ -366,7 +366,7 @@ function showPreview(p) {
     return h("div", { className: "pv-row" }, h("span", { className: "name", textContent: `${symIcon(n)} ${n}` }), faces);
   });
   const when = h("input", { type: "datetime-local", value: toLocalInput(p.recorded_at) });
-  const place = h("input", { type: "text", placeholder: "住まい（出先なら市区町村。例：那覇市）", value: p.place || "", maxLength: 40 });
+  const place = h("input", { type: "text", placeholder: "住まい（出先なら場所。例：那覇市・名護市屋部）", value: p.place || "", maxLength: 40 });
   const note = h("input", { type: "text", placeholder: "メモ（任意）", value: p.note || "", maxLength: 200 });
   const save = h("button", { className: "primary", type: "button", textContent: "記録する" });
   const cancel = h("button", { className: "ghost", type: "button", textContent: "やめる" });

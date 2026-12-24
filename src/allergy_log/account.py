@@ -9,7 +9,7 @@ Cognito のユーザーを自動で消す。警告をログに残し、利用者
 （login_deleted=False）。ログインしないままなら Cognito に残るので、ログインを見て手で消せる。
 
 退会できるのは HTTP（claude.ai からつないだとき）だけ。消す相手は、確かめたアクセストークンの username（Cognito のユーザー名）。
-住まいの市区町村（areas）は、ほかの人と共有の表なので消さない（人の行から外れるだけ）。
+住まいの場所（areas）は、ほかの人と共有の表なので消さない（人の行から外れるだけ）。
 """
 from __future__ import annotations
 
