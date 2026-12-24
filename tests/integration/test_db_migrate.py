@@ -98,15 +98,16 @@ class MigrateTest(unittest.TestCase):
         ref = self.reference()
         upto = lambda n: [self.text_of(x) for x in self.names if x <= n]  # noqa: E731
         cases = {
-            "001〜010": (upto("010_daily_pollen.sql"), ["011_symptom_level_enum.sql", "012_dust.sql"]),
+            "001〜010": (upto("010_daily_pollen.sql"), ["011_symptom_level_enum.sql", "012_dust.sql", "013_area_town.sql"]),
             "011 なしで 012 まで": (upto("010_daily_pollen.sql") + [self.text_of("012_dust.sql")],
-                                ["011_symptom_level_enum.sql"]),
-            "011 まで": (upto("011_symptom_level_enum.sql"), ["012_dust.sql"]),
+                                ["011_symptom_level_enum.sql", "013_area_town.sql"]),
+            "011 まで": (upto("011_symptom_level_enum.sql"), ["012_dust.sql", "013_area_town.sql"]),
+            "012 まで": (upto("012_dust.sql"), ["013_area_town.sql"]),
             "全部（docker の初回起動と同じ）": (upto("999"), []),
             # 前の 011（dust を足し直さない）を 012 のあとに手で流した：ビューの dust だけが消えている
             "012 のあとに前の 011": (upto("010_daily_pollen.sql") + [self.text_of("012_dust.sql"),
                                    self.text_of("011_symptom_level_enum.sql").split("\nDO $$")[0]],
-                                  ["012_dust.sql"]),
+                                  ["012_dust.sql", "013_area_town.sql"]),
         }
         for label, (texts, expected) in cases.items():
             with self.subTest(label):
@@ -114,6 +115,32 @@ class MigrateTest(unittest.TestCase):
                 self.run_sql(url, texts)
                 self.assertEqual(self.migrate(url), expected)
                 self.check_final(url, ref)
+
+    def test_area_town_keeps_existing_places(self):
+        """013：今ある市区町村の行・住まい・記録の場所はそのまま。地名の行は別に入り、番地の付いたコードは入らない。"""
+        from allergy_log import repository as repo
+
+        url = self.new_db()
+        self.run_sql(url, [self.text_of(x) for x in self.names if x[:3] <= "012"])
+        with repo.connect(url) as conn:
+            city = repo.upsert_area(conn, code="47209", name="沖縄県名護市", latitude=26.592, longitude=127.978)
+            user = conn.execute("SELECT min(id) FROM users").fetchone()[0]
+            repo.set_user_area(conn, user, city.id)
+            log_id = repo.insert_symptom(conn, user_id=user, symptoms=["鼻水"], severity=None, area_id=city.id)
+            conn.commit()
+        self.assertEqual(self.migrate(url), ["013_area_town.sql"])
+        with repo.connect(url) as conn:
+            self.assertEqual(repo.user_area(conn, user), city)
+            self.assertEqual(repo.user_record(conn, user, log_id)["place"], "沖縄県名護市")
+            town = repo.upsert_area(conn, code="47209:屋部", name="沖縄県名護市屋部", latitude=26.609, longitude=127.95)
+            self.assertNotEqual(town.id, city.id)
+            self.assertEqual(repo.area_by_code(conn, "47209"), city)
+            self.assertEqual(repo.area_by_code(conn, "47209:屋部"), town)
+            town_log = repo.insert_symptom(conn, user_id=user, symptoms=["鼻水"], severity=None, area_id=town.id)
+            self.assertEqual(repo.user_record(conn, user, town_log)["place"], "沖縄県名護市屋部")
+            conn.commit()
+            with self.assertRaises(self.psycopg.errors.CheckViolation):
+                repo.upsert_area(conn, code="47209:屋部30", name="x", latitude=26.6, longitude=127.9)
 
     def test_undecidable_stops(self):
         url = self.new_db()
@@ -133,14 +160,14 @@ class MigrateTest(unittest.TestCase):
             self.db_init.apply_one(conn, "012_dust.sql", self.files)
             with self.assertRaises(SystemExit):  # 記録済みは流し直さない
                 self.db_init.apply_one(conn, "012_dust.sql", self.files)
-        self.assertEqual(self.shape(url)[2], self.names)
-        self.assertEqual(self.migrate(url), [])
+        self.assertEqual(self.shape(url)[2], [x for x in self.names if x[:3] <= "012"])
+        self.assertEqual(self.migrate(url), ["013_area_town.sql"])
 
     def test_warn_pending(self):
         url = self.new_db()
         self.run_sql(url, [self.text_of(x) for x in self.names if x[:3] <= "011"])
         with self.assertLogs("allergy_log.db_init", "WARNING") as logs:
-            self.assertEqual(self.db_init.warn_pending(url), ["012_dust.sql"])
+            self.assertEqual(self.db_init.warn_pending(url), ["012_dust.sql", "013_area_town.sql"])
         self.assertIn("012_dust.sql", logs.output[0])
         self.migrate(url)
         self.assertEqual(self.db_init.warn_pending(url), [])

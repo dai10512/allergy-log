@@ -39,6 +39,26 @@ class RecordPlaceTest(unittest.TestCase):
         up.assert_called_once_with("conn", code="13209", name="東京都町田市", latitude=35.546, longitude=139.438)
         ua.assert_not_called()
 
+    def test_town_is_a_place_of_its_own(self):
+        """「名護市屋部」は、名護市とは別の場所として入る（記録に地名が残る）。"""
+        yabu = Area(12, "沖縄県名護市屋部", 26.609, 127.95)
+        with mock.patch("allergy_log.repository.area_by_code", return_value=None) as by_code, \
+             mock.patch("allergy_log.repository.upsert_area", return_value=yabu) as up:
+            self.assertEqual(record.record_place("conn", 2, CFG, "名護市屋部", coordinates=lambda p: (26.609, 127.95)),
+                             (yabu, (26.609, 127.95)))
+        by_code.assert_called_once_with("conn", "47209:屋部")
+        up.assert_called_once_with("conn", code="47209:屋部", name="沖縄県名護市屋部", latitude=26.609, longitude=127.95)
+
+    def test_unknown_town_writes_nothing(self):
+        answer = [{"geometry": {"coordinates": [127.978, 26.592]}, "properties": {"title": "沖縄県名護市"}}]
+        with mock.patch("allergy_log.repository.area_by_code", return_value=None), \
+             mock.patch("allergy_log.repository.upsert_area") as up:
+            with self.assertRaises(record.areas.AreaError) as cm:
+                record.record_place("conn", 2, CFG, "名護市藪",
+                                    coordinates=lambda p: record.areas.pick_coordinates(p, answer))
+        self.assertEqual(cm.exception.candidates, ["沖縄県名護市"])
+        up.assert_not_called()
+
     def test_known_place_skips_lookup(self):
         coords = mock.Mock()
         with mock.patch("allergy_log.repository.area_by_code", return_value=MACHIDA), \

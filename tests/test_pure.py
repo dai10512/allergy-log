@@ -244,7 +244,7 @@ class DustMigrationTest(unittest.TestCase):
 
     def test_dust_columns_and_view(self):
         from allergy_log.db_init import INIT_DIR, init_files
-        self.assertEqual(init_files()[-1].name, "012_dust.sql")
+        self.assertIn("012_dust.sql", [f.name for f in init_files()])
         sql = (INIT_DIR / "012_dust.sql").read_text()
         for col in ("weather_snapshots ADD COLUMN IF NOT EXISTS dust", "hourly_weather    ADD COLUMN IF NOT EXISTS dust",
                     "ADD COLUMN IF NOT EXISTS dust_mean", "ADD COLUMN IF NOT EXISTS at7_dust"):

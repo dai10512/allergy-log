@@ -50,6 +50,16 @@ class DoSetHomeAreaTest(unittest.TestCase):
         self.assertEqual(self.run_set(True, collect), {"home_area": KOHOKU.name})
         collect.assert_not_called()
 
+    def test_town(self):
+        self.upsert_area.return_value = Area(12, "沖縄県名護市屋部", 26.609, 127.95)
+        with mock.patch("allergy_log.repository.has_weather_days", return_value=True):
+            out = mcp_server.do_set_home_area(self.conn, CFG, user_id=2, name="名護市字屋部",
+                                              coordinates=lambda p: (26.609, 127.95), collect=mock.Mock())
+        self.assertEqual(out, {"home_area": "沖縄県名護市屋部"})
+        self.upsert_area.assert_called_once_with(self.conn, code="47209:屋部", name="沖縄県名護市屋部",
+                                                 latitude=26.609, longitude=127.95)
+        self.set_user_area.assert_called_once_with(self.conn, 2, 12)
+
     def test_weather_failure_keeps_registration(self):
         out = self.run_set(False, mock.Mock(side_effect=OSError("http://x?latitude=35.5")))
         self.assertEqual(out, {"home_area": KOHOKU.name, "weather_error": "OSError"})  # 座標入りの文は返さない

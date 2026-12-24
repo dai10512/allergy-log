@@ -124,7 +124,7 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, note: str | None =
               coordinates=areas.coordinates) -> dict[str, Any]:
     """入力を確かめて、user_id の人の分として1件記録し、保存した内容と天気の要約を返す。
 
-    place は答えた場所の市区町村（省略すると住まい）。天気はその場所と記録の時刻で取る。
+    place は答えた場所（市区町村か、その中の地名まで。省略すると住まい）。天気はその場所と記録の時刻で取る。
     place が決まらなければ areas.AreaError（候補つき）で、何も書き込まない。
     """
     cleaned = clean_items(items)
@@ -166,7 +166,7 @@ def do_record(conn, cfg: Config, *, user_id: int, items: Any, note: str | None =
     return out
 
 
-NO_AREA_HINT = "住まいの市区町村が未登録なので、天気は保存していない。ユーザーに市区町村を聞いて set_home_area で登録する"
+NO_AREA_HINT = "住まいが未登録なので、天気は保存していない。ユーザーに市区町村を聞いて（地名まで話したらそれも）set_home_area で登録する"
 
 
 def _stderr(*args) -> None:
@@ -178,15 +178,15 @@ HISTORY_CHECK_DAYS = RECENT_DAYS - 2
 
 def do_set_home_area(conn, cfg: Config, *, user_id: int, name: str,
                      coordinates=areas.coordinates, collect=collect_daily_weather) -> dict[str, Any]:
-    """user_id の人の住まいを、市区町村（政令市は区）で登録する。決まらなければ areas.AreaError（候補つき）。
+    """user_id の人の住まいを、市区町村（政令市は区）か、その中の地名までで登録する。決まらなければ areas.AreaError（候補つき）。
 
     過去の天気（直近92日）がまだそろっていない地域なら、その場で取る。取れなくても登録は残す
     （毎日の取得は直近3日だけなので、過去の分は set_home_area をもう一度呼ぶと取り直す）。
-    座標は返さない（市区町村の名前だけ）。
+    座標は返さない（場所の名前だけ）。
     """
-    m = areas.resolve(name)
-    lat, lon = coordinates(m)
-    area = repository.upsert_area(conn, code=m.code, name=m.full_name, latitude=lat, longitude=lon)
+    found = areas.resolve(name)
+    lat, lon = coordinates(found)
+    area = repository.upsert_area(conn, code=found.code, name=found.full_name, latitude=lat, longitude=lon)
     repository.set_user_area(conn, user_id, area.id)
     conn.commit()
     out: dict[str, Any] = {"home_area": area.name}
@@ -451,7 +451,7 @@ def _db_error(e: psycopg.Error) -> ToolError:
 INSTRUCTIONS = ("アレルギーなどの体調の不調を記録し、その時点の天気（気温・湿度・風・PM2.5・黄砂）と並べて見るための道具。"
                 "ユーザーが症状を話したら record_symptom で記録する。症状名は list_symptoms の既存の名前にそろえる。"
                 "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。"
-                "天気は、答えた場所（record_symptom の place。出先なら那覇市など）と時刻で取り、場所の話がなければ住まいの市区町村で取る。"
+                "天気は、答えた場所（record_symptom の place。出先なら那覇市・名護市屋部など）と時刻で取り、場所の話がなければ住まいで取る。"
                 "ユーザーが住まいを話したら（引っ越しも）set_home_area で登録する。"
                 "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。"
                 "自分の記録をすべて見たい・取っておきたいと言われたら export_my_records、"
@@ -460,10 +460,12 @@ INSTRUCTIONS = ("アレルギーなどの体調の不調を記録し、その時
 # 退会の道具を載せるとき（HTTP）だけ足す
 DELETE_ACCOUNT_INSTRUCTIONS = "退会したい（アカウントごと消したい）とはっきり言われたときだけ delete_my_account を使う。"
 
-SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいの市区町村を登録する（引っ越したら登録し直す）。天気は、この市区町村の役所の位置で取る。
+SET_HOME_AREA_DESCRIPTION = """ユーザーの住まいを登録する（引っ越したら登録し直す）。市区町村だけでも、その中の地名（町・字・丁目）まででもよい。天気は、市区町村だけなら役所の位置、地名まであればその地名の位置で取る。
 
-- name は市区町村（政令市は区）の名前。例：「港北区」「横浜市港北区」「町田市」「東京都府中市」
-- 町名・番地・駅名は渡さない。ユーザーが細かい住所を話しても、市区町村まででよい（細かい住所は預からない）
+- name は市区町村（政令市は区）から始まる名前。例：「港北区」「横浜市港北区」「町田市」「東京都府中市」。ユーザーが町・字の地名まで話したら、続けて渡す。例：「名護市屋部」「横浜市港北区日吉一丁目」
+- ユーザーが市区町村しか話さなければ、地名は聞かなくてよい（天気の値はほとんど変わらない）
+- 番地・建物・施設・駅の名前は渡さない。ユーザーが番地まで話しても、地名までにする（番地は預からない）
+- 地名が見つからないとき（漢字の違い・施設の名前など）は、近い候補つきのエラーになり、登録は変わらない。音声入力では漢字が違うことが多いので、正しい地名の見当がつけば、ユーザーに確かめて呼び直す
 - 同じ名前が複数あるとき（府中市・港区など）や、政令市の名前だけ（「横浜市」）のときは、候補つきのエラーになる。候補からユーザーに選んでもらい、その名前で呼び直す
 - 過去の天気がまだない地域なら、直近92日の天気もその場で取る（weather_days_saved）
 - weather_error が返ったら、登録は済んでいるが過去の天気は取れていない。少し待って同じ名前でもう一度呼ぶと取り直す
@@ -481,10 +483,10 @@ RECORD_DESCRIPTION = """\
 - 段階は言葉から読み取る。ユーザーが数字で言っても（例：「目は2」「鼻は1」）、その数字を段階にしない。ユーザーは「1=問題なし・2=ちょっと悪い」のように、この道具とは違う数え方で話すことがある。数字に言葉が添えてあれば言葉で決める。言葉がなく数字だけなら、記録する前に「なし・少しある・つらいのどれか」を確かめる
 - 症状名は、先に list_symptoms で既存の名前を見て、意味が同じならその名前を使う（例：「目がかゆい」→ 既存の「目のかゆみ」）。新しい症状だけ新しい名前にする
 - 薬を使ったか、薬の前か後かは、ユーザーに聞かない。ユーザーが自分から薬を使ったと話したら、その薬が効いていそうな症状（点鼻薬なら鼻、目薬なら目など）は null にし、ほかの症状だけ段階を記録する
-- place：答えた場所の市区町村（政令市は区）。例：「那覇市」「横浜市港北区」。住まい以外にいると分かるときだけ渡し、住まいにいる・場所の話がないなら省略する（住まいになる）。町名・駅名・施設名は渡さず市区町村までにする。同じ名前が複数ある・政令市の名前だけのときは候補つきのエラーで何も記録されないので、ユーザーに選んでもらって呼び直す
+- place：答えた場所。市区町村（政令市は区）から始まる名前で、ユーザーが町・字の地名まで話したら続けて渡す。例：「那覇市」「横浜市港北区」「名護市屋部」。住まい以外にいると分かるときだけ渡し、住まいにいる・場所の話がないなら省略する（住まいになる）。番地・駅名・施設名は渡さない。同じ名前が複数ある・政令市の名前だけ・地名が見つからないときは候補つきのエラーで何も記録されないので、ユーザーに選んでもらって呼び直す
 - recorded_at：「30分前」「今朝8時ごろ」など過去の話なら、その時刻を ISO 8601（例：2026-12-17T08:00、時差なしは日本時間）で渡す。今なら省略する。未来や1年より前は記録できない
 - 症状や段階があいまいなときだけ、記録する前にユーザーに確かめる（段階が数字だけのときは、上のとおり必ず確かめる）。はっきりしていれば確かめずに記録してよい
-- 天気は、その場所（place。省略なら住まい）の役所の位置と、記録の時刻で取る
+- 天気は、その場所（place。省略なら住まい）の位置（市区町村だけなら役所、地名まであればその地名）と、記録の時刻で取る
 - 戻り値：保存した id・時刻・段階・場所（place）と、天気の要約（取れなかったときは weather_error。症状は保存済み）"""
 
 
@@ -497,7 +499,7 @@ def record_symptom_tool(
     recorded_at: Annotated[str | None, Field(
         description="症状が出た時刻（ISO 8601。時差なしは日本時間）。省略すると今")] = None,
     place: Annotated[str | None, Field(
-        description="答えた場所の市区町村（政令市は区）。例: 那覇市。省略すると住まい", max_length=areas.MAX_QUERY)] = None,
+        description="答えた場所。市区町村（政令市は区）か、その中の地名まで。例: 那覇市・名護市屋部。省略すると住まい", max_length=areas.MAX_QUERY)] = None,
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
@@ -507,7 +509,7 @@ def record_symptom_tool(
         raise ToolError(_area_message(e)) from None
     except (OSError, LookupError, json.JSONDecodeError):  # 住所検索に繋がらない・応答が壊れている・座標が見つからない
         # JSONDecodeError は ValueError の仲間なので、ValueError より先に捕まえる
-        raise ToolError("場所の市区町村の位置を取れませんでした。少し待ってからもう一度試すか、place を省いて記録する") from None
+        raise ToolError("場所の位置を取れませんでした。少し待ってからもう一度試すか、place を省いて記録する") from None
     except ValueError as e:
         raise ToolError(str(e)) from None
     except psycopg.Error as e:
@@ -528,7 +530,7 @@ def _area_message(e: areas.AreaError) -> str:
 
 
 def set_home_area(
-    name: Annotated[str, Field(description="市区町村（政令市は区）の名前。例: 横浜市港北区・町田市・東京都府中市", max_length=areas.MAX_QUERY)],
+    name: Annotated[str, Field(description="市区町村（政令市は区）か、その中の地名までの名前。例: 横浜市港北区・町田市・東京都府中市・名護市屋部", max_length=areas.MAX_QUERY)],
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
@@ -536,7 +538,7 @@ def set_home_area(
     except areas.AreaError as e:
         raise ToolError(_area_message(e)) from None
     except (OSError, LookupError, json.JSONDecodeError):  # 住所検索に繋がらない・応答が壊れている・座標が見つからない
-        raise ToolError("市区町村の位置を取れませんでした。少し待ってから、もう一度試す") from None
+        raise ToolError("住まいの位置を取れませんでした。少し待ってから、もう一度試す") from None
     except psycopg.Error as e:
         raise _db_error(e) from None
 
@@ -546,7 +548,7 @@ GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ご�
                            "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5・黄砂・花粉 など）を分析したり、最近の様子をまとめたりするときに使う。"
                            "forecast に入っている値は予報で、あとで確定値に置き換わる。"
                            "日ごとの天気は住まいの分。最近の記録の place は答えた場所で、その天気はその場所で取ったもの。"
-                           "home_area は天気を取っている住まいの市区町村（null なら未登録）。"
+                           "home_area は天気を取っている住まい（市区町村か、その中の地名まで。null なら未登録）。"
                            "花粉の値をユーザーに見せるときは pollen_source（出典）も添える。")
 
 
@@ -701,7 +703,7 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
                     description=("これまでに記録した症状名を、よく使う順に返す。record_symptom の前に呼び、"
                                  "同じ症状を同じ名前で記録する（表記ゆれで別の症状にしない）ために使う。"),
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
-    server.add_tool(set_home_area, title="住まいの市区町村を登録する", description=SET_HOME_AREA_DESCRIPTION,
+    server.add_tool(set_home_area, title="住まいを登録する", description=SET_HOME_AREA_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True,
                                                 openWorldHint=True))
     server.add_tool(get_records, title="天気と症状の記録を見る", description=GET_RECORDS_DESCRIPTION,

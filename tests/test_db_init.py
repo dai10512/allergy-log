@@ -86,7 +86,7 @@ class JudgeTest(unittest.TestCase):
 
     def test_partial(self):
         p = judge(NAMES, self.states(set(NAMES[:11]), partial={"012_dust.sql"}))  # 前の 011 で dust だけ消えた
-        self.assertEqual((p.pending, p.problems), (["012_dust.sql"], []))
+        self.assertEqual((p.pending, p.problems), (NAMES[11:], []))
         p = judge(NAMES, self.states(set(NAMES[:4]), partial={"005_users.sql"}))
         self.assertTrue(p.problems)
 
@@ -97,7 +97,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(judge(names, {n: None for n in names}).pending, names)
 
     def test_records(self):
-        p = plan_from_records(NAMES, set(NAMES[:10]) | {"012_dust.sql"})
+        p = plan_from_records(NAMES, set(NAMES) - {"011_symptom_level_enum.sql"})
         self.assertEqual((p.pending, p.problems), (["011_symptom_level_enum.sql"], []))
         self.assertTrue(plan_from_records(NAMES, {NAMES[0], NAMES[2]}).problems)
         self.assertEqual(OUT_OF_ORDER_OK, {"011_symptom_level_enum.sql"})

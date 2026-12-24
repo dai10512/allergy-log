@@ -43,7 +43,7 @@ from .oauth_dcr import DcrSettings
 
 log = logging.getLogger(__name__)
 
-TERMS_VERSION = "2026-12-19"   # 利用規約・プライバシーポリシーの版。中身を変えたら上げる（全員にもう一度同意してもらう）
+TERMS_VERSION = "2026-12-24"   # 利用規約・プライバシーポリシーの版。中身を変えたら上げる（全員にもう一度同意してもらう）
 AUTHORIZE_PATH = "/authorize"
 TOKEN_PATH = "/token"
 TERMS_PATH = "/terms"
@@ -276,7 +276,7 @@ def consent_page(params: Mapping[str, str], error: str | None = None, action: st
 {err}
 {login}<p>アレルギーなどの体調の不調を記録し、天気と並べて見るためのサービスです。はじめに、次のことに同意してください。</p>
 <div class="box"><ul>
-<li>症状の記録（健康に関する情報）と、住まい・記録した場所の市区町村を預かります。</li>
+<li>症状の記録（健康に関する情報）と、住まい・記録した場所（市区町村か、その中の地名まで。番地は預かりません）を預かります。</li>
 <li>記録は、あなたが使う Claude（claude.ai）から読み書きし、このサービスの記録のページでも見られます。Claude に渡った内容は Anthropic の規約に従って扱われます。</li>
 <li>記録のページで「AI に傾向を聞く」を押したときだけ、日ごとの集計を Amazon Bedrock（AWS）の Claude に渡します。</li>
 <li>ログインは Google アカウントだけです。メールアドレスとパスワードの登録はありません。</li>

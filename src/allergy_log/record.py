@@ -74,19 +74,19 @@ def record_place(conn, user_id: int, cfg, place: str | None = None,
                  coordinates=areas.coordinates) -> tuple[repository.Area | None, tuple[float, float] | None]:
     """記録の場所（areas の行）と、天気を取る座標を返す。
 
-    place（答えた場所の市区町村の名前）があればそこ、なければその人の住まい。住まいも未登録なら (None, None)。
-    place が決まらなければ areas.AreaError（候補つき）、位置が取れなければ OSError など（どちらも書き込む前に止まる）。
-    areas にある市区町村はそのまま使う（住所検索をせず、住まいの座標も書き換えない）。
-    新しい市区町村は areas に足すが、コミットは record_symptom がまとめて行う。
+    place（答えた場所の名前。「那覇市」「名護市屋部」）があればそこ、なければその人の住まい。住まいも未登録なら (None, None)。
+    place が決まらない・地名が見つからないなら areas.AreaError（候補つき）、位置が取れなければ OSError など（どちらも書き込む前に止まる）。
+    areas にある場所はそのまま使う（住所検索をせず、住まいの座標も書き換えない）。
+    新しい場所は areas に足すが、コミットは record_symptom がまとめて行う。
     そのため、記録の中身の検査は、これを呼ぶ前に済ませておく。
     """
     place = (place or "").strip()
     if place:
-        m = areas.resolve(place)
-        area = repository.area_by_code(conn, m.code)
+        found = areas.resolve(place)
+        area = repository.area_by_code(conn, found.code)
         if area is None:
-            lat, lon = coordinates(m)
-            area = repository.upsert_area(conn, code=m.code, name=m.full_name, latitude=lat, longitude=lon)
+            lat, lon = coordinates(found)
+            area = repository.upsert_area(conn, code=found.code, name=found.full_name, latitude=lat, longitude=lon)
     else:
         area = repository.user_area(conn, user_id)
     return area, (area.location(cfg.latitude, cfg.longitude) if area else None)
@@ -177,7 +177,7 @@ def main() -> None:
     p.add_argument("--symptoms", help="カンマ区切り。省略時は --items の少しある・つらいもの")
     p.add_argument("--severity", type=int, choices=range(1, 6), help="全体の重さ（任意・旧方式）")
     p.add_argument("--note")
-    p.add_argument("--place", help="答えた場所の市区町村（政令市は区）。省略時は住まい。例: 那覇市")
+    p.add_argument("--place", help="答えた場所（市区町村か、その中の地名まで。政令市は区から）。省略時は住まい。例: 那覇市・名護市屋部")
     p.add_argument("--recorded-at", help="ISO 8601。省略時は今。時差がなければ日本時間。例: 2026-12-17T08:30")
     p.add_argument("--medicine-name")
     p.add_argument("--medicine-taken-at", help="ISO 8601。時差がなければ日本時間")

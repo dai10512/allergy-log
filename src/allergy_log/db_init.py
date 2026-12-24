@@ -64,6 +64,10 @@ def _column_type(rel: str, col: str, typ: str) -> tuple[str, tuple]:
             " AND attnum > 0 AND NOT attisdropped AND atttypid = to_regtype(%s))", (rel, col, typ))
 
 
+def _constraint(rel: str, name: str) -> tuple[str, tuple]:
+    return "EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass(%s) AND conname = %s)", (rel, name)
+
+
 def _function(signature: str) -> tuple[str, tuple]:
     return "to_regprocedure(%s) IS NOT NULL", (signature,)
 
@@ -88,6 +92,7 @@ MARKERS: dict[str, tuple[tuple[str, tuple], ...]] = {
     "012_dust.sql": (_column("weather_snapshots", "dust"), _column("hourly_weather", "dust"),
                      _column("daily_weather", "dust_mean"), _column("daily_weather", "at7_dust"),
                      _column("symptom_with_weather", "dust")),
+    "013_area_town.sql": (_constraint("areas", "areas_code_place_check"),),
 }
 
 # あとの番号が流れたあとに流しても、結果が同じになるファイル。これ以外は、番号の飛びがあれば止める

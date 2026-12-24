@@ -265,9 +265,9 @@ class Handler(BaseHTTPRequestHandler):
                         area, loc = record_place(conn, user_id, self, place)
                     except AreaError as e:
                         if e.candidates:
-                            msg = f"場所が1つに決まりません。候補から選んで入れ直す：{'、'.join(e.candidates)}"
+                            msg = f"場所が決まりません。候補から選んで入れ直す：{'、'.join(e.candidates)}"
                         else:
-                            msg = "場所が見つかりません。市区町村の名前で入れる（例：那覇市）。空なら住まいで記録"
+                            msg = "場所が見つかりません。市区町村か、その中の地名までで入れる（例：那覇市・名護市屋部。番地は入れない）。空なら住まいで記録"
                         return self._json(400, {"error": msg})
                     except (OSError, LookupError, ValueError):  # 住所検索に繋がらない・応答が壊れている
                         conn.rollback()

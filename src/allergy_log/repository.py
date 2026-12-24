@@ -195,13 +195,13 @@ def areas_in_use(conn) -> list[Area]:
 
 
 def area_by_code(conn, code: str) -> Area | None:
-    """市区町村のコードで areas を引く。なければ None。"""
+    """場所のコード（area.Place.code。市区町村は「47209」、地名までは「47209:屋部」）で areas を引く。なければ None。"""
     row = conn.execute("SELECT id, name, latitude, longitude FROM areas WHERE code = %s", (code,)).fetchone()
     return _area(row) if row else None
 
 
 def upsert_area(conn, *, code: str, name: str, latitude: float, longitude: float) -> Area:
-    """市区町村を areas に入れる（あれば名前・座標を新しくする）。"""
+    """場所を areas に入れる（あれば名前・座標を新しくする）。"""
     row = conn.execute(
         """
         INSERT INTO areas (code, name, latitude, longitude) VALUES (%s, %s, %s, %s)

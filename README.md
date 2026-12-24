@@ -1,6 +1,6 @@
 # allergy-log
 
-アレルギー・花粉の症状を記録し、住んでいる地域（市区町村。MCP の `set_home_area` で人ごとに登録する。今までの地点は `.env` の `LOCATION_LAT`・`LOCATION_LON`。git には入れない）の天気・湿度・風・PM2.5・花粉との関係を見て、原因の当たりをつける個人用アプリ。
+アレルギー・花粉の症状を記録し、住んでいる場所（市区町村か、その中の地名まで。MCP の `set_home_area` で人ごとに登録する。今までの地点は `.env` の `LOCATION_LAT`・`LOCATION_LON`。git には入れない）の天気・湿度・風・PM2.5・花粉との関係を見て、原因の当たりをつける個人用アプリ。
 
 ## 起動・停止
 
@@ -52,16 +52,18 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.db_init --migrate   # 流して�
 - `users`：使う人（`id`・`name`・`created_at`）。最初の1人 `owner` を `005_users.sql` が作る。本名・メールは入れない。`cognito_sub`（`006`）：ログインした人（Cognito の sub）。MCP の HTTP は、ここにある人だけを通す
   - **人ごとに分かれるのは症状だけ**：`symptom_logs.user_id`（必須）。`symptom_items`・`weather_snapshots` は記録1件にぶら下がるので、たどれば人ごと。`daily_weather`・`hourly_weather` は地域（`area_id`）ごとで、同じ地域に住む人で共有
   - 画面・CLI・MCP・Lambda は、いつも1人の分だけを読み書きする。どの人かは `.env` の `ALLERGY_LOG_USER_ID`（`users.id`）。書かなければ、`users` が1人だけのときその人（2人以上なら止まる）。今は書かなくてよい
-- `areas`：住まいの地域（`007`）。市区町村（政令市は区）までで、細かい住所は持たない。`code`（全国地方公共団体コード）・`name`（例：神奈川県横浜市港北区）・役所の座標。`users.area_id` が人の住まい（NULL は未登録で、天気を取らない）。`id=1` の「既定の地点（.env）」だけは座標を持たず、`.env` の `LOCATION_LAT`・`LOCATION_LON` で天気を取る（`007` より前からの人と天気）
-  - 登録は MCP の `set_home_area`（claude.ai で「住まいは港北区」と言う）。名前は国土地理院の市区町村の一覧（`src/allergy_log/municipalities.txt`）と照らし、座標は国土地理院の住所検索で引く。同じ名前が2つ以上（府中市・港区など）や、政令市の名前だけ（横浜市）なら、候補を返して聞き返す
-  - 精度：天気（Open-Meteo の日本は気象庁 MSM）の格子が約5km、PM2.5 は約45km なので、市区町村より細かくしても値はほぼ変わらない
+- `areas`：住まい・記録の場所（`007`・`013`）。市区町村（政令市は区）か、その中の地名（町・字・丁目）まで。番地は持たない。`code`（市区町村だけなら全国地方公共団体コードの `47209`、地名までなら `47209:屋部`）・`name`（例：神奈川県横浜市港北区・沖縄県名護市屋部）・座標（市区町村だけなら役所、地名までならその地名の位置）。`users.area_id` が人の住まい（NULL は未登録で、天気を取らない）。`id=1` の「既定の地点（.env）」だけは座標を持たず、`.env` の `LOCATION_LAT`・`LOCATION_LON` で天気を取る（`007` より前からの人と天気）
+  - 登録は MCP の `set_home_area`（claude.ai で「住まいは港北区」「住まいは名護市屋部」と言う）。市区町村の名前は国土地理院の一覧（`src/allergy_log/municipalities.txt`）と照らし、座標は国土地理院の住所検索で引く。同じ名前が2つ以上（府中市・港区など）や、政令市の名前だけ（横浜市）なら、候補を返して聞き返す
+  - 地名は、住所検索の答えが渡した名前とそのまま同じときだけ使う（頭の「字」「大字」は除き、「1丁目」は「一丁目」にそろえる）。住所検索は、見つからない地名を市区町村や手前の町に読み替えて返すので、そのときは記録・登録せず、候補を返して聞き返す。番地が入っていたら、住所検索に送る前に断る
+  - 地名の一覧をリポジトリに持たず住所検索で引くのは、市区町村の座標と同じ仕組みで済み、一覧の更新も要らないため。国土地理院は長期の提供を約束していないので、止まったときの代わりは、デジタル庁のアドレス・ベース・レジストリを考える。その間も、一度使った場所は `areas` にあるので記録できる
+  - 精度：天気（Open-Meteo の日本は気象庁 MSM）の格子が約5km、PM2.5 は約45km なので、地名まで細かくしても天気の値はほぼ変わらない（どこにいたかを記録に残すためのもの）
   - 天気は住まいの地域ごとに1本なので、引っ越して登録し直すと、画面や `get_records` の過去の日も新しい地域の天気と並ぶ（症状の記録時点の天気 `weather_snapshots` はそのまま）
 - `symptom_logs`：症状（`recorded_at`・`symptoms text[]`・`severity 1〜5`・`note`）。任意で `medicine_name`・`medicine_taken_at`
   - `medication_status`（薬の前後）は**もう記録しない**（2026-12-24 にユーザーが決定。聞かれると紛らわしいため）。薬が効いていそうな症状は、段階を値なし（NULL）にする。列と前の記録の値は残してあり、新しい記録は既定の `unknown` になる。前の記録の値は `export_my_records` で見られる
 - `symptom_items`：症状ごとの3段階（`level` は ENUM `symptom_level`：none=なし < mild=少しある < severe=つらい。NULL=値なし（分からない・参考にならない。「なし」とは別物で、集計・グラフ・分析では数えない）。011 を既存の DB に流すには、バックアップのあと、アプリを止めて `db_init --migrate` を流し、それから新しいアプリを動かす（古いアプリは数字を書き、新しいアプリは ENUM を要るので、順を逆にすると記録が失敗する））。1回の記録に、目のかゆみ・鼻づまりなどを1行ずつ。**全体の重さ `severity`（1〜5）は旧方式で任意**。これからは3段階を主に使う
   - 既存の DB には `db/init/002_symptom_items.sql` を1回流す（上の「既存の DB にあとから足すとき」）
   - 記録の例：`PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=つらい,鼻づまり=少しある,くしゃみ=null" --recorded-at 2026-12-17T08:00+09:00`（過去の時刻なら、その時刻の天気を取る）
-  - `area_id`（`008`）：答えた場所（`areas`）。出先なら `--place 町田市` のように市区町村で渡し、省略すると住まい。天気（`weather_snapshots`）は、この場所の役所の位置と記録の時刻で取る
+  - `area_id`（`008`）：答えた場所（`areas`）。出先なら `--place 町田市`・`--place 名護市屋部` のように渡し、省略すると住まい。天気（`weather_snapshots`）は、この場所の位置と記録の時刻で取る
 - `hourly_weather`：1時間ごとの天気（0〜24時をそのまま。雨・湿度・風・気圧・PM2.5 など）。日ごとの集計や「何時から何時まで」の区切りは、ここから後で決め直せる。`daily.py` が日ごとの天気と一緒に貯める。既存の DB には `db/init/004_hourly_weather.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather` の朝7時の値（`at7_*`）：症状は7時半ごろに出ることが多いので、画面の天気は朝7時を基準にする（雨だけ1日の合計）。風力は `beaufort(m/s)` で求める。既存の DB には `db/init/003_daily_at7.sql` を1回流す（上の「既存の DB にあとから足すとき」）
 - `daily_weather`：症状と関係なく、日ごとの天気（雨量・湿度の平均・PM2.5 の平均など）。前日・2日前との比較用
@@ -167,7 +169,7 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `weather.py` | Open-Meteo から気象と PM2.5 を取る（記録した時刻・日ごと・1時間ごと） | 標準ライブラリと `config.py` |
 | `repository.py` | Postgres への接続（タイムゾーンを日本時間に固定）と INSERT / UPSERT。今の人を決める `resolve_user_id`・人ごとの症状名 `known_symptoms` | psycopg |
 | `pollen.py` | Google Pollen API から、その地点の当日の花粉指数を取る（イネ科・樹木・植物ごと。Google の規約で、保存は当日の分だけ） | 標準ライブラリ |
-| `area.py` / `municipalities.txt` | 住まいの市区町村を名前から決め、役所の座標を国土地理院の住所検索で引く | 標準ライブラリ |
+| `area.py` / `municipalities.txt` | 住まい・記録の場所（市区町村か、その中の地名まで）を名前から決め、座標を国土地理院の住所検索で引く | 標準ライブラリ |
 | `record.py` | 上をつなぐ `record_symptom()`、記録の場所と天気の地点 `record_place()` と CLI | `area.py`・`pollen.py`・`repository.py`・`weather.py` |
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
 | `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回）。最後に `refetch.py` で天気のない記録も埋める | `weather.py`・`pollen.py`・`repository.py`・`refetch.py` |
@@ -235,7 +237,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 | `record_symptom` | 症状ごとの段階（`items`：「なし」「少しある」「つらい」、薬が効いていそう・分からないときは null）・メモ・時刻（`recorded_at`、ISO 8601。時差なしは日本時間、省略は今）を1件記録し、その時刻の天気も保存する。保存した id・時刻・段階と天気の要約（取れなければ `weather_error`）を返す |
 | `list_symptoms` | これまでの症状名（よく使う順）。表記ゆれで別の症状にならないよう、記録の前に見る |
 | `get_records` | 直近 `days` 日（7〜365、既定14）の、日ごとの朝7時の天気（天気・気温・湿度・風速・16方位・風力・PM2.5）・1日の雨・症状ごとのいちばん重い段階・予報の印と、最近の記録 |
-| `set_home_area` | 住まいの市区町村を登録する（天気はその役所の位置で取る） |
+| `set_home_area` | 住まい（市区町村か、その中の地名まで）を登録する（天気はその位置で取る） |
 | `export_my_records` | 自分の記録をすべて書き出す（古い順。時刻・場所・段階・メモと、その時の天気。前の記録に薬の前後・薬の名前があれば、それも。座標・花粉・天気の生データは入れない）。`count_only` で件数だけ |
 | `update_record` | 記録1件の段階（丸ごと入れ替え）・メモを直す。時刻・場所は直せない（消して記録し直す） |
 | `delete_record` | 記録1件を消す。`expected_recorded_at` に、その記録の時刻（分まで）を渡したときだけ消す |
