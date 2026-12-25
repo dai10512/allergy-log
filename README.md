@@ -5,6 +5,11 @@
 
 > 記録を見やすくするためのもので、医療の診断や助言ではありません。
 
+| 公開中の入口 | URL |
+|---|---|
+| ブラウザの画面（Google でログイン） | <https://d27om6tbb5akgl.cloudfront.net/app> |
+| claude.ai につなぐ MCP サーバー | `https://d27om6tbb5akgl.cloudfront.net/mcp`（claude.ai の「コネクタを追加」に貼る） |
+
 ## できること
 
 | 場面 | 内容 |
