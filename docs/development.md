@@ -175,11 +175,12 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `record.py` | 上をつなぐ `record_symptom()`、記録の場所と天気の地点 `record_place()` と CLI | `area.py`・`pollen.py`・`repository.py`・`weather.py` |
 | `parse.py` | 話しかけた文を、ローカル LLM（Ollama）で記録の形に読み取る | Ollama（標準ライブラリで呼ぶ） |
 | `daily.py` | 日ごとと1時間ごとの天気を、だれかの住まいになっている地域ごとに `daily_weather`・`hourly_weather` に貯める（1日1回）。最後に `refetch.py` で天気のない記録も埋める | `weather.py`・`pollen.py`・`repository.py`・`refetch.py` |
+| `before.py` | 記録ごとの、申告前24時間の1時間ごとの雨と湿度を、読むときに組み立てる（DB には書かない）。`hourly_weather` にある時刻はそこから、ない時刻（出先・今日の取得のあと）だけ Open-Meteo から取る。長さは `HOURS_BEFORE` | `record.py`・`repository.py`・`weather.py` |
 | `refetch.py` | 記録のときに天気が取れなかった記録を拾い、記録の時刻と場所で取り直す（90日前まで） | `record.py`・`repository.py` |
 | `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |
 | `web.py` / `web.html` | ブラウザで見る記録のページ（`/app`）。Cognito（Google）でログインした本人の、記録の一覧と傾向（下の「ブラウザで見る記録のページ」） | `dashboard.py`・`repository.py`・`signup.py`・`auth.py`・`oauth_dcr.py`・`pollen.py`・`analysis.py`・starlette・psycopg |
 | `demo.py` | 画面の見本用に、作り物の記録・天気・花粉を手元の空の DB に入れる | `repository.py` |
-| `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `record.py`・`dashboard.py`・`repository.py`・`area.py`・`pollen.py`・`daily.py`・`auth.py`・`oauth_dcr.py`・`signup.py`・`account.py`・`web.py`・`analysis.py`・mcp |
+| `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `before.py`・`record.py`・`dashboard.py`・`repository.py`・`area.py`・`pollen.py`・`daily.py`・`auth.py`・`oauth_dcr.py`・`signup.py`・`account.py`・`web.py`・`analysis.py`・mcp |
 | `auth.py` | MCP の HTTP の認証。Cognito が出したアクセストークン（JWT）を確かめ、Cognito まわりの設定（URL の検査 `check_url` を含む）を読む | PyJWT・mcp |
 | `oauth_dcr.py` | claude.ai に URL を貼るだけで繋がるようにする動的クライアント登録（DCR）の窓口と、そのメタデータ | `auth.py`・starlette |
 | `signup.py` | 新しい人の登録と、利用規約・プライバシーポリシーへの同意の画面。`/authorize`・`/token` の中継 | `repository.py`・`oauth_dcr.py`・starlette |
@@ -239,6 +240,7 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 | `record_symptom` | 症状ごとの段階（`items`：「なし」「少しある」「つらい」、薬が効いていそう・分からないときは null）・メモ・時刻（`recorded_at`、ISO 8601。時差なしは日本時間、省略は今）を1件記録し、その時刻の天気も保存する。保存した id・時刻・段階と天気の要約（取れなければ `weather_error`）を返す |
 | `list_symptoms` | これまでの症状名（よく使う順）。表記ゆれで別の症状にならないよう、記録の前に見る |
 | `get_records` | 直近 `days` 日（7〜365、既定14）の、日ごとの朝7時の天気（天気・気温・湿度・風速・16方位・風力・PM2.5）・1日の雨・症状ごとのいちばん重い段階・予報の印と、最近の記録 |
+| `get_weather_before` | 直近 `days` 日（7〜90、既定14）の記録ごとに、申告した時刻からさかのぼった24時間の、1時間ごとの雨量・湿度（申告した場所の分）と、最後に雨が降ってからの時間・雨の合計・症状の段階を返す（`before.py`） |
 | `set_home_area` | 住まい（市区町村か、その中の地名まで）を登録する（天気はその位置で取る） |
 | `export_my_records` | 自分の記録をすべて書き出す（古い順。時刻・場所・段階・メモと、その時の天気。前の記録に薬の前後・薬の名前があれば、それも。座標・花粉・天気の生データは入れない）。`count_only` で件数だけ |
 | `update_record` | 記録1件の段階（丸ごと入れ替え）・メモを直す。時刻・場所は直せない（消して記録し直す） |
