@@ -240,6 +240,28 @@ def user_records(conn, user_id: int) -> list[dict[str, Any]]:
     return [localize_row(r) for r in rows]
 
 
+def records_with_area(conn, user_id: int, since: datetime) -> list[dict[str, Any]]:
+    """since からの、その人の記録（id・recorded_at・levels）と、答えた場所 area（なければ None）。古い順。"""
+    rows = conn.execute(
+        """
+        SELECT v.id, v.recorded_at, v.levels, a.id, a.name, a.latitude, a.longitude
+        FROM symptom_with_weather v LEFT JOIN areas a ON a.id = v.area_id
+        WHERE v.user_id = %s AND v.recorded_at >= %s
+        ORDER BY v.recorded_at, v.id
+        """, (user_id, since)).fetchall()
+    return [localize_row({"id": r[0], "recorded_at": r[1], "levels": r[2],
+                          "area": _area(r[3:]) if r[3] is not None else None}) for r in rows]
+
+
+def hourly_between(conn, area_id: int, start: datetime, end: datetime) -> dict[datetime, dict[str, Any]]:
+    """その地域の、start〜end（両端を含む）の貯めてある1時間ごとの雨量と湿度。ない時刻は入らない。"""
+    return {r[0]: {"precipitation": r[1], "humidity": r[2]} for r in conn.execute(
+        """
+        SELECT time, precipitation, humidity FROM hourly_weather
+        WHERE area_id = %s AND time BETWEEN %s AND %s
+        """, (area_id, start, end)).fetchall()}
+
+
 def count_user_records(conn, user_id: int) -> int:
     return conn.execute("SELECT count(*) FROM symptom_logs WHERE user_id = %s", (user_id,)).fetchone()[0]
 

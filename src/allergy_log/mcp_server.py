@@ -40,7 +40,7 @@ from starlette.responses import PlainTextResponse
 from . import area as areas
 from . import pollen, repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
-from . import account, analysis, db_init, oauth_dcr, signup, web
+from . import account, analysis, before, db_init, oauth_dcr, signup, web
 from .oauth_dcr import DcrSettings, parse_dcr_settings
 from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
@@ -451,6 +451,7 @@ def _db_error(e: psycopg.Error) -> ToolError:
 INSTRUCTIONS = ("アレルギーなどの体調の不調を記録し、その時点の天気（気温・湿度・風・PM2.5・黄砂）と並べて見るための道具。"
                 "ユーザーが症状を話したら record_symptom で記録する。症状名は list_symptoms の既存の名前にそろえる。"
                 "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。"
+                "雨がやんで何時間後か、申告の前の雨や湿度の流れは get_weather_before で見る。"
                 "天気は、答えた場所（record_symptom の place。出先なら那覇市・名護市屋部など）と時刻で取り、場所の話がなければ住まいで取る。"
                 "ユーザーが住まいを話したら（引っ越しも）set_home_area で登録する。"
                 "未登録だと天気が入らない（record_symptom の hint・get_records の home_area が null で分かる）。"
@@ -558,6 +559,24 @@ def get_records(
     try:
         with _connect() as conn:
             return records(conn, _user_id(conn), days)
+    except psycopg.Error as e:
+        raise _db_error(e) from None
+
+
+GET_WEATHER_BEFORE_DESCRIPTION = (
+    f"直近 days 日（{before.MIN_DAYS}〜{before.MAX_DAYS}、既定14）の記録ごとに、申告した時刻からさかのぼった {before.HOURS_BEFORE} 時間の、1時間ごとの雨量と湿度を返す（申告した場所の分）。"
+    "最後に雨が降ってから申告までの時間（hours_since_rain）・雨の合計（rain_total_mm）・症状ごとの段階も入る。"
+    "「雨がやんで何時間後につらいか」「申告の前に湿度が上がっていたか」のように、申告の前の天気の流れと症状の関係を見るときに使う。"
+    "日ごとの天気・花粉・PM2.5 は get_records で見る。"
+    "weather_error のある記録は、天気の一部か全部が取れていない。少し待って呼び直すと取れることがある。")
+
+
+def get_weather_before(
+    days: Annotated[int, Field(description=f"さかのぼる日数（{before.MIN_DAYS}〜{before.MAX_DAYS}。範囲外は端にそろえる）")] = 14,
+) -> dict[str, Any]:
+    try:
+        with _connect() as conn:
+            return before.weather_before(conn, _cfg(), user_id=_user_id(conn), days=days)
     except psycopg.Error as e:
         raise _db_error(e) from None
 
@@ -687,7 +706,7 @@ def _no_decode(token: str):
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None,
                   dcr: DcrSettings | None = None, delete_login: Callable[[str], None] | None = None,
                   page_routes: list | None = None) -> MCPServer:
-    """道具8つ（退会の道具を載せると9つ）を載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
+    """道具9つ（退会の道具を載せると10）を載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
 
     delete_login（Cognito のユーザーを消す関数。account.cognito_deleter）を渡すと、退会の道具 delete_my_account も載せる。
 
@@ -708,6 +727,8 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
                                                 openWorldHint=True))
     server.add_tool(get_records, title="天気と症状の記録を見る", description=GET_RECORDS_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    server.add_tool(get_weather_before, title="申告の前の1時間ごとの天気を見る", description=GET_WEATHER_BEFORE_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
     server.add_tool(update_record, title="記録を1件直す", description=UPDATE_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
                                                 openWorldHint=False))

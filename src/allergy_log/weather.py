@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from .config import TZ
@@ -36,10 +36,10 @@ def weather_text(code: int | None) -> str | None:
     return WEATHER_TEXT.get(code, f"不明（{code}）")
 
 
-def _get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+def _get_json(url: str, params: dict[str, Any], timeout: float = TIMEOUT_SEC) -> dict[str, Any]:
     full = f"{url}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(full, headers={"User-Agent": "allergy-log"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_SEC) as res:
+    with urllib.request.urlopen(req, timeout=timeout) as res:
         return json.load(res)
 
 
@@ -94,6 +94,18 @@ def fetch_hourly(latitude: float, longitude: float, past_days: int = 3) -> list[
             "dust": a["dust"][j] if j is not None and "dust" in a else None,
         })
     return rows
+
+
+def fetch_hours(latitude: float, longitude: float, start: date, end: date,
+                timeout: float = TIMEOUT_SEC) -> dict[datetime, dict[str, Any]]:
+    """start〜end（日付・両端を含む。92日前まで）の、1時間ごとの雨量と湿度。{正時: {"precipitation", "humidity"}}。"""
+    h = _get_json(FORECAST_URL, {
+        "latitude": latitude, "longitude": longitude, "timezone": "Asia/Tokyo",
+        "start_date": start.isoformat(), "end_date": end.isoformat(),
+        "hourly": "precipitation,relative_humidity_2m",
+    }, timeout=timeout)["hourly"]
+    return {datetime.fromisoformat(t).replace(tzinfo=TZ): {"precipitation": rain, "humidity": humidity}
+            for t, rain, humidity in zip(h["time"], h["precipitation"], h["relative_humidity_2m"])}
 
 
 def daily_mean(hourly: dict[str, Any], key: str) -> dict[str, float]:
