@@ -16,7 +16,7 @@ cognito_client_ids   = "xxxxxxxxxxxxxxxxxxxxxxxxxx"
 # pollen_api_key_secret_arn = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:allergy-log/google-pollen-api-key-AbCdEf"
 
 # /app の「AI に傾向を聞く」で使う Bedrock のモデル。空なら分析を出さない（README の「傾向の分析（Bedrock）」）
-# bedrock_model_id = "jp.anthropic.claude-haiku-5-5"
+# bedrock_model_id = "jp.anthropic.claude-sonnet-5-5"
 # bedrock_region   = "ap-northeast-1"
 # 「AI に傾向を聞く」の1日の上限（アプリ側）。省略すると 1人 20回・全員で 100回
 # bedrock_max_per_user_per_day = 20

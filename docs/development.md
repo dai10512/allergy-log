@@ -395,7 +395,7 @@ DATABASE_URL=postgresql://...@127.0.0.1:5432/... PYTHONPATH=src .venv/bin/python
 
 ### 傾向の分析（Bedrock。`src/allergy_log/analysis.py`）
 
-`/app` の傾向の下の「AI にまとめて読み取ってもらう」の「傾向を聞く」を押すと、その期間の記録を Amazon Bedrock の Claude Haiku（`jp.anthropic.claude-haiku-5-5`。bedrock-runtime。処理は東京・大阪の中だけ）が読み取り、400字くらいで返す。
+`/app` の傾向の下の「AI にまとめて読み取ってもらう」の「傾向を聞く」を押すと、その期間の記録を Amazon Bedrock の Claude Sonnet（`jp.anthropic.claude-sonnet-5-5`。bedrock-runtime。処理は東京・大阪の中だけ）が読み取り、400字くらいで返す。
 
 - 渡すのは日ごとの集計だけ（日付・症状ごとの段階・朝7時の天気・雨・花粉）。メモ・薬・場所・記録の id は渡さない。症状名は自由入力なので、30字を超えるものは渡さない
 - 頼んだ中身と答えはログに出さない（出すのは stop_reason とトークンの数だけ）
@@ -405,13 +405,13 @@ DATABASE_URL=postgresql://...@127.0.0.1:5432/... PYTHONPATH=src .venv/bin/python
 
 | 名前 | 例 | 中身 |
 |---|---|---|
-| `BEDROCK_MODEL_ID` | `jp.anthropic.claude-haiku-5-5` | 空なら分析を出さない（ボタンも出ない） |
+| `BEDROCK_MODEL_ID` | `jp.anthropic.claude-sonnet-5-5` | 空なら分析を出さない（ボタンも出ない） |
 | `BEDROCK_REGION` | `ap-northeast-1` | 省くと `AWS_REGION`、それもなければ `ap-northeast-1`（Terraform からは常に `bedrock_region` が入る） |
 
 使い始める手順（どれも AWS の変更なので、実行の前に確かめる）:
 
-1. Bedrock のコンソールで、ap-northeast-1 の Claude Haiku 5.5 を使えるようにする（モデルアクセス）
-2. `infra/app/terraform.tfvars` に `bedrock_model_id = "jp.anthropic.claude-haiku-5-5"` を入れて `terraform apply`（IAM の許可と環境変数）
+1. Bedrock のコンソールで、ap-northeast-1 の Claude Sonnet 5.5 を使えるようにする（モデルアクセス）
+2. `infra/app/terraform.tfvars` に `bedrock_model_id = "jp.anthropic.claude-sonnet-5-5"` を入れて `terraform apply`（IAM の許可と環境変数）
 3. イメージを作り直して配置する（`anthropic[bedrock]` を足したため）
 
 ## Lambda への移行の考え方

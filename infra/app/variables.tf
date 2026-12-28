@@ -134,7 +134,7 @@ variable "pollen_api_key_secret_arn" {
 }
 
 variable "bedrock_model_id" {
-  description = "/app の「AI に傾向を聞く」で使う Bedrock のモデル（例：jp.anthropic.claude-haiku-5-5。日本の中だけで動かす推論プロファイルの ID）。空なら分析を出さず、IAM の許可も作らない。使う前に、Bedrock のコンソールでモデルを使えるようにしておく"
+  description = "/app の「AI に傾向を聞く」で使う Bedrock のモデル（例：jp.anthropic.claude-sonnet-5-5。日本の中だけで動かす推論プロファイルの ID）。空なら分析を出さず、IAM の許可も作らない。使う前に、Bedrock のコンソールでモデルを使えるようにしておく"
   type        = string
   default     = ""
 
@@ -202,7 +202,7 @@ variable "budget_bedrock_monthly_usd" {
 variable "budget_bedrock_services" {
   description = "Bedrock の予算で数える、請求の Service の名前（Cost Explorer の「サービス」の値と完全に同じにする）。Anthropic のモデルは「<モデル名> (Amazon Bedrock Edition)」の名前で請求されることがある。請求に出た名前を Cost Explorer で見て合わせる"
   type        = list(string)
-  default     = ["Amazon Bedrock", "Claude Haiku 5.5 (Amazon Bedrock Edition)"]
+  default     = ["Amazon Bedrock", "Claude Sonnet 5.5 (Amazon Bedrock Edition)", "Claude Haiku 5.5 (Amazon Bedrock Edition)"]
 }
 
 variable "alarm_alb_5xx_threshold" {
