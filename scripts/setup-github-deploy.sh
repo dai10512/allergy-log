@@ -1,7 +1,7 @@
 #!/bin/sh
 # 自動の配信（.github/workflows/deploy.yml）の、最初の1回だけの準備。Mac で、リポジトリの根から打つ：
 #
-#   sh scripts/setup-github-deploy.sh
+#   AWS_PROFILE=<プロファイル> sh scripts/setup-github-deploy.sh
 #
 # すること：AWS にログイン → GitHub 用の IAM ロールを作る → その ARN を GitHub の変数に入れる → 今の main を本番に出す
 # 何度打っても同じ結果になる。長く使う AWS の鍵は作らない。
@@ -13,12 +13,8 @@ name=allergy-log
 stack=$name-github-deploy
 issuer=token.actions.githubusercontent.com
 
-# プロファイルとリージョンは infra/app/terraform.tfvars から読む（環境変数があれば、そちら）
-tfvar() {
-  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" infra/app/terraform.tfvars
-}
-AWS_PROFILE=${AWS_PROFILE:-$(tfvar aws_profile)}
-AWS_REGION=${AWS_REGION:-$(tfvar aws_region)}
+: "${AWS_PROFILE:?AWS_PROFILE を入れてください}"
+AWS_REGION=${AWS_REGION:-ap-northeast-1}
 export AWS_PROFILE AWS_REGION
 export AWS_PAGER=""
 

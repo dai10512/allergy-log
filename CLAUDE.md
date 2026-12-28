@@ -9,5 +9,6 @@
 
 ## 引き続き確かめること
 
-- AWS への変更（`terraform apply`、リソースやアカウントの作成）は、実行の前に確かめる
-- `.env`・`terraform.tfvars`・tfstate はコミットしない
+- AWS への変更（手で打つ `terraform apply`、リソースやアカウントの作成）は、実行の前に確かめる
+- `infra/app` は、`main` に push すると自動で `terraform apply` される（2026-12-28 にユーザーが決定。消す・作り直すものがあれば止まる）
+- `.env`・`terraform.tfvars`・`private.auto.tfvars`・tfstate はコミットしない

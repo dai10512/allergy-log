@@ -24,6 +24,7 @@ service-account*.json
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+!infra/app/production.auto.tfvars
 crash.log
 tfplan
 *.tfplan

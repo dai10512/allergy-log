@@ -1,6 +1,5 @@
-# 写して terraform.tfvars にし、値を入れる（terraform.tfvars は git に入れない）
-aws_region  = "ap-northeast-1"
-aws_profile = "your-profile"
+# 公開しない値。写して private.auto.tfvars にし、値を入れる（git に入れない。本番の正本は S3）
+# 公開してよい設定（リージョン・モデルなど）は production.auto.tfvars に書く。AWS のプロファイルは環境変数 AWS_PROFILE で渡す
 
 # 初めて作るときだけ入れる（ECR に push したイメージのタグ）。作り終えたら消す（README の「本番に出す」）
 # initial_image_tag = "abc1234"
@@ -15,9 +14,8 @@ cognito_client_ids   = "xxxxxxxxxxxxxxxxxxxxxxxxxx"
 # 花粉（Google Pollen API）の鍵を入れた Secrets Manager の秘密の ARN。空なら花粉を取らない（README の「花粉」）
 # pollen_api_key_secret_arn = "arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:allergy-log/google-pollen-api-key-AbCdEf"
 
-# /app の「AI に傾向を聞く」で使う Bedrock のモデル。空なら分析を出さない（README の「傾向の分析（Bedrock）」）
-# bedrock_model_id = "jp.anthropic.claude-sonnet-5-5"
-# bedrock_region   = "ap-northeast-1"
+# 以下のうち、公開してよいものは production.auto.tfvars に書く
+# bedrock_region = "ap-northeast-1"
 # 「AI に傾向を聞く」の1日の上限（アプリ側）。省略すると 1人 20回・全員で 100回
 # bedrock_max_per_user_per_day = 20
 # bedrock_max_total_per_day    = 100

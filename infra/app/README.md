@@ -21,8 +21,8 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 ## 手順（✅ は AWS に変更が出る。実行の前に確かめる）
 
 1. ✅ `infra/cognito/` を apply し、`terraform output` の値を控える
-2. `cp terraform.tfvars.example terraform.tfvars` で値を入れる（`initial_image_tag` は、これから push するタグ。初めて作るときだけ入れる）
-3. `terraform init` → `terraform validate` → `terraform plan`
+2. `cp private.auto.tfvars.example private.auto.tfvars` で値を入れ、`export AWS_PROFILE=<プロファイル>` を打つ（`initial_image_tag` は、これから push するタグ。初めて作るときだけ入れる）
+3. `terraform init -backend-config="bucket=<台帳の S3>"`（S3 は `infra/github-terraform.yaml`。まだなければ先に作る） → `terraform validate` → `terraform plan`
 4. ✅ ECR だけ先に作る：`terraform apply -target=aws_ecr_repository.this -target=aws_ecr_lifecycle_policy.this`
 5. ✅ イメージを作って push する（リポジトリの根から）
    ```
@@ -30,14 +30,14 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
    docker build --platform linux/arm64 -t <ecr_repository_url>:<initial_image_tag> .
    docker push <ecr_repository_url>:<initial_image_tag>
    ```
-6. ✅ `terraform apply`（RDS は作るのに10分ほどかかる）。終わったら、`terraform.tfvars` の `initial_image_tag` を消す（下の「本番に出す」）
+6. ✅ `terraform apply`（RDS は作るのに10分ほどかかる）。終わったら、`private.auto.tfvars` の `initial_image_tag` を消す（下の「本番に出す」）
 7. ✅ 表を作る（`job` のタスクの命令を差し替えて動かす。新しい DB でも、出すたびの `--migrate` と同じ命令でよい）
    ```
    aws ecs run-task --cluster <cluster_name> --task-definition <job_task_definition> --launch-type FARGATE \
      --network-configuration "<run_task_network>" \
      --overrides '{"containerOverrides":[{"name":"job","command":["python","-m","allergy_log.db_init","--migrate"]}]}'
    ```
-8. claude.ai のカスタムコネクタに `mcp_url` を入れ、Google でログインする。`terraform.tfvars` に `cognito_public_client_id`・`cognito_login_domain`（`infra/cognito` の output の `cognito_public_client_id`・`login_domain`）を入れていれば URL だけで繋がる。入れていなければ、「詳細設定」に Cognito のクライアント ID とシークレット（`terraform output -raw client_secret`）も入れる
+8. claude.ai のカスタムコネクタに `mcp_url` を入れ、Google でログインする。`private.auto.tfvars` に `cognito_public_client_id`・`cognito_login_domain`（`infra/cognito` の output の `cognito_public_client_id`・`login_domain`）を入れていれば URL だけで繋がる。入れていなければ、「詳細設定」に Cognito のクライアント ID とシークレット（`terraform output -raw client_secret`）も入れる
 9. ✅ 自分の Cognito の `sub` を owner に結び付ける（7 の命令を `["python","-m","allergy_log.db_init","--cognito-sub","<sub>"]` にする）
 10. claude.ai で住まいを登録する（例：「住まいは〇〇区」）。過去92日の天気もこのとき取る
 
@@ -45,7 +45,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 
 ### 本番に出す（main にマージしたら自動）
 
-`main` にマージすると、GitHub Actions（`.github/workflows/deploy.yml`）が、テストのあとに本番へ出す。手で打つものはない。
+`main` にマージすると、GitHub Actions（`.github/workflows/deploy.yml`）が、テストのあとに本番へ出す。AWS の設定（`infra/app`）も、アプリより先に自動で反映する。手で打つものはない。
 プルリクエストではテスト・Terraform の確かめ・ARM のイメージ作りだけが動く。
 
 順番（`scripts/deploy_ecs.py`）。どこかで失敗したら、その先へは進まない：
@@ -65,7 +65,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 #### 最初の1回だけ（Mac で）
 
 ```
-sh scripts/setup-github-deploy.sh
+AWS_PROFILE=<プロファイル> sh scripts/setup-github-deploy.sh
 ```
 
 AWS にログインし、GitHub 用の IAM ロール（`infra/github-deploy-role.yaml`。CloudFormation）を作り、ARN を GitHub の変数 `AWS_ROLE_ARN` に入れて、今の `main` を出す。何度打ってもよい。
@@ -78,7 +78,21 @@ AWS にログインし、GitHub 用の IAM ロール（`infra/github-deploy-role
 #### Terraform との分担
 
 版（イメージ）は配信が、それ以外の設定（環境変数・メモリなど）は Terraform が決める。`terraform apply` は、今動いているイメージを読んでそのまま使うので、前の版に戻ることはない。
-前に使っていた `terraform.tfvars` の `image_tag` は、もう読まない（残っていると警告が出るだけ。消してよい）。`initial_image_tag` は、作り終えたら消す（残すと、そのタグに戻ってしまう）。配信が動いている間は `terraform apply` をしない。
+`initial_image_tag` は、作り終えたら消す（残すと、そのタグに戻ってしまう）。配信が動いている間は、手で `terraform apply` をしない。
+
+#### AWS の設定を変える（`infra/app`。main に push したら自動）
+
+`*.tf` か `production.auto.tfvars` を直して `main` に push すると、GitHub Actions が plan → 確かめ → `terraform apply` → アプリの配信の順に進む。
+
+- **消す・作り直すものが plan にあれば、何も変えずに止まる**（`scripts/check_tf_plan.py`。タスク定義・アラーム・ログの集計だけは通す）。DB と控えは、IAM ロールの側でも消せない
+- 止まったものをそれでも進めるときは、Mac から手で打つ：`AWS_PROFILE=<プロファイル> terraform plan` で確かめてから `terraform apply`
+- IAM ロールを新しく作る・消す・信頼先を変える変更も、自動ではできない（権限を渡していない）。Mac から打つ
+- リポジトリもログも公開なので、Actions には、リソースの名前と操作だけを出す。詳しい中身は Mac で plan する
+- 台帳（tfstate）は S3（非公開・暗号化・前の版も残る）。同時に2つの apply は動かない（`use_lockfile`）
+- 公開しない値（Cognito の ID・通知先のメール）は `private.auto.tfvars`。正本は S3 で、変えたら置き直す：`aws s3 cp infra/app/private.auto.tfvars s3://<台帳の S3>/app/private.auto.tfvars`
+- `infra/cognito` は自動にしない（台帳に Google のシークレットが入り、ほとんど変えないため）。手で apply する
+
+最初の1回だけ：`AWS_PROFILE=<プロファイル> sh scripts/setup-github-terraform.sh`（S3 と IAM ロールを作り、GitHub の変数に入れる）。変数 `AWS_TERRAFORM_ROLE_ARN` を消すと、この段は止まり、アプリの配信だけになる。
 
 #### `db_init` の決まり
 
@@ -91,9 +105,9 @@ AWS にログインし、GitHub 用の IAM ロール（`infra/github-deploy-role
 鍵は tfstate に残さないため、Secrets Manager の秘密を Terraform の外で作り、ARN だけを渡す。
 
 1. ✅ 秘密を作る（値は鍵の文字列そのまま）：`aws secretsmanager create-secret --name allergy-log/google-pollen-api-key --secret-string file://<鍵だけを書いたファイル>`（鍵をコマンドの履歴に残さない）
-2. `terraform.tfvars` に `pollen_api_key_secret_arn = "<1 の ARN>"` を書く
+2. `private.auto.tfvars` に `pollen_api_key_secret_arn = "<1 の ARN>"` を書く
 3. ✅ 既存の DB に `010_daily_pollen.sql` を流す（main へのマージで自動で流れる）
-4. ✅ `terraform apply`（MCP サーバーと `job` のタスクに `GOOGLE_POLLEN_API_KEY` が渡り、実行ロールがこの秘密を読めるようになる）
+4. ✅ `terraform apply`。変えた `private.auto.tfvars` は S3 にも置く（下の「AWS の設定を変える」）（MCP サーバーと `job` のタスクに `GOOGLE_POLLEN_API_KEY` が渡り、実行ロールがこの秘密を読めるようになる）
 
 `pollen_api_key_secret_arn` が空なら、今までどおり花粉なし（天気だけ）。秘密を自分の KMS キーで暗号化するなら、実行ロールに `kms:Decrypt` も要る（既定のキーなら要らない）。
 
@@ -122,5 +136,5 @@ MCP サーバーのタスクには、タスクロール `<name>-ecs-task` を付
 - 手元の DB の記録を RDS に移す手順は、まだ用意していない
 - CloudFront に WAF（回数の制限）は付けていない（月に数ドルかかるため）。トークンのない要求は、DB に触れる前に 401 で断る
 - CloudFront の既定の証明書は、古い TLS の版も受け付ける（独自のドメインと証明書を使えば絞れる）
-- tfstate には DB の接続先などが入る。git には入れない（`.gitignore` 済み）
+- tfstate には DB の接続先・通知先のメールなどが入る。S3 に置き、git には入れない（`.gitignore` 済み）
 - 消すとき：RDS は削除保護を外してから。最後のスナップショット（`allergy-log-final`）が残る
