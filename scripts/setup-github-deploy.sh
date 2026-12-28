@@ -22,7 +22,7 @@ AWS_REGION=${AWS_REGION:-$(tfvar aws_region)}
 export AWS_PROFILE AWS_REGION
 export AWS_PAGER=""
 
-echo "1/5 ログインを確かめます（AWS のプロファイル: $AWS_PROFILE）"
+echo "1/5 ログインを確かめます（AWS のプロファイル: ${AWS_PROFILE}）"
 gh auth status >/dev/null || { echo "先に gh auth login を打ってください"; exit 1; }
 aws sts get-caller-identity >/dev/null 2>&1 || aws sso login
 
@@ -43,7 +43,7 @@ else
   echo "  もうあるので、そのまま使います"
 fi
 
-echo "3/5 IAM ロールを作ります（$stack）"
+echo "3/5 IAM ロールを作ります（${stack}）"
 subject=$(gh api "repos/$repo/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty')
 set --
 if [ -n "$subject" ]; then
