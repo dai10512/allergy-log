@@ -44,7 +44,7 @@
   .logout { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
             background: transparent; color: var(--muted); cursor: pointer; min-height: 32px; }
   .logout:hover { color: var(--text); background: var(--soft); }
-  main { min-width: 0; max-width: 1200px; width: 100%; padding: 0 24px calc(40px + env(safe-area-inset-bottom)); }
+  main { min-width: 0; width: 100%; padding: 0 24px calc(40px + env(safe-area-inset-bottom)); }
   header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent);
            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
            display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
@@ -65,9 +65,10 @@
     header { position: static; }
   }
   h2 { font-size: 15px; margin: 0; }
-  .seg { display: inline-flex; background: var(--soft); border-radius: 10px; padding: 3px; }
+  .seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; background: var(--soft); border-radius: 10px; padding: 3px; }
   .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px;
-                padding: 6px 12px; border-radius: 8px; cursor: pointer; min-height: 32px; }
+                padding: 6px 12px; border-radius: 8px; cursor: pointer; min-height: 32px; overflow-wrap: anywhere; }
+  .seg[hidden] { display: none; }
   .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 14px; }
@@ -90,7 +91,7 @@
   .more { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; padding: 4px 0; }
   .more:hover { color: var(--text); }
   .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  table { border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
   th, td { padding: 6px 2px; text-align: center; white-space: nowrap; min-width: 42px; }
   /* 左端の項目名：固定 */
   th.item { position: sticky; left: 0; z-index: 2; background: var(--card); text-align: left; padding: 6px 10px 6px 0;
@@ -147,13 +148,15 @@
   .sub { font-size: 13px; font-weight: 600; margin: 18px 0 2px; }
   .factors { display: grid; gap: 14px; margin-top: 8px; }
   @media (min-width: 720px) { .factors { grid-template-columns: 1fr 1fr; column-gap: 28px; } }
+  @media (min-width: 1500px) { .factors { grid-template-columns: repeat(3, 1fr); } }
+  .card > p, .insight { max-width: 60em; text-wrap: pretty; }  /* 広い画面でも、文の1行が長くなりすぎないように */
   .factor .fname { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
   .factor .fname .muted { font-weight: 400; }
   .bin { display: grid; grid-template-columns: 128px 1fr 58px; align-items: center; gap: 8px; font-size: 12px; margin-top: 4px;
          font-variant-numeric: tabular-nums; }
   .bin .track { height: 14px; background: var(--soft); border-radius: 4px; overflow: hidden; }
   .bin .bar { height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
-  .bin .lab { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bin .lab { color: var(--muted); }  /* 長い範囲は折り返す（省略すると、タッチでは全文を見られない） */
   .bin .val { text-align: right; }
   .insight { grid-column: 1 / -1; font-size: 13px; margin: 0; padding: 8px 10px; border-radius: 8px;
              background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -185,7 +188,7 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* 表の列：カーソルを合わせた（スマホではタップした）列を薄く強調する */
   .col-hl { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 12%, transparent); }
-  @media (max-width: 559px) { .seg button { min-height: 44px; } }
+  @media (max-width: 559px), (pointer: coarse) { .seg button { min-height: 44px; } }
   .ai h2 { margin-bottom: 4px; }
   .ai button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
                background: var(--soft); color: var(--text); cursor: pointer; min-height: 40px; }
@@ -244,16 +247,18 @@
     <div class="card">
       <div class="table-head">
         <h2>天気ごとの症状の重さ</h2>
-        <div class="filters"><label>症状 <select id="factor-sym" aria-label="天気との関係を見る症状"></select></label></div>
+        <div class="seg" id="factor-sym" role="group" aria-label="天気との関係を見る症状"></div>
       </div>
-      <p class="muted">記録したときの天気で記録を3つ（低い・中くらい・高い）に分け、症状の重さの平均を比べる（なし＝0・少しある＝1・つらい＝2 として平均。値なしは数えない。かっこは件数）。</p>
+      <p class="muted">選んだ症状が、気温・湿度などが低い・中くらい・高いときにどれくらい重いかを、天気の項目ごとに計算して比べます。AI は使いません。</p>
+      <p class="muted legend">数字は重さの平均です（0＝なし、1＝少しある、2＝つらい）。かっこは件数で、値なしは数えません。天気は記録したときの値です。</p>
       <p class="notice trunc" hidden>記録が多いため、新しい 1000 件までで比べています。それより前の記録は入っていません。</p>
       <div class="factors" id="factors"></div>
       <p class="muted legend">記録が少ないうちは偶然の差が大きく出ます。原因を決めるものではなく、当たりをつけるための目安です。</p>
     </div>
     <div class="card ai" id="ai" hidden>
       <h2>AI に傾向を聞く</h2>
-      <p class="muted">この期間の日ごとの集計（症状の段階・天気・花粉）だけを Amazon Bedrock の Claude に渡して、読み取ってもらいます。メモ・薬・場所は渡しません。</p>
+      <p class="muted">上は「症状1つ × 天気1項目」の計算です。こちらは、この期間の症状と天気を AI がまとめて読み、「湿度が高く風も強い日」のような組み合わせも含めて文章で答えます。</p>
+      <p class="muted">Amazon Bedrock の Claude に渡すのは、日ごとの症状の段階と、その日の朝7時の天気・雨・花粉だけです。メモ・薬・場所は渡しません。記録のある日が3日以上必要です。</p>
       <button type="button" id="ai-run">傾向を聞く</button>
       <p class="ai-out" id="ai-out" aria-live="polite"></p>
     </div>
@@ -305,7 +310,7 @@ const lvText = (w) => lvNum(w) === null ? NA_TEXT : w;
 const lvFace = (w) => lvNum(w) === null ? "？" : FACE[lvNum(w)];
 const FACE = ["🙂", "😣", "😫"];  // 症状の段階を顔で
 // 症状の名前 → スマホの見出しに使うアイコン
-const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /くしゃみ/.test(n) ? "🤧" : /喉|のど|咳|せき/.test(n) ? "😷" : /肌|皮膚/.test(n) ? "🖐️" : n.slice(0, 1);
+const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /くしゃみ/.test(n) ? "🤧" : /喉|のど|咳|せき/.test(n) ? "😷" : /肌|皮膚/.test(n) ? "🖐️" : [...n][0];
 // WMO の天気コード → 天気のアイコン
 const wxIcon = (c) => c == null ? "" : c === 0 ? "☀️" : c === 1 ? "🌤️" : c === 2 ? "⛅" : c === 3 ? "☁️"
   : c <= 48 ? "☁️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "❄️" : c <= 82 ? "🌦️" : c <= 86 ? "🌨️" : "⛈️";
@@ -333,7 +338,7 @@ const pollenText = (p) => {
   if (!p) return null;
   return Object.entries(pollenSrc(p)).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "ほぼなし";
 };
-// sym が空なら、いちばん重い症状の段階
+// sym が空なら、その日の症状のうちいちばん重い段階（推移の件数で使う）
 const dayLevel = (d, sym) => {
   if (!d.levels) return null;
   if (sym) return lvNum(d.levels[sym] ?? null);
@@ -348,19 +353,32 @@ const svgEl = (tag, attrs = {}) => {
   return e;
 };
 
+let factorSym = "";  // 天気との関係で選んでいる症状
 function fillSymSelects() {
-  for (const [id, all] of [["factor-sym", "どれか（いちばん重いもの）"], ["rec-sym", "すべての症状"]]) {
-    const el = document.getElementById(id), keep = el.value;
-    el.replaceChildren(h("option", { value: "", textContent: all }),
-                       ...current.symptoms.map((n) => h("option", { value: n, textContent: n })));
-    el.value = current.symptoms.includes(keep) ? keep : "";
-  }
+  const el = document.getElementById("rec-sym"), keep = el.value;
+  el.replaceChildren(h("option", { value: "", textContent: "すべての症状" }),
+                     ...current.symptoms.map((n) => h("option", { value: n, textContent: n })));
+  el.value = current.symptoms.includes(keep) ? keep : "";
+  // 天気との関係は、症状を1つずつ見る。最初は目の症状（なければ先頭）。選んだ症状は、期間を変えても残す
+  if (!current.symptoms.includes(factorSym)) factorSym = current.symptoms.find((n) => n.includes("目")) ?? current.symptoms[0] ?? "";
+  document.getElementById("factor-sym").hidden = !current.symptoms.length;
+  document.getElementById("factor-sym").replaceChildren(...current.symptoms.map((n) => {
+    const icon = symIcon(n);
+    const b = h("button", { type: "button" }, icon === [...n][0] ? null : h("span", { ariaHidden: "true", textContent: `${icon} ` }), n);
+    b.setAttribute("aria-pressed", n === factorSym);
+    b.addEventListener("click", () => {
+      factorSym = n;
+      document.querySelectorAll("#factor-sym button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+      renderFactors(factorSym);
+    });
+    return b;
+  }));
 }
 
 function renderAll() {
   fillSymSelects();
   renderTrend();
-  renderFactors(document.getElementById("factor-sym").value);
+  renderFactors(factorSym);
   renderRecords();
   document.querySelectorAll(".trunc").forEach((el) => { el.hidden = !current.records_truncated; });  // 1000 件を超えたとき、表と比べるものにも注意を出す
   document.getElementById("pollen-src").textContent = current.pollen_source ? `　花粉：${current.pollen_source}` : "";
@@ -652,7 +670,6 @@ function highlightCol(col) {
     highlightCol(c === hlCol ? null : c);
   });
 }
-document.getElementById("factor-sym").addEventListener("change", (ev) => renderFactors(ev.target.value));
 for (const id of ["rec-sym", "rec-severe"])
   document.getElementById(id).addEventListener("change", () => { recShown = PAGE; renderRecords(); });
 document.getElementById("rec-more").addEventListener("click", () => {

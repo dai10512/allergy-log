@@ -21,7 +21,7 @@ from starlette.testclient import TestClient
 from allergy_log import analysis, web
 from tests.test_web import CS, ORIGIN, SUB, S, FakeConn
 
-SETTINGS = analysis.AnalysisSettings(model_id="anthropic.claude-haiku-5-5", region="ap-northeast-1")
+SETTINGS = analysis.AnalysisSettings(model_id="jp.anthropic.claude-haiku-5-5", region="ap-northeast-1")
 
 
 def day(n: int, levels=None, **kw) -> dict:
@@ -50,7 +50,7 @@ def fake_client(result=None, error=None):
 
 
 def api_error(cls, status):
-    req = httpx.Request("POST", "https://bedrock-mantle.ap-northeast-1.api.aws/anthropic/v1/messages")
+    req = httpx.Request("POST", "https://bedrock-runtime.ap-northeast-1.amazonaws.com/model/x/invoke")
     return cls("err", response=httpx.Response(status, request=req), body=None)
 
 
@@ -126,7 +126,7 @@ class AnalyzerTest(unittest.TestCase):
     def test_success_request_shape(self):
         self.assertEqual(self.a.analyze(7, DATA), "傾向です")
         kw = self.create.call_args.kwargs
-        self.assertEqual(kw["model"], "anthropic.claude-haiku-5-5")
+        self.assertEqual(kw["model"], "jp.anthropic.claude-haiku-5-5")
         self.assertEqual(kw["output_config"], {"effort": "low"})
         for banned in ("temperature", "top_p", "top_k", "thinking"):  # Haiku 5.5 では 400 になるものを送らない
             self.assertNotIn(banned, kw)
@@ -319,7 +319,7 @@ class HttpTest(unittest.TestCase):
         with mock.patch.object(web, "page_data", return_value=DATA) as pd:
             r = self.post()
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {"text": "傾向です", "model": "anthropic.claude-haiku-5-5"})
+        self.assertEqual(r.json(), {"text": "傾向です", "model": "jp.anthropic.claude-haiku-5-5"})
         self.assertEqual(r.headers["cache-control"], "no-store")
         self.assertEqual(pd.call_args.args[1:], (7, "30"))
 

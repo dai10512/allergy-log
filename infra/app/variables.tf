@@ -134,7 +134,7 @@ variable "pollen_api_key_secret_arn" {
 }
 
 variable "bedrock_model_id" {
-  description = "/app の「AI に傾向を聞く」で使う Bedrock のモデル（例：anthropic.claude-haiku-5-5）。空なら分析を出さず、IAM の許可も作らない。使う前に、Bedrock のコンソールでモデルを使えるようにしておく"
+  description = "/app の「AI に傾向を聞く」で使う Bedrock のモデル（例：jp.anthropic.claude-haiku-5-5。日本の中だけで動かす推論プロファイルの ID）。空なら分析を出さず、IAM の許可も作らない。使う前に、Bedrock のコンソールでモデルを使えるようにしておく"
   type        = string
   default     = ""
 
@@ -142,10 +142,15 @@ variable "bedrock_model_id" {
     condition     = var.bedrock_model_id == "" || var.cognito_web_client_id != ""
     error_message = "bedrock_model_id を使うときは cognito_web_client_id（/app のページ）も要る"
   }
+
+  validation {
+    condition     = var.bedrock_model_id == "" || startswith(var.bedrock_model_id, "jp.anthropic.")
+    error_message = "bedrock_model_id は jp.anthropic. で始まる推論プロファイルの ID にする（IAM の許可を日本の中だけにしているため）"
+  }
 }
 
 variable "bedrock_region" {
-  description = "Bedrock を呼ぶリージョン（bedrock-mantle）"
+  description = "Bedrock を呼ぶリージョン（bedrock-runtime）"
   type        = string
   default     = "ap-northeast-1"
 }
@@ -219,7 +224,7 @@ variable "alarm_rds_cpu_percent" {
 }
 
 variable "alarm_bedrock_inferences_per_hour" {
-  description = "Bedrock（bedrock-mantle）の推論が、1時間にこの回数を超えたらアラーム（公式メトリクス AWS/BedrockMantle の Inferences）"
+  description = "Bedrock の推論が、1時間にこの回数を超えたらアラーム（公式メトリクス AWS/Bedrock の Invocations）"
   type        = number
   default     = 30
 }

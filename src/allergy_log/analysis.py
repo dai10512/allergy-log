@@ -1,4 +1,4 @@
-"""傾向の分析（/app の「AI に傾向を聞く」）。Amazon Bedrock の Claude（bedrock-mantle の Messages API）に頼む。
+"""傾向の分析（/app の「AI に傾向を聞く」）。Amazon Bedrock の Claude（bedrock-runtime）に頼む。
 
 - BEDROCK_MODEL_ID が空なら、この機能は出さない（画面のボタンも出ない）
 - 渡すのは、日ごとの集計だけ：日付・症状ごとの段階（なし・少しある・つらい）・朝7時の天気（気温・湿度・風・PM2.5）・雨・花粉の指数。
@@ -125,9 +125,10 @@ class Analyzer:
 
     def _get_client(self):
         if self._client is None:
-            from anthropic import AnthropicBedrockMantle  # 使うときだけ読む（BEDROCK_MODEL_ID がなければ要らない）
+            from anthropic import AnthropicBedrock  # 使うときだけ読む（BEDROCK_MODEL_ID がなければ要らない）
             # 認証は ECS のタスクロール（SDK が AWS の資格情報の連鎖から取る）
-            self._client = AnthropicBedrockMantle(aws_region=self.s.region, timeout=TIMEOUT_SECONDS, max_retries=0)
+            # bedrock-mantle は使わない：東京では Claude Haiku 5.5 を出していない（2026-12-28 に AWS の文書で確認）
+            self._client = AnthropicBedrock(aws_region=self.s.region, timeout=TIMEOUT_SECONDS, max_retries=0)
         return self._client
 
     def _take_slot(self, user_id: int) -> None:

@@ -104,7 +104,7 @@ AWS にログインし、GitHub 用の IAM ロール（`infra/github-deploy-role
 - **メールの購読は、`terraform apply` のあとに届く「AWS Notification - Subscription Confirmation」のメールのリンクを押すまで有効にならない。** 押さないと、アラートは届かない。迷惑メールに入ることがある
 - 費用（AWS Budgets）：アカウント全体の月の予算（`budget_total_monthly_usd`、既定 10 USD）と、Bedrock だけの月の予算（`budget_bedrock_monthly_usd`、既定 3 USD）。実績 80%・100% と予測 100% で、SNS とメールに通知する。Bedrock の予算は Service の名前（`budget_bedrock_services`）で絞る。請求の名前と合わないと数えないので、最初の請求が出たら Cost Explorer の「サービス」で確かめる
 - CloudWatch アラーム：ALB のターゲットの 5xx・健全なホストが 0・ECS のタスクが 0（Container Insights がないので、`AWS/ECS` の CPU のメトリクスが途絶えたことで見る）・RDS の空き容量と CPU・Bedrock の推論が1時間に `alarm_bedrock_inferences_per_hour` 回（既定 30）を超えた・分析の失敗が1時間に `alarm_analysis_failures_per_hour` 回（既定 5）以上。閾値は `variables.tf` の `alarm_*`
-- Bedrock の回数は、公式のメトリクス `AWS/BedrockMantle` の `Inferences` で数える。分析の失敗は、アプリの警告ログをメトリクスフィルタで数える
+- Bedrock の回数は、公式のメトリクス `AWS/Bedrock` の `Invocations` で数える。分析の失敗は、アプリの警告ログをメトリクスフィルタで数える
 - アプリ側の上限（`analysis.py`）：1人1日 `bedrock_max_per_user_per_day`（既定 20）・全員の合計で1日 `bedrock_max_total_per_day`（既定 100）。数えるのはプロセスの中だけなので、タスクを再起動すると数え直しになる
 
 ### 退会（`delete_my_account`）

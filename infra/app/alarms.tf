@@ -201,15 +201,16 @@ resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
 }
 
 # ---- Bedrock ----
-# bedrock-mantle は公式のメトリクス（AWS/BedrockMantle の Inferences。アカウント全体・ディメンションなし）を出すので、それで数える。
+# 公式のメトリクス（AWS/Bedrock の Invocations。モデルごと）で数える。
 # アプリのログ（「傾向の分析を頼みました」）は、メトリクスにはせず、調べるときの手がかりにする
 
 resource "aws_cloudwatch_metric_alarm" "bedrock_inferences" {
   count               = var.bedrock_model_id == "" ? 0 : 1
   alarm_name          = "${var.name}-bedrock-inferences-per-hour"
-  alarm_description   = "Bedrock（bedrock-mantle）の推論が、1時間に ${var.alarm_bedrock_inferences_per_hour} 回を超えました"
-  namespace           = "AWS/BedrockMantle"
-  metric_name         = "Inferences"
+  alarm_description   = "Bedrock の推論が、1時間に ${var.alarm_bedrock_inferences_per_hour} 回を超えました"
+  namespace           = "AWS/Bedrock"
+  metric_name         = "Invocations"
+  dimensions          = { ModelId = var.bedrock_model_id }
   statistic           = "Sum"
   period              = 3600
   evaluation_periods  = 1

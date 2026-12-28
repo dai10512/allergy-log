@@ -122,13 +122,26 @@ resource "aws_iam_role_policy" "task_cognito" {
   policy = data.aws_iam_policy_document.task_cognito.json
 }
 
-# /app の「AI に傾向を聞く」（src/allergy_log/analysis.py）。Bedrock の Claude（bedrock-mantle の Messages API）を呼ぶだけ。
-# bedrock_model_id が空なら作らない。project/* は AWS の文書どおりの書き方（アプリはプロジェクトを指定せず、既定のプロジェクトを使う）
+# /app の「AI に傾向を聞く」（src/allergy_log/analysis.py）。Bedrock の Claude（bedrock-runtime）を呼ぶだけ。
+# bedrock_model_id が空なら作らない。日本の中だけで動かす推論プロファイル（jp.）を使うので、プロファイルと、行き先（東京・大阪）のモデルの両方を許可する
+locals {
+  bedrock_profile_arn = "arn:aws:bedrock:${var.bedrock_region}:${data.aws_caller_identity.current.account_id}:inference-profile/${var.bedrock_model_id}"
+}
+
 data "aws_iam_policy_document" "task_bedrock" {
   count = var.bedrock_model_id == "" ? 0 : 1
   statement {
-    actions   = ["bedrock-mantle:CreateInference"]
-    resources = ["arn:aws:bedrock-mantle:${var.bedrock_region}:${data.aws_caller_identity.current.account_id}:project/*"]
+    actions   = ["bedrock:InvokeModel"]
+    resources = [local.bedrock_profile_arn]
+  }
+  statement {
+    actions   = ["bedrock:InvokeModel"]
+    resources = [for r in ["ap-northeast-1", "ap-northeast-3"] : "arn:aws:bedrock:${r}::foundation-model/${trimprefix(var.bedrock_model_id, "jp.")}"]
+    condition {
+      test     = "StringEquals"
+      variable = "bedrock:InferenceProfileArn"
+      values   = [local.bedrock_profile_arn]
+    }
   }
 }
 
