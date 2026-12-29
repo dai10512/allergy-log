@@ -35,7 +35,6 @@
 - **記録する・見る**：ブラウザか claude.ai → CloudFront → ALB → Fargate（常に1台）→ RDS。記録したときの天気も、この Fargate が取る
 - **AI に聞く**：Fargate（常に1台）が RDS の記録を読み、Bedrock に渡して答えをもらう
 - **毎日の天気をためる**：EventBridge Scheduler → Fargate（1日1回）→ 天気と花粉の API から取り、RDS に入れる
-- **新しい版を出す**：GitHub Actions が Terraform で AWS の設定を反映し、イメージを ECR に置いて、2つの Fargate が使う版を入れ替える
 
 ネットワークは2つの AZ にまたがります。
 
@@ -43,9 +42,16 @@
 - **Fargate**：どちらかの AZ で動く（常に動くのは1台）
 - **RDS**：片方の AZ に1台だけ（予備は置かない）
 
-サブネットは、パブリックとプライベートが AZ ごとに1つずつです。図では、流れが見えるように、同じサブネットを左右に分けて描いています。
+サブネットは、パブリックとプライベートが AZ ごとに1つずつです。図では、Fargate と RDS を「AZ 1つ目」に置いて描いていますが、実際にどちらの AZ になるかは決めていません。
 
-図の元は [docs/architecture.drawio](docs/architecture.drawio) です。直したら、draw.io で `docs/architecture.png` に書き出します。
+### 公開と裏方
+
+<img src="docs/operations.png" width="100%" alt="公開と裏方の図。GitHub Actions が、イメージを ECR に置き、Fargate を新しい版に入れ替える。Fargate は、ECR からイメージを取り出し、Secrets Manager のパスワードを読み、CloudWatch にログを書く">
+
+- **新しい版を出す**：GitHub Actions が Terraform で AWS の設定を反映し、イメージを ECR に置いて、2つの Fargate が使う版を入れ替える
+- **動かすときの裏方**：Fargate は、パスワードを Secrets Manager から読み、ログを CloudWatch に書く
+
+図の元は [docs/architecture.drawio](docs/architecture.drawio) と [docs/operations.drawio](docs/operations.drawio) です。直したら、draw.io で同じ名前の PNG に書き出します。
 
 | 分野 | 使っているもの |
 |---|---|
