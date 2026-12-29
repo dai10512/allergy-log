@@ -86,28 +86,30 @@
   .today .note { font-size: 13px; margin-top: 2px; }
   @media (max-width: 559px) { .chip { padding: 5px 10px; font-size: 13px; } }
 
-  /* 毎日の表：日付が横に進む。行は上に天気（朝7時）、区切りの下に症状。同じ日は縦の1列にそろう */
+  /* 毎日の表：1日（1件）が1行で、新しい日が上。列は左から日付・症状・天気 */
   .table-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .more { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; padding: 4px 0; }
   .more:hover { color: var(--text); }
-  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
-  th, td { padding: 6px 2px; text-align: center; white-space: nowrap; min-width: 42px; }
-  /* 左端の項目名：固定 */
-  th.item { position: sticky; left: 0; z-index: 2; background: var(--card); text-align: left; padding: 6px 10px 6px 0;
-            font-weight: 600; font-size: 12px; min-width: 96px; }
-  tr.group th.item { color: var(--muted); font-size: 11px; padding-top: 10px; }
-  thead th { font-weight: 600; color: var(--muted); font-size: 12px; line-height: 1.2; border-bottom: 1px solid var(--line); }
-  thead th .dw { display: block; font-weight: 400; font-size: 12px; }
-  thead th .fcl { display: block; font-weight: 400; font-size: 10px; color: var(--muted); }
-  th.wk, td.wk { border-left: 1px dashed var(--line); }  /* 週の区切り（月曜の左） */
-  tr.sep th, tr.sep td { border-top: 2px solid var(--line); }
-  td.is-today, th.is-today { background: color-mix(in srgb, var(--rain) 8%, var(--card)); }
-  thead th.is-today { color: var(--text); }
+  .table-wrap { overflow: auto; max-height: 78vh; -webkit-overflow-scrolling: touch; }  /* 見出しを残すため、表の中で縦に動かす */
+  table { width: 100%; max-width: 1100px; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 4px; text-align: center; white-space: nowrap; min-width: 44px; }
+  tbody th, tbody td { border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+  thead th { position: sticky; top: 0; z-index: 2; background: var(--card); vertical-align: bottom; font-weight: 600; color: var(--muted);
+             font-size: 12px; line-height: 1.25; border-bottom: 1px solid var(--line); }
+  .symh .ic { display: block; }
+  thead th .unit { display: block; font-weight: 400; font-size: 10px; }
+  /* 左端の日付：固定 */
+  th.date { position: sticky; left: 0; z-index: 1; background: var(--card); text-align: left; padding-left: 6px; padding-right: 8px; font-weight: 600; line-height: 1.25; }
+  thead th.date { z-index: 3; }
+  th.date .dw { font-weight: 400; color: var(--muted); }
+  th.date .fcl { display: block; font-weight: 400; font-size: 10px; color: var(--muted); }
+  tr.wk th, tr.wk td { border-bottom: 1px dashed var(--muted); }  /* 区切り（1日ごとは月曜の下、記録ごとは日の変わり目） */
+  .first-wx { border-left: 2px solid var(--line); }  /* 症状と天気の境 */
+  tr.is-today th, tr.is-today td { background: color-mix(in srgb, var(--rain) 8%, var(--card)); }
   .wx { font-size: 18px; line-height: 1; }
-  .arrow { display: block; margin: 0 auto 2px; width: 14px; color: var(--wind); font-weight: 700; }
+  .arrow { display: inline-block; margin-right: 3px; width: 14px; color: var(--wind); font-weight: 700; }
   .strong { font-weight: 700; color: var(--wind); }
-  .dir { display: block; font-size: 12px; color: var(--muted); }
+  .dir { margin-left: 4px; font-size: 11px; color: var(--muted); }
   .strong-rain { font-weight: 700; color: var(--rain); }
   td.fc, td.fc .strong, td.fc .strong-rain, td.fc .arrow { color: var(--muted); }  /* 予報の値（その日のうちに取ったもの） */
   td.fc .wx { opacity: .55; }
@@ -116,7 +118,7 @@
   .blank { color: var(--muted); font-weight: 700; }
   .dim, .dim.strong-rain { color: var(--muted); }  /* 予報・途中の値は薄い字 */
   .face.na { display: inline-block; min-width: 1.4em; border: 1px dashed var(--muted); border-radius: 6px; font-size: 13px; font-weight: 700; line-height: 1.4; color: var(--muted); }
-  @media (max-width: 559px) { th, td { min-width: 36px; } th.item { min-width: 90px; font-size: 12px; padding-right: 6px; } .pc { display: none; } }
+  @media (max-width: 559px) { th, td { min-width: 38px; padding-left: 3px; padding-right: 3px; } thead th { font-size: 11px; } .symh { white-space: normal; max-width: 60px; } .pc { display: none; } }
   @media (min-width: 560px) { .sp { display: none; } }
 
   button.ghost { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer;
@@ -186,8 +188,8 @@
   :focus-visible { outline: 2px solid var(--rain); outline-offset: 2px; }
   .who[hidden] { display: none; }  /* 空のときは場所も取らない */
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* 表の列：カーソルを合わせた（スマホではタップした）列を薄く強調する */
-  .col-hl { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 12%, transparent); }
+  /* 表の行：カーソルを合わせた（スマホではタップした）行を薄く強調する */
+  .row-hl > * { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 12%, transparent); }
   @media (max-width: 559px), (pointer: coarse) { .seg button { min-height: 44px; } }
   .ai h2 { margin-bottom: 4px; }
   .ai button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
@@ -234,14 +236,14 @@
     <div class="tiles" id="tiles"></div>
     <div class="card">
       <div class="table-head"><h2>毎日の表</h2>
-        <div class="seg" role="group" aria-label="表の列">
+        <div class="seg" role="group" aria-label="表の行">
           <button type="button" data-mode="day" aria-pressed="true">1日ごと</button><button type="button" data-mode="rec" aria-pressed="false">記録ごと</button>
         </div>
         </div>
       <p class="muted legend daily-legend">症状：🙂 なし　😣 少しある　😫 つらい　？ 値なし（参考にしない）　— 記録なし ／ 風の矢印は風が吹いていく向き（「南西」の風なら ↗）</p>
       <p class="muted legend daily-legend" id="table-note"></p>
       <p class="notice trunc" hidden>記録が多いため、新しい 1000 件までで集計しています。それより前の記録は、この表に入っていないことがあります。</p>
-      <div class="table-wrap" id="daily-table"></div>
+      <div class="table-wrap" id="daily-table" tabindex="0" role="region" aria-label="毎日の表"></div>
     </div>
   </section>
 
@@ -413,16 +415,16 @@ function renderTiles(sym) {
     tile("症状なしの日", days.length - any, "日", null));
 }
 
-// 毎日の表：天気予報の表のように、横に進む。上に天気、区切りの下に症状。同じ列は同じ時点の値
-//  1日ごと：1日1列。朝の1時点にそろえる（pickMorning）
-//  記録ごと：記録1件で1列。天気も症状も、記録したときの値（記録の時刻がばらばらでも、天気と症状の時点がそろう）
+// 毎日の表：新しい日が上で、下へさかのぼる。左から日付・症状・天気。同じ行は同じ時点の値
+//  1日ごと：1日1行。朝の1時点にそろえる（pickMorning）
+//  記録ごと：記録1件で1行。天気も症状も、記録したときの値（記録の時刻がばらばらでも、天気と症状の時点がそろう）
 const ARROW_FROM = (deg) => (deg + 180) % 360;  // 風向きは「吹いてくる方角」。矢印は風が流れていく向きに描く
 let tableMode = "day";
 const hm = (iso) => new Date(iso).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
 const MORNING = 7 * 60, NEAR = 120;  // 朝7時と、近いと見なす幅（前後2時間＝5:00〜9:00。両端を含む）
 const minutesJst = (iso) => { const [hh, mm] = hm(iso).split(":").map(Number); return hh * 60 + mm; };
 const dirDeg = (d16) => { const i = DIRS16.indexOf(d16); return i < 0 ? null : i * 22.5; };
-// 1日ごとの列：次の順で1つ選ぶ
+// 1日ごとの行：次の順で1つ選ぶ
 //  1. 5:00〜9:00 の記録のうち、7:00 との差がいちばん小さいもの（同じ差なら早いほう）。天気も症状もその記録の値
 //  2. なければ、天気は 5〜9時の重みつき平均（am。7時に近いほど重い）、症状はその日の記録をまとめたもの
 //  3. 平均もなければ（今日・予報など）、天気は7時の値
@@ -461,7 +463,7 @@ function pickMorning(d, recs) {
   if (["code", "temp", "hum", "wspd", "pm", "dust", "pollen"].every((k) => col[k] == null)) { col.src = null; col.fc = false; col.fcl = null; }
   return col;
 }
-function tableColumns() {
+function tableEntries() {
   if (tableMode === "day") {
     const recsByDay = {};
     for (const r of current.records) (recsByDay[r.day] ??= []).push(r);
@@ -480,45 +482,27 @@ function tableColumns() {
 }
 function renderTable() {
   const byRec = tableMode === "rec";
-  const cols = tableColumns();
+  const entries = tableEntries().reverse();  // 新しいものを上に
   document.getElementById("table-note").textContent = byRec
-    ? "見出しの時刻は記録した時刻です。天気は、その記録のときの値です。雨は、その日の合計です。"
-    : "見出しの「7時」などの時刻は、使った記録の時刻です（5〜9時で7時に近い記録。記録に無い天気は、朝の平均や7時の値で補います）。「平均」は、その時間帯に記録がない日の5〜9時の平均です。薄い字は予報や、まだ途中の値です。";
+    ? "日付の右の時刻は記録した時刻です。天気は、その記録のときの値です。雨は、その日の合計です。"
+    : "日付の下の「7:10」などの時刻は、使った記録の時刻です（5〜9時で7時に近い記録。記録に無い天気は、朝の平均や7時の値で補います）。「平均」は、その時間帯に記録がない日の5〜9時の平均です。薄い字は予報や、まだ途中の値です。";
   const wrap = document.getElementById("daily-table");
-  if (!cols.length) { wrap.replaceChildren(h("p", { className: "empty", textContent: "この期間の記録はまだありません" })); return; }
+  if (!entries.length) { wrap.replaceChildren(h("p", { className: "empty", textContent: "この期間の記録はまだありません" })); return; }
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
-  const mark = (el, c) => {
-    if (c.day === today) el.classList.add("is-today");
-    if (c.wk) el.classList.add("wk");
-    return el;
-  };
-  const row = (label, fn, cls) => {
-    const tr = h("tr", cls ? { className: cls } : {}, h("th", { className: "item", scope: "row", textContent: label }));
-    for (const c of cols) {
-      const td = mark(h("td", {}, ...[].concat(fn(c) ?? h("span", { className: "blank", textContent: "—" }))), c);
-      if (c.fc && cls !== "sym") td.classList.add("fc");
-      tr.append(td);
-    }
-    return tr;
-  };
   const num = (v, digits = 0, strong) => v == null ? null : h("span", strong ? { className: strong } : {}, fmt(v, digits));
-  const head = h("tr", {}, h("th", { className: "item", scope: "col" }, h("span", { className: "sr", textContent: "項目" })),
-    ...cols.map((c) => { const th = h("th", { scope: "col" }, md(c.day), h("span", { className: "dw", textContent: c.sub }));
-                         if (c.src) th.append(h("span", { className: "fcl", textContent: c.src }));
-                         if (c.fc) th.append(h("span", { className: "fcl", textContent: c.fcl ?? "予報" }));
-                         return mark(th, c); }));
-  const rows = [
-    row(byRec ? "天気（記録時）" : "天気（朝）", (c) => {
+  // 列：[見出し, 単位, 中身を作る関数]
+  const wxCols = [
+    ["天気", byRec ? "記録時" : "朝", (c) => {
       if (c.code == null) return null;
       const el = h("span", { className: "wx", title: c.text ?? "", textContent: wxIcon(c.code) });
       el.setAttribute("role", "img");
       el.setAttribute("aria-label", c.text || "天気");
       return el;
-    }),
-    row("気温 ℃", (c) => num(c.temp, 0)),
-    row("湿度 %", (c) => num(c.hum, 0)),
-    row("雨 mm（1日）", (c) => c.rain == null ? null : num(c.rain, 0, (c.rain >= 1 ? "strong-rain" : "") + (c.rainFc ? " dim" : ""))),  // 予報の雨は薄い字
-    row("風 m/s・向き", (c) => {
+    }],
+    ["気温", "℃", (c) => num(c.temp, 0)],
+    ["湿度", "%", (c) => num(c.hum, 0)],
+    ["雨", "mm/日", (c) => c.rain == null ? null : num(c.rain, 0, (c.rain >= 1 ? "strong-rain" : "") + (c.rainFc ? " dim" : ""))],  // 予報の雨は薄い字
+    ["風", "m/s・向き", (c) => {
       if (c.wspd == null) return null;
       const kids = [];
       if (c.wdeg != null) {
@@ -530,30 +514,47 @@ function renderTable() {
       kids.push(num(c.wspd, 0, c.wspd >= 5 ? "strong" : null));
       if (c.wdeg != null) kids.push(h("span", { className: "dir", textContent: dir16(c.wdeg) }));
       return kids;
-    }),
-    row("PM2.5", (c) => num(c.pm, 0)),
-    row("黄砂", (c) => num(c.dust, 0)),
-    row("花粉（0〜5）", (c) => num(c.pollen, 0)),
+    }],
+    ["PM2.5", "µg/m³", (c) => num(c.pm, 0)],
+    ["黄砂", "µg/m³", (c) => num(c.dust, 0)],
+    ["花粉", "0〜5", (c) => num(c.pollen, 0)],
   ];
-  current.symptoms.forEach((name, i) => {
-    const tr = row(`${symIcon(name)} ${name}`, (c) => {
-      if (!c.levels || !(name in c.levels)) return null;  // 記録なし
-      const w = c.levels[name];
-      if (lvNum(w) === null) return h("span", { className: "face na", title: NA_TEXT, role: "img", ariaLabel: `${name}：値なし（参考にしない）`, textContent: "？" });  // 値なし（記録なしの「—」とは別）
-      return h("span", { className: "face", title: lvText(w), role: "img", ariaLabel: `${name}：${lvText(w)}`, textContent: lvFace(w) });
-    }, "sym");
-    if (i === 0) tr.classList.add("sep");
-    tr.querySelectorAll("td").forEach((td, j) => {
-      const lv = lvNum(cols[j].levels?.[name] ?? null);
+  const symCell = (name, c) => {
+    if (!c.levels || !(name in c.levels)) return null;  // 記録なし
+    const w = c.levels[name];
+    if (lvNum(w) === null) return h("span", { className: "face na", title: NA_TEXT, role: "img", ariaLabel: `${name}：値なし（参考にしない）`, textContent: "？" });  // 値なし（記録なしの「—」とは別）
+    return h("span", { className: "face", title: lvText(w), role: "img", ariaLabel: `${name}：${lvText(w)}`, textContent: lvFace(w) });
+  };
+  const cell = (content) => h("td", {}, ...[].concat(content ?? h("span", { className: "blank", textContent: "—" })));
+  const head = h("tr", {}, h("th", { className: "date", scope: "col", textContent: "日付" }),
+    ...current.symptoms.map((name) => h("th", { className: "symh", scope: "col" }, h("span", { className: "ic", textContent: symIcon(name) }), name)),
+    ...wxCols.map(([label, unit], i) => h("th", { className: i ? "" : "first-wx", scope: "col" }, label, h("span", { className: "unit", textContent: unit }))));
+  const rows = entries.map((c, i) => {
+    const date = h("th", { className: "date", scope: "row" }, `${md(c.day)} `, h("span", { className: "dw", textContent: byRec ? c.sub : `（${c.sub}）` }));
+    const src = [c.src, c.fc ? c.fcl ?? "予報" : null].filter(Boolean).join("・");
+    if (src) date.append(h("span", { className: "fcl", textContent: src }));
+    const tr = h("tr", {}, date);
+    for (const name of current.symptoms) {
+      const td = cell(symCell(name, c));
+      const lv = lvNum(c.levels?.[name] ?? null);
       if (lv != null) td.style.background = `color-mix(in srgb, ${levelColor(lv)} 18%, transparent)`;
       td.classList.add("symcell");
+      tr.append(td);
+    }
+    wxCols.forEach(([, , fn], k) => {
+      const td = cell(fn(c));
+      if (!k) td.classList.add("first-wx");
+      if (c.fc) td.classList.add("fc");
+      tr.append(td);
     });
-    rows.push(tr);
+    if (c.day === today) tr.classList.add("is-today");
+    if (c.wk) tr.classList.add("wk");
+    tr.dataset.row = i;  // 行の強調に使う
+    return tr;
   });
   const table = h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows));
-  table.querySelectorAll("tr").forEach((tr) => [...tr.children].forEach((cell, i) => { if (i) cell.dataset.col = i; }));  // 列の強調に使う
   wrap.replaceChildren(table);
-  wrap.scrollLeft = wrap.scrollWidth;  // 新しい列（右端）から見せる
+  wrap.scrollTop = 0;  // 新しい行（上）から見せる
 }
 
 // 天気ごとの症状の重さ：記録したときの値で3つに分け、症状の段階の平均を比べる
@@ -658,23 +659,22 @@ function renderRecords() {
   more.hidden = rows.length <= recShown;
   more.textContent = `もっと見る（残り ${Math.max(0, rows.length - recShown)} 件）`;
 }
-// 表の列の強調：マウスは合わせた列、タッチはタップした列（もう一度タップで外す）
-let hlCol = null;
-function highlightCol(col) {
-  const wrap = document.getElementById("daily-table");
-  wrap.querySelectorAll(".col-hl").forEach((el) => el.classList.remove("col-hl"));
-  hlCol = col;
-  if (col != null) wrap.querySelectorAll(`[data-col="${col}"]`).forEach((el) => el.classList.add("col-hl"));
+// 表の行の強調：マウスは合わせた行、タッチはタップした行（もう一度タップで外す）
+let hlRow = null;
+function highlightRow(tr) {
+  hlRow?.classList.remove("row-hl");
+  hlRow = tr;
+  hlRow?.classList.add("row-hl");
 }
 {
   const wrap = document.getElementById("daily-table");
-  const colOf = (ev) => ev.target.closest?.("[data-col]")?.dataset.col ?? null;
-  wrap.addEventListener("pointerover", (ev) => { if (ev.pointerType === "mouse") highlightCol(colOf(ev)); });
-  wrap.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse") highlightCol(null); });
+  const rowOf = (ev) => ev.target.closest?.("tr[data-row]") ?? null;
+  wrap.addEventListener("pointerover", (ev) => { if (ev.pointerType === "mouse") highlightRow(rowOf(ev)); });
+  wrap.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse") highlightRow(null); });
   wrap.addEventListener("click", (ev) => {
     if (ev.pointerType === "mouse") return;
-    const c = colOf(ev);
-    highlightCol(c === hlCol ? null : c);
+    const tr = rowOf(ev);
+    highlightRow(tr === hlRow ? null : tr);
   });
 }
 for (const id of ["rec-sym", "rec-severe"])
@@ -783,7 +783,6 @@ function showView(name) {
     if (b.dataset.view === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
   document.getElementById("view-title").textContent = document.getElementById(`view-${name}`).dataset.title;
-  if (name === "trend" && current) renderTable();  // 隠れている間は幅が取れないので、見せてから描き直す
 }
 document.querySelectorAll(".menu button").forEach((b) => b.addEventListener("click", () => { viewChosen = true; showView(b.dataset.view); }));
 

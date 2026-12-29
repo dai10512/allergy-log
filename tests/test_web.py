@@ -505,8 +505,9 @@ class HtmlMarkupTest(unittest.TestCase):
         for v in ("trend", "factors", "records", "start"):
             self.assertIn(f'data-view="{v}"', text)
             self.assertIn(f'id="view-{v}"', text)
-        self.assertIn('id="daily-table"', text)  # 天気予報のような毎日の表
-        self.assertIn("風 m/s・向き", text)  # 風速と風向きは1つの行にまとめる
+        self.assertIn('id="daily-table"', text)  # 毎日の表（1日1行・新しい日が上）
+        self.assertIn('["風", "m/s・向き",', text)  # 風速と風向きは1つの列にまとめる
+        self.assertIn("tableEntries().reverse()", text)
         self.assertNotIn('style="', text)  # CSP で style 属性は効かない
         self.assertIn('id="home-note"', text)
         self.assertIn("住まいが未登録のため、天気が付きません", text)
