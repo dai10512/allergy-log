@@ -28,10 +28,11 @@
 
 ## 構成
 
-<img src="docs/architecture.png" width="100%" alt="AWS の構成図。使う人はブラウザか claude.ai から CloudFront に入り、2つの AZ にまたがる VPC の中の内部 ALB を通って、常に1台動く Fargate（FastAPI）に届く。記録と天気は RDS の PostgreSQL に入る。別の Fargate が、EventBridge Scheduler で1日1回動いて天気と花粉を取る。ログインは Cognito、AI の答えは Bedrock を使う">
+<img src="docs/architecture.png" width="100%" alt="AWS の構成図。使う人はブラウザ（/app）か claude.ai（/mcp）から同じ CloudFront に入り、2つの AZ にまたがる VPC の中の内部 ALB を通って、常に1台動く Fargate（FastAPI）に届く。記録と天気は RDS の PostgreSQL に入る。別の Fargate が、EventBridge Scheduler で1日1回動いて天気と花粉を取る。ログインは Cognito、AI の答えは Bedrock を使う">
 
 矢印は「呼び出す側 → 呼び出される側」です（答えが戻る向きは書いていません）。
 
+- **入口は1つ**：ブラウザの画面は `/app`、claude.ai の MCP は `/mcp`。どちらも同じ CloudFront と ALB を通り、同じ Fargate に届く
 - **記録する・見る**：ブラウザか claude.ai → CloudFront → ALB → Fargate（常に1台）→ RDS。記録したときの天気も、この Fargate が取る
 - **AI に聞く**：Fargate（常に1台）が RDS の記録を読み、Bedrock に渡して答えをもらう
 - **毎日の天気をためる**：EventBridge Scheduler → Fargate（1日1回）→ 天気と花粉の API から取り、RDS に入れる
@@ -45,6 +46,11 @@
 サブネットは、パブリックとプライベートが AZ ごとに1つずつです。図では、Fargate と RDS を「AZ 1つ目」に置いて描いていますが、実際にどちらの AZ になるかは決めていません。
 
 Fargate は、NAT を使わずに外の API を呼ぶため、パブリックサブネットに置いて公開 IP を付けています。外から入れるのは ALB からだけです。
+
+AZ が1つ止まったときの動きは、次のとおりです。
+
+- **RDS のある AZ が止まる**：記録の読み書きが止まる。自動では切り替わらないので、AZ の回復を待つか、バックアップ（7日分）から作り直す
+- **Fargate のある AZ だけが止まる**：もう一方の AZ で起動し直す。その間は止まる
 
 ### 公開と裏方
 
