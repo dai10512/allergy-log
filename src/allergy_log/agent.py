@@ -1,5 +1,7 @@
 """画面の AI（analysis.py）が使う道具。どれを、どの順で使うかは AI が選び、実行はこちらで行う。
 
+傾向のまとめ・条件で比べる・雨がやんでからの時間ごとの平均は、MCP の道具（mcp_server.py）も同じものを使う（どちらで聞いても同じ数字になるように）。
+
 - 読み取りだけ。書き込み・削除の道具は置かない
 - だれの記録かは、サーバーがログインから決める。AI の入力では選べない（道具の引数に利用者はない）
 - メモ・薬・場所・記録の id は、道具の結果に入れない。30字を超える症状名も入れない
@@ -36,6 +38,7 @@ MIN_GROUP_DAYS = 3              # 分けた片方がこれより少なければ�
 CLEAR_DIFFERENCE = 0.3          # 平均の差がこれより小さければ「差は見られない」とする
 MAX_RELATED = 5                 # 差の大きい条件を返す数
 RAIN_BINS = ((0, 6, "雨がやんで6時間未満"), (6, 12, "6〜12時間"), (12, 25, "12時間以上"))
+NO_RAIN = "24時間以内に雨なし"
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -162,6 +165,28 @@ def _number(value: Any, name: str) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ToolError(f"{name} は数で渡してください")
     return float(value)
+
+
+def averages_by_hours_since_rain(records: list[Mapping]) -> dict[str, dict]:
+    """症状ごとに、雨がやんでからの時間で記録を分けた、重さの平均と件数。records は before.weather_before の形。"""
+    rows = [(clean_levels(r.get("levels")), r["hours_since_rain"])
+            for r in records if "hours_since_rain" in r]  # 雨が分からない記録は、「雨なし」に入れない
+    out: dict[str, dict] = {}
+    for name in sorted({k for r in records for k in clean_levels(r.get("levels"))}):
+        groups: dict[str, list[str]] = {label: [] for *_, label in RAIN_BINS}
+        groups[NO_RAIN] = []
+        for levels, hours in rows:
+            if name not in levels:
+                continue
+            label = NO_RAIN if hours is None else next((lb for lo, hi, lb in RAIN_BINS if lo <= hours < hi), None)
+            if label:
+                groups[label].append(levels[name])
+        out[name] = {}
+        for label, v in groups.items():
+            s = _stats(v)
+            s["records"] = s.pop("days")  # ここは日ではなく、記録の件数
+            out[name][label] = s
+    return out
 
 
 class Toolbox:
@@ -354,24 +379,7 @@ class Toolbox:
                 rec["humidity_average"] = round(sum(humidity) / len(humidity))
                 rec["humidity_latest"] = humidity[-1]
             records.append(rec)
-        by_time: dict[str, dict] = {}
-        for name in sorted({k for r in records for k in r["levels"]}):
-            groups: dict[str, list[str]] = {label: [] for *_, label in RAIN_BINS}
-            groups["24時間以内に雨なし"] = []
-            for r in records:
-                if name not in r["levels"] or "hours_since_rain" not in r:
-                    continue  # 雨が分からない記録は、「雨なし」に入れない
-                hours = r["hours_since_rain"]
-                label = "24時間以内に雨なし" if hours is None else next(
-                    (lb for lo, hi, lb in RAIN_BINS if lo <= hours < hi), None)
-                if label:
-                    groups[label].append(r["levels"][name])
-            by_time[name] = {}
-            for label, v in groups.items():
-                s = _stats(v)
-                s["records"] = s.pop("days")  # ここは日ではなく、記録の件数
-                by_time[name][label] = s
         return {"note": "hours_since_rain は最後の雨（1時間0.5mm以上）から申告までの時間。null は24時間以内に雨なし、"
                         "項目がなければ分からない。averages_by_hours_since_rain は記録の件数での平均（0＝なし〜2＝つらい）",
-                "averages_by_hours_since_rain": by_time,
+                "averages_by_hours_since_rain": averages_by_hours_since_rain(records),
                 "records_total": len(records), "records": records[-MAX_BEFORE_RECORDS:]}

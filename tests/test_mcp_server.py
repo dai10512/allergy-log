@@ -5,10 +5,16 @@
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from unittest import mock
 
+from mcp.server.mcpserver.exceptions import ToolError
+
+from allergy_log import agent, mcp_server
 from allergy_log.config import TZ
 from allergy_log.mcp_server import (
     DEFAULT_MCP_PORT, clamp_days, clean_items, clean_note, compact_day, compact_record, dir16, parse_port,
@@ -140,6 +146,70 @@ class ParsePortTest(unittest.TestCase):
         for bad in ("abc", "0", "65536", "-1", "80.5"):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 parse_port(bad)
+
+
+class TrendToolTest(unittest.TestCase):
+    """画面の「AI に聞く」と MCP で、同じ記録から同じ数字が出ること。"""
+    CONDITIONS = [{"field": "humidity", "min": 70}, {"field": "pollen", "min": 3, "pollen_name": "スギ"}]
+
+    def setUp(self):
+        self.data = {"days": 12, "pollen_source": "出典", "daily": [
+            {"day": date(2026, 12, n), "at7_humidity": Decimal(80 if n % 2 else 50), "precipitation_sum": Decimal(n % 3),
+             "levels": {"目のかゆみ": "つらい" if n % 2 else "なし", "鼻水": None if n == 5 else "少しある"} if n != 9 else None,
+             "pollen": {"types": {"樹木": 2}, "plants": {"スギ": 4 if n > 4 else 0}}} for n in range(1, 13)]}
+        for target, kw in (("_connect", {"return_value": mock.MagicMock()}), ("_user_id", {"return_value": 7})):
+            p = mock.patch.object(mcp_server, target, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(mcp_server.web, "page_data", return_value=self.data)
+        self.page_data = p.start()
+        self.addCleanup(p.stop)
+
+    def test_same_numbers_as_the_page(self):
+        box = agent.Toolbox(self.data)
+        args = {"symptom": "目のかゆみ", "conditions": self.CONDITIONS}
+        for name, a, got in (("summarize_trends", {}, mcp_server.summarize_trends()),
+                             ("compare_conditions", args, mcp_server.compare_conditions(**args))):
+            with self.subTest(name):
+                want = json.loads(box.run(name, a))
+                self.assertEqual({k: got[k] for k in want}, want)
+                self.assertEqual((got["from"], got["to"], got["pollen_source"]), ("2026-12-01", "2026-12-12", "出典"))
+
+    def test_period(self):
+        for kw, period in (({}, "30"), ({"days": 1}, "7"), ({"days": 999}, "365"), ({"days": 14, "this_month": True}, "month")):
+            mcp_server.summarize_trends(**kw)
+            self.assertEqual(self.page_data.call_args.args[1:], (7, period))
+
+    def test_errors_tell_how_to_fix(self):
+        with self.assertRaisesRegex(ToolError, "目のかゆみ"):  # ある症状の名前を返す
+            mcp_server.compare_conditions("頭痛", self.CONDITIONS)
+        with self.assertRaisesRegex(ToolError, "min か max"):
+            mcp_server.compare_conditions("鼻水", [{"field": "humidity"}])
+        self.data["daily"] = [{"day": date(2026, 12, 1), "levels": None}]
+        with self.assertRaisesRegex(ToolError, "記録はありません"):
+            mcp_server.summarize_trends()
+
+    def test_rain_averages_are_the_same(self):
+        records = [{"recorded_at": f"2026-12-{n:02}T09:00+09:00", "levels": {"鼻水": "つらい" if n < 5 else "なし", "目": None},
+                    **({"hours_since_rain": h} if h != "?" else {})}
+                   for n, h in enumerate((1.0, 5.9, 6.0, 13.0, None, "?"), 1)]
+        found = {"records": records}
+        want = json.loads(agent.Toolbox(self.data, lambda: found).run("weather_before_records", {}))
+        with mock.patch.object(mcp_server.before, "weather_before", return_value=found), \
+                mock.patch.object(mcp_server, "_cfg"):
+            got = mcp_server.get_weather_before()
+        self.assertEqual(got["averages_by_hours_since_rain"], want["averages_by_hours_since_rain"])
+        self.assertEqual(got["averages_by_hours_since_rain"]["鼻水"]["雨がやんで6時間未満"]["records"], 2)
+
+    def test_schema_is_shared_and_read_only(self):
+        tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+        shared = next(t for t in agent.TOOLS if t["name"] == "compare_conditions")["input_schema"]["properties"]
+        schema = tools["compare_conditions"].input_schema
+        self.assertEqual(schema["properties"]["conditions"]["items"], shared["conditions"]["items"])
+        self.assertEqual(sorted(schema["required"]), ["conditions", "symptom"])
+        for name in ("summarize_trends", "compare_conditions"):
+            self.assertTrue(tools[name].annotations.read_only_hint)
+            self.assertNotIn("user", " ".join(tools[name].input_schema["properties"]))  # だれの記録かは選べない
 
 
 class TransportSecurityTest(unittest.TestCase):

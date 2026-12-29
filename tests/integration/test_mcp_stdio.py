@@ -48,6 +48,7 @@ class McpStdioTest(unittest.TestCase):
         async with Client(params) as c:
             names = {t.name for t in (await c.list_tools()).tools}
             self.assertEqual(names, {"record_symptom", "list_symptoms", "set_home_area", "get_records", "get_weather_before",
+                                         "summarize_trends", "compare_conditions",
                                          "export_my_records", "delete_my_records", "update_record", "delete_record"})
 
             r = await c.call_tool("list_symptoms", {})

@@ -181,13 +181,13 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `http_app.py` | HTTP で待ち受けるアプリ（FastAPI）。画面・API・ログインの窓口と、MCP の SDK が作る `/mcp` を1つに載せる。仕様の画面（`/docs`）は手元だけで、本番には出さない | fastapi・mcp |
 | `web.py` / `web.html` | ブラウザで見る記録のページ（`/app`）。Cognito（Google）でログインした本人の、記録の一覧と傾向（下の「ブラウザで見る記録のページ」） | `dashboard.py`・`repository.py`・`signup.py`・`auth.py`・`oauth_dcr.py`・`pollen.py`・`analysis.py`・fastapi・psycopg |
 | `demo.py` | 画面の見本用に、作り物の記録・天気・花粉を手元の空の DB に入れる | `repository.py` |
-| `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `before.py`・`record.py`・`dashboard.py`・`repository.py`・`area.py`・`pollen.py`・`daily.py`・`auth.py`・`oauth_dcr.py`・`signup.py`・`account.py`・`web.py`・`analysis.py`・mcp |
+| `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧・傾向の計算を MCP の道具として出す（下の「MCP」） | `before.py`・`record.py`・`dashboard.py`・`repository.py`・`area.py`・`pollen.py`・`daily.py`・`auth.py`・`oauth_dcr.py`・`signup.py`・`account.py`・`web.py`・`analysis.py`・`agent.py`・mcp |
 | `auth.py` | MCP の HTTP の認証。Cognito が出したアクセストークン（JWT）を確かめ、Cognito まわりの設定（URL の検査 `check_url` を含む）を読む | PyJWT・mcp |
 | `oauth_dcr.py` | claude.ai に URL を貼るだけで繋がるようにする動的クライアント登録（DCR）の窓口と、そのメタデータ | `auth.py`・fastapi |
 | `signup.py` | 新しい人の登録と、利用規約・プライバシーポリシーへの同意の画面。`/authorize`・`/token` の中継 | `repository.py`・`oauth_dcr.py`・fastapi |
 | `account.py` | 退会：その人の記録と人の行、Cognito のログインのアカウントを消す | `repository.py`・boto3（HTTP で動かすときだけ） |
 | `analysis.py` | `/app` の「AI に聞く」。Amazon Bedrock の Claude に道具を渡し、調べて答えさせる（`BEDROCK_MODEL_ID` が空なら出さない） | `agent.py`・anthropic（使うときだけ） |
-| `agent.py` | 画面の AI が使う道具（読み取りだけ） | なし |
+| `agent.py` | 画面の AI が使う道具（読み取りだけ）。傾向のまとめ・条件で比べる計算は、MCP の道具も同じものを使う | なし |
 | `db_init.py` | `db/init/*.sql` のうち、まだ流していないものを順に流し、`schema_migrations` に記録する（`--migrate`。ECS の1回きりのタスクでも使う）。起動時の「流していない SQL」の警告も | `repository.py`・`config.py` |
 | `lambda_handler.py` | Lambda に載せるときの入り口の見本（今は使わない） | `record.py` |
 
@@ -242,7 +242,9 @@ URL とモデルは `.env` の `OLLAMA_URL`・`OLLAMA_MODEL` で変えられる�
 | `record_symptom` | 症状ごとの段階（`items`：「なし」「少しある」「つらい」、薬が効いていそう・分からないときは null）・メモ・時刻（`recorded_at`、ISO 8601。時差なしは日本時間、省略は今）を1件記録し、その時刻の天気も保存する。保存した id・時刻・段階と天気の要約（取れなければ `weather_error`）を返す |
 | `list_symptoms` | これまでの症状名（よく使う順）。表記ゆれで別の症状にならないよう、記録の前に見る |
 | `get_records` | 直近 `days` 日（7〜365、既定14）の、日ごとの朝7時の天気（天気・気温・湿度・風速・16方位・風力・PM2.5）・1日の雨・症状ごとのいちばん重い段階・予報の印と、最近の記録 |
-| `get_weather_before` | 直近 `days` 日（7〜90、既定14）の記録ごとに、申告した時刻からさかのぼった24時間の、1時間ごとの雨量・湿度（申告した場所の分）と、最後に雨が降ってからの時間・雨の合計・症状の段階を返す（`before.py`） |
+| `get_weather_before` | 直近 `days` 日（7〜90、既定14）の記録ごとに、申告した時刻からさかのぼった24時間の、1時間ごとの雨量・湿度（申告した場所の分）と、最後に雨が降ってからの時間・雨の合計・症状の段階と、雨がやんでからの時間ごとの重さの平均（画面の AI と同じ計算）を返す（`before.py`・`agent.py`） |
+| `summarize_trends` | 目・鼻・全体の傾向（平均・前半と後半・重くなりやすかった条件）をまとめて計算する。期間は `days`（7〜365、既定30）か `this_month`。画面の「AI に聞く」と同じ計算（`agent.py`）で、Bedrock は呼ばない |
+| `compare_conditions` | 症状1つ（`symptom`）について、条件（`conditions`、1〜4個）に合う日と合わない日の平均と日数を比べる。期間と計算は `summarize_trends` と同じ |
 | `set_home_area` | 住まい（市区町村か、その中の地名まで）を登録する（天気はその位置で取る） |
 | `export_my_records` | 自分の記録をすべて書き出す（古い順。時刻・場所・段階・メモと、その時の天気。前の記録に薬の前後・薬の名前があれば、それも。座標・花粉・天気の生データは入れない）。`count_only` で件数だけ |
 | `update_record` | 記録1件の段階（丸ごと入れ替え）・メモを直す。時刻・場所は直せない（消して記録し直す） |

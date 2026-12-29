@@ -1,6 +1,7 @@
 # 画面の AI が使う内部の道具（スキル）一覧
 
 `/app` の「AI に聞く」で、Amazon Bedrock の Claude が使う道具の一覧。実装は `src/allergy_log/agent.py`。
+`summarize_trends` と `compare_conditions` は、claude.ai の Claude にも MCP の道具として出している（下の「MCP でも使う道具」）。
 例の値は、どれも架空の記録で実際に動かした結果（`…` は省略）。
 
 Swagger UI で見て試すとき（手元だけ・架空の記録）：`PYTHONPATH=src .venv/bin/python evals/tools_ui.py` → <http://127.0.0.1:8765/docs>
@@ -13,7 +14,7 @@ Swagger UI で見て試すとき（手元だけ・架空の記録）：`PYTHONPA
 |---|---|---|---|
 | 画面の API | ブラウザ | HTTP（URL がある） | `GET /app/api/summary`、`POST /app/api/analysis` |
 | **内部の道具（この一覧）** | 画面の AI（Bedrock の Claude） | AI が「この道具を、この引数で」と返し、サーバーが関数を実行する。URL はない | `summarize_trends` |
-| MCP の道具 | claude.ai の Claude | HTTP の `/mcp` を通す | `record_symptom`、`get_records` |
+| MCP の道具 | claude.ai の Claude | HTTP の `/mcp` を通す | `record_symptom`、`get_records`、`summarize_trends` |
 
 つながり：ブラウザが `POST /app/api/analysis` に質問を送る → サーバーが AI に質問と道具の一覧を渡す → AI が選んだ道具をサーバーが実行し、JSON を AI に返す → AI が答えの文章を書く。
 
@@ -32,6 +33,16 @@ Swagger UI で見て試すとき（手元だけ・架空の記録）：`PYTHONPA
 - メモ・薬・場所・記録の id は返さない
 - 平均（`average`）は 0＝なし・1＝少しある・2＝つらい
 - 引数を間違えると、データの代わりに直し方の文を返し、AI が呼び直す（例：「from_day は YYYY-MM-DD の形で渡してください」）
+
+## MCP でも使う道具
+
+画面で聞いても claude.ai で聞いても同じ数字になるように、計算は `agent.py` の1か所だけに置き、`mcp_server.py` はそれを呼ぶ。MCP から Bedrock は呼ばない（答えの文章は claude.ai の Claude が書く）。
+
+| 画面の AI の道具 | MCP の道具 | 違い |
+|---|---|---|
+| `summarize_trends`・`compare_conditions` | 同じ名前 | 期間を引数で選ぶ：`days`（7〜365、既定30）か `this_month`（今月1日から）。結果に、見た期間・症状名・花粉の種類・花粉の出典も入る |
+| `weather_before_records` | `get_weather_before` | 雨がやんでからの時間ごとの平均は同じ計算。MCP は1時間ごとの値と場所も返す。期間は `days`（7〜90、既定14） |
+| `read_records` | `get_records` | 別の作り（最近の記録のメモ・場所・id も返す） |
 
 ## リクエストとレスポンスの例
 

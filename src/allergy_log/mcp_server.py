@@ -39,7 +39,7 @@ from mcp_types import ToolAnnotations
 from . import area as areas
 from . import pollen, repository
 from .auth import CognitoSettings, CognitoTokenVerifier, parse_settings
-from . import account, analysis, before, db_init, oauth_dcr, signup, web
+from . import account, agent, analysis, before, db_init, oauth_dcr, signup, web
 from .oauth_dcr import DcrSettings, parse_dcr_settings
 from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
@@ -53,7 +53,7 @@ MAX_NOTE = 200   # メモの長さの上限（画面と同じ）
 HTTP_HOST = "127.0.0.1"  # HTTP は既定でこのアドレスだけで待ち受ける（LAN からは繋がらない）
 CONTAINER_HOST = "0.0.0.0"  # AWS のコンテナ（ECS）の中だけ。ロードバランサーから届くように全部で待ち受ける（MCP_HOST）
 DEFAULT_MCP_PORT = 8766  # ダッシュボード（8765）の隣
-MIN_DAYS, MAX_DAYS = 7, 365  # get_records の日数（dashboard.summary と同じ範囲）
+MIN_DAYS, MAX_DAYS = 7, 365  # get_records・傾向の道具の日数（dashboard.summary と同じ範囲）
 # 段階の入力の形（数字は ValueError で、言葉で渡すよう分かる文を返したいので、型は Any にして clean_items で確かめる）
 LEVEL_SCHEMA = {"additionalProperties": {"enum": ["なし", "少しある", "つらい", None]}}
 # 風向（度）→ 16方位。DB のビュー symptom_with_weather の wind_dir_16 と同じ並び
@@ -405,6 +405,23 @@ def records(conn, user_id: int, days: int = 14) -> dict[str, Any]:
     }
 
 
+def trend(conn, user_id: int, name: str, args: Mapping, *, days: int = 30, this_month: bool = False) -> dict[str, Any]:
+    """画面の「AI に聞く」と同じ道具（agent.py）を、同じデータ（web.page_data）で動かす。計算はここに書かない。
+
+    使い方の誤りは agent.ToolError。見た期間・症状名・花粉の種類も添える（画面の AI には、最初に渡しているもの）。
+    """
+    data = web.page_data(conn, user_id, "month" if this_month else str(clamp_days(days)))
+    box = agent.Toolbox(data)
+    return {**box.overview(), **json.loads(box.run(name, args)),
+            **({"pollen_source": data["pollen_source"]} if data.get("pollen_source") else {})}
+
+
+def weather_before_with_averages(conn, cfg, user_id: int, days: int) -> dict[str, Any]:
+    """記録ごとの申告前の天気に、画面の AI と同じ計算の、雨がやんでからの時間ごとの平均を添える。"""
+    out = before.weather_before(conn, cfg, user_id=user_id, days=days)
+    return {**out, "averages_by_hours_since_rain": agent.averages_by_hours_since_rain(out["records"])}
+
+
 # ---- MCP の道具（上の関数を呼ぶだけ） ----
 
 _config: Config | None = None
@@ -448,7 +465,9 @@ def _db_error(e: psycopg.Error) -> ToolError:
 
 INSTRUCTIONS = ("アレルギーなどの体調の不調を記録し、その時点の天気（気温・湿度・風・PM2.5・黄砂）と並べて見るための道具。"
                 "ユーザーが症状を話したら record_symptom で記録する。症状名は list_symptoms の既存の名前にそろえる。"
-                "原因の当たりをつけるときは get_records で日ごとの天気と症状を読む。"
+                "症状の傾向や、天気・花粉との関係を聞かれたら、自分で数えたり平均を出したりせず、"
+                "広く聞かれたら summarize_trends、決まった条件なら compare_conditions の数字で答える（記録のページの「AI に聞く」と同じ計算）。"
+                "日ごとの様子や特定の日のことは get_records で読む。"
                 "雨がやんで何時間後か、申告の前の雨や湿度の流れは get_weather_before で見る。"
                 "天気は、答えた場所（record_symptom の place。出先なら那覇市・名護市屋部など）と時刻で取り、場所の話がなければ住まいで取る。"
                 "ユーザーが住まいを話したら（引っ越しも）set_home_area で登録する。"
@@ -544,7 +563,8 @@ def set_home_area(
 
 GET_RECORDS_DESCRIPTION = ("直近 days 日（7〜365、既定14）の、日ごとの天気（朝7時の天気・気温・湿度・風速・16方位の風向・風力・PM2.5・黄砂、"
                            "1日の雨量、花粉指数）と、症状ごとのその日いちばん重い段階（なし／少しある／つらい。値なしは null）、最近の記録数件を返す。段階の定義は record_symptom の説明のとおり。"
-                           "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5・黄砂・花粉 など）を分析したり、最近の様子をまとめたりするときに使う。"
+                           "最近の様子や、特定の日のこと、時間の流れを見るときに使う。"
+                           "症状と天気の関係（雨の翌日・湿度・風向き・PM2.5・黄砂・花粉 など）は、ここから自分で数えず、summarize_trends・compare_conditions で出す。"
                            "forecast に入っている値は予報で、あとで確定値に置き換わる。"
                            "日ごとの天気は住まいの分。最近の記録の place は答えた場所で、その天気はその場所で取ったもの。"
                            "home_area は天気を取っている住まい（市区町村か、その中の地名まで。null なら未登録）。"
@@ -564,6 +584,7 @@ def get_records(
 GET_WEATHER_BEFORE_DESCRIPTION = (
     f"直近 days 日（{before.MIN_DAYS}〜{before.MAX_DAYS}、既定14）の記録ごとに、申告した時刻からさかのぼった {before.HOURS_BEFORE} 時間の、1時間ごとの雨量と湿度を返す（申告した場所の分）。"
     "最後に雨が降ってから申告までの時間（hours_since_rain）・雨の合計（rain_total_mm）・症状ごとの段階も入る。"
+    "雨がやんでからの時間で分けた症状の重さの平均（averages_by_hours_since_rain。0＝なし・1＝少しある・2＝つらい、records は件数）も返るので、平均は自分で出さずこれを使う。"
     "「雨がやんで何時間後につらいか」「申告の前に湿度が上がっていたか」のように、申告の前の天気の流れと症状の関係を見るときに使う。"
     "日ごとの天気・花粉・PM2.5 は get_records で見る。"
     "weather_error のある記録は、天気の一部か全部が取れていない。少し待って呼び直すと取れることがある。")
@@ -574,9 +595,46 @@ def get_weather_before(
 ) -> dict[str, Any]:
     try:
         with _connect() as conn:
-            return before.weather_before(conn, _cfg(), user_id=_user_id(conn), days=days)
+            return weather_before_with_averages(conn, _cfg(), _user_id(conn), days)
     except psycopg.Error as e:
         raise _db_error(e) from None
+
+
+# 画面の AI の道具の説明と引数の形を、そのまま使う（2か所に書かない）
+_AGENT_TOOLS = {t["name"]: t for t in agent.TOOLS}
+_COMPARE_PROPS = _AGENT_TOOLS["compare_conditions"]["input_schema"]["properties"]
+TREND_NOTES = ("記録のページの「AI に聞く」と同じ計算なので、同じ期間なら同じ数字になる。見た期間は from・to で返る。"
+               "答えるときは、根拠の日数と平均を添え、相関であって原因ではない書き方にする。caution があるときや日数が少ないときは、そう伝える。"
+               "診断や薬の助言はしない。花粉の値をユーザーに見せるときは pollen_source（出典）も添える。")
+SUMMARIZE_TRENDS_DESCRIPTION = _AGENT_TOOLS["summarize_trends"]["description"] + TREND_NOTES
+COMPARE_CONDITIONS_DESCRIPTION = _AGENT_TOOLS["compare_conditions"]["description"] + TREND_NOTES
+TrendDays = Annotated[int, Field(description=f"さかのぼる日数（{MIN_DAYS}〜{MAX_DAYS}、既定30。範囲外は端にそろえる）")]
+ThisMonth = Annotated[bool, Field(description="true なら、今月1日から今日まで（days は使わない）")]
+
+
+def _run_trend(name: str, args: Mapping, days: int, this_month: bool) -> dict[str, Any]:
+    try:
+        with _connect() as conn:
+            return trend(conn, _user_id(conn), name, args, days=days, this_month=this_month)
+    except agent.ToolError as e:  # 直し方の文。Claude が読んで呼び直す
+        raise ToolError(str(e)) from None
+    except psycopg.Error as e:
+        raise _db_error(e) from None
+
+
+def summarize_trends(days: TrendDays = 30, this_month: ThisMonth = False) -> dict[str, Any]:
+    return _run_trend("summarize_trends", {}, days, this_month)
+
+
+def compare_conditions(
+    symptom: Annotated[str, Field(description="症状の名前。list_symptoms の名前のとおりに書く")],
+    conditions: Annotated[list[dict[str, Any]], Field(
+        description=_COMPARE_PROPS["conditions"]["description"],
+        json_schema_extra={"items": _COMPARE_PROPS["conditions"]["items"]})],
+    days: TrendDays = 30,
+    this_month: ThisMonth = False,
+) -> dict[str, Any]:
+    return _run_trend("compare_conditions", {"symptom": symptom, "conditions": conditions}, days, this_month)
 
 
 EXPORT_DESCRIPTION = ("ユーザー自身の記録を、すべて書き出す（古い順。時刻・場所・症状ごとの段階・メモと、その時の天気。前の記録に薬の前後・薬の名前があれば、それも）。"
@@ -703,7 +761,7 @@ def _no_decode(token: str):
 
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None,
                   delete_login: Callable[[str], None] | None = None) -> MCPServer:
-    """道具9つ（退会の道具を載せると10）を載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
+    """道具11（退会の道具を載せると12）を載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
 
     delete_login（Cognito のユーザーを消す関数。account.cognito_deleter）を渡すと、退会の道具 delete_my_account も載せる。
     """
@@ -721,6 +779,10 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
                     annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True,
                                                 openWorldHint=True))
     server.add_tool(get_records, title="天気と症状の記録を見る", description=GET_RECORDS_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    server.add_tool(summarize_trends, title="症状の傾向をまとめる", description=SUMMARIZE_TRENDS_DESCRIPTION,
+                    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    server.add_tool(compare_conditions, title="条件に合う日と合わない日を比べる", description=COMPARE_CONDITIONS_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     server.add_tool(get_weather_before, title="申告の前の1時間ごとの天気を見る", description=GET_WEATHER_BEFORE_DESCRIPTION,
                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))

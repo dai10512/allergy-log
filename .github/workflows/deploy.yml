@@ -38,7 +38,7 @@ jobs:
           ALLERGY_LOG_PG_URL: postgresql://postgres@127.0.0.1:5432/postgres
         run: |
           python -m unittest discover -s tests
-          python -m unittest tests.integration.test_db_migrate tests.integration.test_morning_sql
+          python -m unittest tests.integration.test_db_migrate tests.integration.test_morning_sql tests.integration.test_trends_sql
 
   terraform:
     runs-on: ubuntu-latest
