@@ -28,7 +28,7 @@
 
 ## 構成
 
-<img src="docs/architecture.png" width="100%" alt="AWS の構成図。使う人はブラウザか claude.ai から CloudFront に入り、VPC の中の内部 ALB を通って、常に1台動く Fargate（FastAPI）に届く。記録と天気は RDS の PostgreSQL に入る。別の Fargate が、EventBridge Scheduler で1日1回動いて天気と花粉を取る。ログインは Cognito、AI の答えは Bedrock を使う">
+<img src="docs/architecture.png" width="100%" alt="AWS の構成図。使う人はブラウザか claude.ai から CloudFront に入り、2つの AZ にまたがる VPC の中の内部 ALB を通って、常に1台動く Fargate（FastAPI）に届く。記録と天気は RDS の PostgreSQL に入る。別の Fargate が、EventBridge Scheduler で1日1回動いて天気と花粉を取る。ログインは Cognito、AI の答えは Bedrock を使う">
 
 矢印は「呼び出す側 → 呼び出される側」です（答えが戻る向きは書いていません）。
 
@@ -37,7 +37,13 @@
 - **毎日の天気をためる**：EventBridge Scheduler → Fargate（1日1回）→ 天気と花粉の API から取り、RDS に入れる
 - **新しい版を出す**：GitHub Actions が Terraform で AWS の設定を反映し、イメージを ECR に置いて、2つの Fargate が使う版を入れ替える
 
-パブリック・プライベートのサブネットは、それぞれ2つの AZ に1つずつあります。図では、流れが見えるように並べ替えています。
+ネットワークは2つの AZ にまたがります。
+
+- **ALB**：両方の AZ に置く
+- **Fargate**：どちらかの AZ で動く（常に動くのは1台）
+- **RDS**：片方の AZ に1台だけ（予備は置かない）
+
+サブネットは、パブリックとプライベートが AZ ごとに1つずつです。図では、流れが見えるように、同じサブネットを左右に分けて描いています。
 
 図の元は [docs/architecture.drawio](docs/architecture.drawio) です。直したら、draw.io で `docs/architecture.png` に書き出します。
 
