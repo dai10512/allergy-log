@@ -185,7 +185,8 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `oauth_dcr.py` | claude.ai に URL を貼るだけで繋がるようにする動的クライアント登録（DCR）の窓口と、そのメタデータ | `auth.py`・starlette |
 | `signup.py` | 新しい人の登録と、利用規約・プライバシーポリシーへの同意の画面。`/authorize`・`/token` の中継 | `repository.py`・`oauth_dcr.py`・starlette |
 | `account.py` | 退会：その人の記録と人の行、Cognito のログインのアカウントを消す | `repository.py`・boto3（HTTP で動かすときだけ） |
-| `analysis.py` | `/app` の「AI に傾向を聞く」。Amazon Bedrock の Claude に傾向の分析を頼む（`BEDROCK_MODEL_ID` が空なら出さない） | anthropic（使うときだけ） |
+| `analysis.py` | `/app` の「AI に聞く」。Amazon Bedrock の Claude に道具を渡し、調べて答えさせる（`BEDROCK_MODEL_ID` が空なら出さない） | `agent.py`・anthropic（使うときだけ） |
+| `agent.py` | 画面の AI が使う道具（読み取りだけ） | なし |
 | `db_init.py` | `db/init/*.sql` のうち、まだ流していないものを順に流し、`schema_migrations` に記録する（`--migrate`。ECS の1回きりのタスクでも使う）。起動時の「流していない SQL」の警告も | `repository.py`・`config.py` |
 | `lambda_handler.py` | Lambda に載せるときの入り口の見本（今は使わない） | `record.py` |
 
@@ -393,15 +394,26 @@ AWS 側（CloudFront のドメインは infra/app で決まるので、2回に�
 DATABASE_URL=postgresql://...@127.0.0.1:5432/... PYTHONPATH=src .venv/bin/python -m allergy_log.demo --days 90
 ```
 
-### 傾向の分析（Bedrock。`src/allergy_log/analysis.py`）
+### 画面の AI（Bedrock。`src/allergy_log/analysis.py`・`agent.py`）
 
-`/app` の傾向の下の「AI にまとめて読み取ってもらう」の「傾向を聞く」を押すと、その期間の記録を Amazon Bedrock の Claude（モデルは `BEDROCK_MODEL_ID` で選ぶ。日本の中だけで動く `jp.anthropic.claude-` のものなら何でもよい。今は Sonnet 4.6。5.5 の世代は、AWS がこのアカウントに開けていない（2026-12-28）。bedrock-runtime。処理は東京・大阪の中だけ）が読み取り、400字くらいで返す。
+`/app` の「天気との関係」の「AI に聞く」で質問すると、Amazon Bedrock の Claude が道具を選んで記録を調べ、400字くらいで答える（質問を書かなければ、期間の傾向を答える）。モデルは `BEDROCK_MODEL_ID` で選ぶ。日本の中だけで動く `jp.anthropic.claude-` のものなら何でもよい。今は Sonnet 4.6。5.5 の世代は、AWS がこのアカウントに開けていない（2026-12-28）。bedrock-runtime。処理は東京・大阪の中だけ。
 
-- 渡すのは日ごとの集計だけ（日付・症状ごとの段階・朝7時の天気・雨・花粉）。メモ・薬・場所・記録の id は渡さない。症状名は自由入力なので、30字を超えるものは渡さない
-- 頼んだ中身と答えはログに出さない（出すのは stop_reason とトークンの数だけ）
-- 記録のある日が3日より少ないと分析しない。1人あたり30秒に1回・24時間で20回まで（タスクのメモリで数えるので、配置し直すと数え直しになる。タスクが1つの前提）
-- `POST /app/api/analysis`（Origin を確かめる。費用がかかるので、ほかのサイトからは呼ばせない）
+流れ（`Analyzer`）：質問と記録のあらましを渡す → AI が道具を選ぶ → サーバーが実行して結果を返す → くり返し → 答え。AI を呼ぶのは1回の質問で5回まで。5回目か、始めて50秒を過ぎたら、道具を使わせずにまとめさせる。
+
+| 道具（`agent.py`） | すること |
+|---|---|
+| `read_records` | 日ごとの症状・朝7時の天気・雨・花粉を読む |
+| `compare_conditions` | 条件（組み合わせ・前の日の値も）に合う日と合わない日で、症状の重さの平均と日数を計算する |
+| `weather_before_records` | 記録の前24時間の雨と湿度、雨がやんでからの時間ごとの平均（`before.py` を使う） |
+
+- 道具は読み取りだけ。だれの記録かはサーバーがログインから決め、AI の引数では選べない
+- 渡すのは、質問の文と道具の結果だけ。メモ・薬・場所・記録の id は渡さない。症状名は自由入力なので、30字を超えるものは渡さない
+- 質問・頼んだ中身・答えはログに出さない（出すのは stop_reason・トークンの数・道具の名前だけ）
+- 記録のある日が3日より少ないと答えない。1人あたり30秒に1回・24時間で20問まで（タスクのメモリで数えるので、配置し直すと数え直しになる。タスクが1つの前提）
+- `POST /app/api/analysis`（Origin を確かめる。費用がかかるので、ほかのサイトからは呼ばせない）。答えは1行に1つの JSON（`step`・`answer`・`error`）で順に流す。Bedrock からは流さずに受け取るので、許可は `bedrock:InvokeModel` だけでよい
 - 認証は ECS のタスクロール（推論プロファイルと東京・大阪のモデルへの `bedrock:InvokeModel`。`infra/app/ecs.tf` の `task_bedrock`）
+- `SYSTEM`・道具の説明・モデルを変えたら、`evals/ask_ai.py` で採点する（答えの分かっている架空の記録に10問。本物の Bedrock を呼ぶので費用がかかる）
+- 渡すものを増やすときは、プライバシーポリシーも直して `TERMS_VERSION` を上げる
 
 | 名前 | 例 | 中身 |
 |---|---|---|

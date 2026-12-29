@@ -193,6 +193,8 @@
   .ai button { font: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
                background: var(--soft); color: var(--text); cursor: pointer; min-height: 40px; }
   .ai button:disabled { opacity: .6; cursor: progress; }
+  .ai textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 8px 10px; margin: 8px 0;
+                 border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--text); resize: vertical; }
   .ai-out { white-space: pre-wrap; line-height: 1.7; margin: 10px 0 0; }
 </style>
 </head>
@@ -256,10 +258,15 @@
       <p class="muted legend">記録が少ないうちは偶然の差が大きく出ます。原因を決めるものではなく、当たりをつけるための目安です。</p>
     </div>
     <div class="card ai" id="ai" hidden>
-      <h2>AI に傾向を聞く</h2>
-      <p class="muted">上は「症状1つ × 天気1項目」の計算です。こちらは、この期間の症状と天気を AI がまとめて読み、「湿度が高く風も強い日」のような組み合わせも含めて文章で答えます。</p>
-      <p class="muted">Amazon Bedrock の Claude に渡すのは、日ごとの症状の段階と、その日の朝7時の天気・雨・花粉だけです。メモ・薬・場所は渡しません。記録のある日が3日以上必要です。</p>
-      <button type="button" id="ai-run">傾向を聞く</button>
+      <h2>AI に聞く</h2>
+      <p class="muted">記録について、知りたいことを書いてください。AI が、記録を読む・条件で比べる・記録の前の雨を調べる、の中から要るものを選んで調べ、文章で答えます。何も書かずに押すと、この期間の傾向を答えます。</p>
+      <form id="ai-form">
+        <label class="sr" for="ai-q">AI への質問</label>
+        <textarea id="ai-q" rows="2" maxlength="200" placeholder="例：湿度が高くて風も強い日は、鼻がつらい？"></textarea>
+        <button type="submit" id="ai-run">聞く</button>
+      </form>
+      <p class="muted">Amazon Bedrock の Claude に渡すのは、書いた質問と、選んだ期間の症状の段階・記録の時刻・天気・雨・花粉だけです。記録のメモ・薬・場所は渡しません。質問には、名前などの個人の情報を書かないでください。記録のある日が3日以上必要です。</p>
+      <p class="muted" id="ai-step" role="status"></p>
       <p class="ai-out" id="ai-out" aria-live="polite"></p>
     </div>
   </section>
@@ -796,36 +803,66 @@ document.getElementById("mcp-copy").addEventListener("click", async () => {
   copyTimer = setTimeout(() => { status.textContent = ""; }, 2500);
 });
 
-// AI に傾向を聞く（答えは textContent で入れる）
-const AI_TIMEOUT_MS = 60000;
+// AI に聞く（途中経過と答えは、1行に1つの JSON で順に届く。どちらも textContent で入れる）
+const AI_TIMEOUT_MS = 100000;
+const AI_FAILED = "分析できませんでした。しばらくしてから、もう一度押してください";
 let aiCtl = null;
-// 期間が変わったとき：待っている分析を止め、ボタンを戻し、前の答えを消す
+function aiShow(step, answer) {
+  document.getElementById("ai-step").textContent = step;
+  document.getElementById("ai-out").textContent = answer;
+}
+// 期間が変わったとき：待っている分析を止め、ボタンを戻し、前の答えを消す（書いた質問は残す）
 function aiReset() {
   if (aiCtl) { aiCtl.abort(); aiCtl = null; }
   document.getElementById("ai-run").disabled = false;
-  document.getElementById("ai-out").textContent = "";
+  aiShow("", "");
 }
-document.getElementById("ai-run").addEventListener("click", async (ev) => {
-  const btn = ev.currentTarget, out = document.getElementById("ai-out"), period = currentPeriod;
+// 届いた分を行に分けて、1行ずつ渡す
+async function readLines(res, onLine) {
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let rest = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    rest += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    const lines = rest.split("\n");
+    rest = lines.pop();
+    lines.filter((l) => l.trim()).forEach((l) => onLine(JSON.parse(l)));
+    if (done) return;
+  }
+}
+document.getElementById("ai-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const btn = document.getElementById("ai-run"), period = currentPeriod;
   if (aiCtl) aiCtl.abort();
   const ctl = new AbortController();
   aiCtl = ctl;
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, AI_TIMEOUT_MS);
   btn.disabled = true;
-  out.textContent = "読み取っています…（数十秒かかることがあります）";
+  aiShow("質問を送っています…", "");
   try {
-    const res = await fetch(`/app/api/analysis?period=${encodeURIComponent(period)}`, { method: "POST", credentials: "same-origin", signal: ctl.signal });
+    const res = await fetch(`/app/api/analysis?period=${encodeURIComponent(period)}`, {
+      method: "POST", credentials: "same-origin", signal: ctl.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: document.getElementById("ai-q").value.trim() }),
+    });
     if (res.status === 401) { location.assign("/app/login"); return; }
-    let data = null;
-    try { data = await res.json(); } catch (e) { /* JSON でない応答 */ }
-    if (ctl !== aiCtl || period !== currentPeriod) return;  // 待っている間に期間を変えた
-    const text = data && typeof data.text === "string" ? data.text.trim() : "";
-    out.textContent = res.ok && text ? text : ((data && data.error) || "分析できませんでした。しばらくしてから、もう一度押してください");
+    if (!res.ok) {
+      let data = null;
+      try { data = await res.json(); } catch (e) { /* JSON でない応答 */ }
+      if (ctl === aiCtl) aiShow("", (data && data.error) || AI_FAILED);
+      return;
+    }
+    let result = "";
+    await readLines(res, (event) => {
+      if (ctl !== aiCtl) return;  // 待っている間に期間を変えた
+      if (event.type === "step") aiShow(`${event.text}…（数十秒かかることがあります）`, "");
+      else result = event.type === "answer" ? event.text : event.error;
+    });
+    if (ctl === aiCtl) aiShow("", result || AI_FAILED);
   } catch (e) {
     if (ctl !== aiCtl) return;  // 期間の切り替えなどで中止した（ボタンは aiReset が戻す）
-    out.textContent = timedOut ? "時間がかかりすぎたので止めました。しばらくしてから、もう一度押してください"
-      : "分析できませんでした。しばらくしてから、もう一度押してください";
+    aiShow("", timedOut ? "時間がかかりすぎたので止めました。しばらくしてから、もう一度押してください" : AI_FAILED);
   } finally {
     clearTimeout(timer);
     if (aiCtl === ctl) { aiCtl = null; btn.disabled = false; }

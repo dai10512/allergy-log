@@ -31,16 +31,18 @@ import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import anyio
 from psycopg.rows import dict_row
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
-from . import pollen, repository, signup
+from . import before, pollen, repository, signup
 from .weather import weather_text
-from .analysis import AnalysisError, Analyzer
+from .agent import Toolbox
+from .analysis import MAX_QUESTION, AnalysisError, Analyzer
 from .auth import CognitoSettings, CognitoTokenVerifier
 from .dashboard import _json_default, summary
 from .oauth_dcr import DcrSettings
@@ -125,6 +127,31 @@ def hide_query_in_access_log() -> None:
     lg = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, _HideQuery) for f in lg.filters):
         lg.addFilter(_HideQuery())
+
+
+MAX_QUESTION_BODY = 4096  # 質問の本文（JSON）の大きさの上限（バイト）
+# 座標のない「既定の地点」の記録は、天気なしになる（この画面は .env の座標を持たない）
+NO_DEFAULT_PLACE = SimpleNamespace(latitude=None, longitude=None)
+
+
+async def _question(request: Request) -> str:
+    """本文 {"question": "..."} の質問。本文がなければ空（傾向を聞いたとみなす）。形が違えば ValueError。"""
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_QUESTION_BODY:
+            raise ValueError(f"質問は {MAX_QUESTION} 字までにしてください")
+    if not body:
+        return ""
+    try:
+        question = json.loads(body).get("question", "")
+    except (ValueError, AttributeError):
+        question = None
+    if not isinstance(question, str):
+        raise ValueError("質問の形が違います")
+    if len(question.strip()) > MAX_QUESTION:
+        raise ValueError(f"質問は {MAX_QUESTION} 字までにしてください")
+    return question
 
 
 def page_data(conn, user_id: int, period: str) -> dict:
@@ -619,19 +646,38 @@ def routes(s: WebSettings, cs: CognitoSettings, connect: Callable[[], object],
         if period not in PERIODS:
             return JSONResponse({"error": "期間が違います"}, status_code=400, headers=headers)
 
-        def run() -> str:
+        try:
+            question = await _question(request)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400, headers=headers)
+
+        def start():
             with connect() as conn:
                 data = page_data(conn, user_id, period)
-            return analyzer.analyze(user_id, data)
+
+            def load_before() -> dict:  # AI が道具で頼んだときだけ読む。user_id はログインから決めたもの
+                with connect() as conn:
+                    return before.weather_before(conn, NO_DEFAULT_PLACE, user_id=user_id, days=len(data["daily"]))
+            return analyzer.start(user_id, Toolbox(data, load_before), question)
+        failed = "分析できませんでした。しばらくしてから、もう一度押してください"
         try:
-            text = await anyio.to_thread.run_sync(run)
+            events = await anyio.to_thread.run_sync(start)
         except AnalysisError as e:
             return JSONResponse({"error": str(e)}, status_code=e.status, headers=headers)
         except Exception as e:  # noqa: BLE001  中身はログに出さない
             log.warning("分析できませんでした（%s）", type(e).__name__)
-            return JSONResponse({"error": "分析できませんでした。しばらくしてから、もう一度押してください"},
-                                status_code=503, headers=headers)
-        return JSONResponse({"text": text, "model": analyzer.s.model_id}, headers=headers)
+            return JSONResponse({"error": failed}, status_code=503, headers=headers)
+
+        def lines():  # 1行に1つの JSON。ここからは状態コードを変えられないので、誤りも1行で送る
+            try:
+                for event in events:
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
+            except AnalysisError as e:
+                yield json.dumps({"type": "error", "error": str(e)}, ensure_ascii=False) + "\n"
+            except Exception as e:  # noqa: BLE001
+                log.warning("分析できませんでした（%s）", type(e).__name__)
+                yield json.dumps({"type": "error", "error": failed}, ensure_ascii=False) + "\n"
+        return StreamingResponse(lines(), media_type="application/x-ndjson", headers=headers)
 
     found = [
         (APP_PATH, ["GET"], app_page),
