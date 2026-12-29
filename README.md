@@ -44,9 +44,11 @@
 
 サブネットは、パブリックとプライベートが AZ ごとに1つずつです。図では、Fargate と RDS を「AZ 1つ目」に置いて描いていますが、実際にどちらの AZ になるかは決めていません。
 
+Fargate は、NAT を使わずに外の API を呼ぶため、パブリックサブネットに置いて公開 IP を付けています。外から入れるのは ALB からだけです。
+
 ### 公開と裏方
 
-<img src="docs/operations.png" width="100%" alt="公開と裏方の図。GitHub Actions が、イメージを ECR に置き、Fargate を新しい版に入れ替える。Fargate は、ECR からイメージを取り出し、Secrets Manager のパスワードを読み、CloudWatch にログを書く">
+<img src="docs/operations.png" width="100%" alt="公開と裏方の図。GitHub Actions が、Terraform で AWS の設定を反映し、イメージを ECR に置き、Fargate を新しい版に入れ替える。Fargate は、ECR からイメージを取り出し、Secrets Manager のパスワードを読み、CloudWatch にログを書く">
 
 - **新しい版を出す**：GitHub Actions が Terraform で AWS の設定を反映し、イメージを ECR に置いて、2つの Fargate が使う版を入れ替える
 - **動かすときの裏方**：Fargate は、パスワードを Secrets Manager から読み、ログを CloudWatch に書く
@@ -74,7 +76,7 @@
 ## テストと配信
 
 - 単体テストは約380件。GitHub Actions では、本物の PostgreSQL を使ったマイグレーションの試験と、Terraform・コンテナのイメージの確認も行う
-- `main` へのマージで、テストのあとに ECS へ配信するワークフローを用意している。AWS の鍵は GitHub に置かず、OIDC で一時的な権限をもらう
+- `main` へのマージで、テストのあとに AWS の設定（Terraform）と ECS へ自動で配信する。AWS の鍵は GitHub に置かず、OIDC で一時的な権限をもらう
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
