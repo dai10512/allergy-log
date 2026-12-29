@@ -3,7 +3,7 @@
 `/app` の「AI に聞く」で、Amazon Bedrock の Claude が使う道具の一覧。実装は `src/allergy_log/agent.py`。
 例の値は、どれも架空の記録で実際に動かした結果（`…` は省略）。
 
-Swagger UI で見て試すとき（手元だけ・架空の記録）：`PYTHONPATH=src .venv/bin/python evals/tools_ui.py` → <http://127.0.0.1:8765/>
+Swagger UI で見て試すとき（手元だけ・架空の記録）：`PYTHONPATH=src .venv/bin/python evals/tools_ui.py` → <http://127.0.0.1:8765/docs>
 
 ## API との違い
 

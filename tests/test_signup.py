@@ -10,11 +10,12 @@ import unittest
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from starlette.testclient import TestClient
+from fastapi.testclient import TestClient
 
 from allergy_log import mcp_server, signup
 from allergy_log.auth import CognitoTokenVerifier
-from allergy_log.mcp_server import auth_settings, create_server, transport_security
+from allergy_log.http_app import create_app
+from allergy_log.mcp_server import auth_settings, create_server, login_routes, transport_security
 from tests.test_oauth_dcr import CALLBACK, DOMAIN, PUBLIC, SCOPE, settings
 
 ORIGIN = "https://d111111abcdef8.cloudfront.net"
@@ -206,10 +207,9 @@ class HttpBase(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        server = create_server(auth=auth_settings(cs, self.d), token_verifier=verifier, dcr=self.d,
-                               delete_login=self.delete_login)
-        app = server.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
-                                         transport_security=transport_security(8766, cs.resource_url))
+        server = create_server(auth=auth_settings(cs, self.d), token_verifier=verifier, delete_login=self.delete_login)
+        app = create_app(server, transport_security(8766, cs.resource_url),
+                         login_routes(self.d, verifier, self.delete_login))
         self.c = TestClient(app, base_url=ORIGIN, follow_redirects=False)
 
     def token(self, **form):

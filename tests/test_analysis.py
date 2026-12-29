@@ -14,11 +14,11 @@ from unittest import mock
 
 import anthropic
 import httpx2 as httpx  # anthropic の SDK が使う HTTP のライブラリ（誤りの型を作るため）
-from starlette.applications import Starlette
-from starlette.routing import Route
-from starlette.testclient import TestClient
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from allergy_log import agent, analysis, web
+from allergy_log.http_app import add_routes
 from tests.test_web import CS, ORIGIN, SUB, S, FakeConn
 
 SETTINGS = analysis.AnalysisSettings(model_id="jp.anthropic.claude-haiku-5-5", region="ap-northeast-1")
@@ -353,9 +353,9 @@ class HttpTest(unittest.TestCase):
         self.c = self.app(self.analyzer)
 
     def app(self, analyzer):
-        routes = web.routes(S, CS, lambda: FakeConn(), decode=self.decode, analyzer=analyzer)
-        return TestClient(Starlette(routes=[Route(p, f, methods=m) for p, m, f in routes]),
-                          base_url=ORIGIN, follow_redirects=False)
+        app = FastAPI()
+        add_routes(app, web.routes(S, CS, lambda: FakeConn(), decode=self.decode, analyzer=analyzer))
+        return TestClient(app, base_url=ORIGIN, follow_redirects=False)
 
     def post(self, **kw):
         return self.c.post("/app/api/analysis", params={"period": "30"}, headers={"Origin": ORIGIN}, **kw)

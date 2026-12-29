@@ -178,12 +178,13 @@ PYTHONPATH=src .venv/bin/python -m allergy_log.record --items "目のかゆみ=�
 | `before.py` | 記録ごとの、申告前24時間の1時間ごとの雨と湿度を、読むときに組み立てる（DB には書かない）。`hourly_weather` にある時刻はそこから、ない時刻（出先・今日の取得のあと）だけ Open-Meteo から取る。長さは `HOURS_BEFORE` | `record.py`・`repository.py`・`weather.py` |
 | `refetch.py` | 記録のときに天気が取れなかった記録を拾い、記録の時刻と場所で取り直す（90日前まで） | `record.py`・`repository.py` |
 | `dashboard.py` / `dashboard.html` | 話しかけて記録し、天気と症状を見るローカル専用の画面 | 上のすべて |
-| `web.py` / `web.html` | ブラウザで見る記録のページ（`/app`）。Cognito（Google）でログインした本人の、記録の一覧と傾向（下の「ブラウザで見る記録のページ」） | `dashboard.py`・`repository.py`・`signup.py`・`auth.py`・`oauth_dcr.py`・`pollen.py`・`analysis.py`・starlette・psycopg |
+| `http_app.py` | HTTP で待ち受けるアプリ（FastAPI）。画面・API・ログインの窓口と、MCP の SDK が作る `/mcp` を1つに載せる。仕様の画面（`/docs`）は手元だけで、本番には出さない | fastapi・mcp |
+| `web.py` / `web.html` | ブラウザで見る記録のページ（`/app`）。Cognito（Google）でログインした本人の、記録の一覧と傾向（下の「ブラウザで見る記録のページ」） | `dashboard.py`・`repository.py`・`signup.py`・`auth.py`・`oauth_dcr.py`・`pollen.py`・`analysis.py`・fastapi・psycopg |
 | `demo.py` | 画面の見本用に、作り物の記録・天気・花粉を手元の空の DB に入れる | `repository.py` |
 | `mcp_server.py` | 記録・症状名の一覧・住まいの登録・天気と症状の一覧を MCP の道具として出す（下の「MCP」） | `before.py`・`record.py`・`dashboard.py`・`repository.py`・`area.py`・`pollen.py`・`daily.py`・`auth.py`・`oauth_dcr.py`・`signup.py`・`account.py`・`web.py`・`analysis.py`・mcp |
 | `auth.py` | MCP の HTTP の認証。Cognito が出したアクセストークン（JWT）を確かめ、Cognito まわりの設定（URL の検査 `check_url` を含む）を読む | PyJWT・mcp |
-| `oauth_dcr.py` | claude.ai に URL を貼るだけで繋がるようにする動的クライアント登録（DCR）の窓口と、そのメタデータ | `auth.py`・starlette |
-| `signup.py` | 新しい人の登録と、利用規約・プライバシーポリシーへの同意の画面。`/authorize`・`/token` の中継 | `repository.py`・`oauth_dcr.py`・starlette |
+| `oauth_dcr.py` | claude.ai に URL を貼るだけで繋がるようにする動的クライアント登録（DCR）の窓口と、そのメタデータ | `auth.py`・fastapi |
+| `signup.py` | 新しい人の登録と、利用規約・プライバシーポリシーへの同意の画面。`/authorize`・`/token` の中継 | `repository.py`・`oauth_dcr.py`・fastapi |
 | `account.py` | 退会：その人の記録と人の行、Cognito のログインのアカウントを消す | `repository.py`・boto3（HTTP で動かすときだけ） |
 | `analysis.py` | `/app` の「AI に聞く」。Amazon Bedrock の Claude に道具を渡し、調べて答えさせる（`BEDROCK_MODEL_ID` が空なら出さない） | `agent.py`・anthropic（使うときだけ） |
 | `agent.py` | 画面の AI が使う道具（読み取りだけ） | なし |

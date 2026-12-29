@@ -187,12 +187,26 @@ class BindHostTest(unittest.TestCase):
 
 class HealthzTest(unittest.TestCase):
     def test_ok_without_auth(self):
-        from starlette.testclient import TestClient
-        app = mcp.streamable_http_app(stateless_http=True, json_response=True,
-                                      transport_security=transport_security(8766))
+        from fastapi.testclient import TestClient
+        from allergy_log.http_app import create_app
+        app = create_app(mcp, transport_security(8766))
         with TestClient(app, base_url="http://10.0.1.5:8766") as client:  # ロードバランサーは IP で叩いてくる
             r = client.get("/healthz")
+            head, docs, spec = client.head("/healthz"), client.get("/docs"), client.get("/openapi.json")
         self.assertEqual((r.status_code, r.text), (200, "ok"))
+        self.assertEqual(head.status_code, 200)
+        self.assertEqual((docs.status_code, spec.status_code), (404, 404))  # 本番では仕様の画面を出さない
+
+    def test_docs_only_when_asked(self):
+        """手元では /docs が出て、載るのは画面の API だけ（ログインの窓口などは載せない）。"""
+        from fastapi.testclient import TestClient
+        from allergy_log import web
+        from allergy_log.http_app import create_app
+        from tests.test_web import CS, S
+        routes = web.routes(S, CS, lambda: None, decode=lambda t: {}, analyzer=object())
+        client = TestClient(create_app(mcp, transport_security(8766), routes, web.API_SPECS, docs=True))
+        self.assertEqual(client.get("/docs").status_code, 200)
+        self.assertEqual(set(client.get("/openapi.json").json()["paths"]), {web.API_PATH, web.ANALYSIS_PATH})
 
 
 class ExportDeleteTest(unittest.TestCase):

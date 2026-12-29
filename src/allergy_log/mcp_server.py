@@ -26,6 +26,7 @@ from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 import psycopg
+import uvicorn
 from pydantic import Field, StrictInt
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -34,8 +35,6 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
-from starlette.requests import Request
-from starlette.responses import PlainTextResponse
 
 from . import area as areas
 from . import pollen, repository
@@ -45,6 +44,7 @@ from .oauth_dcr import DcrSettings, parse_dcr_settings
 from .repository import known_symptoms
 from .config import TZ, Config, get_config, parse_jst, today_jst
 from .dashboard import summary
+from .http_app import HTTP_PATH, RouteSpec, create_app
 from .daily import RECENT_DAYS, collect_daily_weather
 from .record import NO_AREA, check_recorded_at, pollen_for_record, record_place, record_symptom, validate
 
@@ -52,8 +52,6 @@ MAX_NAME = 30    # 症状名の長さの上限（画面と同じ）
 MAX_NOTE = 200   # メモの長さの上限（画面と同じ）
 HTTP_HOST = "127.0.0.1"  # HTTP は既定でこのアドレスだけで待ち受ける（LAN からは繋がらない）
 CONTAINER_HOST = "0.0.0.0"  # AWS のコンテナ（ECS）の中だけ。ロードバランサーから届くように全部で待ち受ける（MCP_HOST）
-HEALTH_PATH = "/healthz"  # ロードバランサーの死活確認。認証なしで ok を返すだけ（DB にも触れない）
-HTTP_PATH = "/mcp"
 DEFAULT_MCP_PORT = 8766  # ダッシュボード（8765）の隣
 MIN_DAYS, MAX_DAYS = 7, 365  # get_records の日数（dashboard.summary と同じ範囲）
 # 段階の入力の形（数字は ValueError で、言葉で渡すよう分かる文を返したいので、型は Any にして clean_items で確かめる）
@@ -704,13 +702,10 @@ def _no_decode(token: str):
 
 
 def create_server(auth: AuthSettings | None = None, token_verifier: CognitoTokenVerifier | None = None,
-                  dcr: DcrSettings | None = None, delete_login: Callable[[str], None] | None = None,
-                  page_routes: list | None = None) -> MCPServer:
+                  delete_login: Callable[[str], None] | None = None) -> MCPServer:
     """道具9つ（退会の道具を載せると10）を載せたサーバーを作る。HTTP では auth・token_verifier を渡す（SDK は作るときにしか受け取らない）。
 
     delete_login（Cognito のユーザーを消す関数。account.cognito_deleter）を渡すと、退会の道具 delete_my_account も載せる。
-
-    dcr を渡すと、claude.ai が URL だけで繋がるための窓口（認可サーバーのメタデータと /register。oauth_dcr.py）も出す。
     """
     instructions = INSTRUCTIONS + (DELETE_ACCOUNT_INSTRUCTIONS if delete_login else "")
     server = MCPServer(name="allergy-log", instructions=instructions, auth=auth, token_verifier=token_verifier)
@@ -746,24 +741,15 @@ def create_server(auth: AuthSettings | None = None, token_verifier: CognitoToken
                         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False,
                                                     openWorldHint=True))
 
-    @server.custom_route(HEALTH_PATH, methods=["GET"], include_in_schema=False)
-    async def healthz(request: Request) -> PlainTextResponse:  # noqa: ARG001
-        return PlainTextResponse("ok")
-
-    if dcr is not None:
-        metadata, register = oauth_dcr.routes(dcr)
-        server.custom_route(oauth_dcr.METADATA_PATH, methods=["GET"], include_in_schema=False)(metadata)
-        server.custom_route(oauth_dcr.REGISTER_PATH, methods=["POST"], include_in_schema=False)(register)
-        # ログインの入口（同意画面）とトークンの中継、規約の画面。新しい人は、ここで同意してから登録される（signup.py）
-        decode = token_verifier.decode if token_verifier else _no_decode
-        for path, methods, handler in signup.routes(dcr, decode, _connect, delete_login=delete_login):
-            server.custom_route(path, methods=methods, include_in_schema=False)(handler)
-
-    # ブラウザで見る記録のページ（/app。web.py）。COGNITO_WEB_CLIENT_ID があるときだけ
-    for path, methods, handler in page_routes or []:
-        server.custom_route(path, methods=methods, include_in_schema=False)(handler)
-
     return server
+
+
+def login_routes(dcr: DcrSettings, token_verifier: CognitoTokenVerifier | None = None,
+                 delete_login: Callable[[str], None] | None = None) -> list[RouteSpec]:
+    """claude.ai が URL だけで繋がるための窓口（認可サーバーのメタデータと /register。oauth_dcr.py）と、
+    ログインの入口（同意画面）・トークンの中継・規約の画面。新しい人は、ここで同意してから登録される（signup.py）。"""
+    decode = token_verifier.decode if token_verifier else _no_decode
+    return [*oauth_dcr.routes(dcr), *signup.routes(dcr, decode, _connect, delete_login=delete_login)]
 
 
 mcp = create_server()  # stdio と、ユニットテスト用（認証なし）
@@ -874,9 +860,6 @@ def auth_settings(cs: CognitoSettings, dcr: DcrSettings | None = None) -> AuthSe
 
 def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSettings | None = None,
              page: web.WebSettings | None = None, analysis_settings: analysis.AnalysisSettings | None = None) -> None:
-    # stateless_http=True：要求ごとに完結させ、セッションをサーバーに持たない（道具は1回の呼び出しで終わるものだけなので要らない）。
-    #   再起動しても繋ぎ直しが要らず、段階5以降にトンネルの先や Lambda などで複数台・使い捨てで動かしても、そのまま通る。
-    # json_response=True：応答を SSE のストリームでなく、ふつうの JSON 1つで返す（途中経過の通知を使わないため。curl でも読める）。
     # 認証（段階4）：SDK が /mcp の前に、トークンの確かめ（CognitoTokenVerifier）とスコープの確かめを挟む。
     #   トークンがない・だめなら 401（WWW-Authenticate に保護されたリソースのメタデータの場所）、スコープが足りなければ 403。
     global _auth_required, _require_consent
@@ -885,16 +868,19 @@ def run_http(port: int, cs: CognitoSettings, host: str = HTTP_HOST, dcr: DcrSett
     delete_login = account.cognito_deleter(cs.issuer)
     if delete_login is None:
         print("発行者が本番の Cognito の形でないので、退会の道具（delete_my_account）は載せません", file=sys.stderr)
-    server = create_server(auth=auth_settings(cs, dcr), token_verifier=CognitoTokenVerifier(cs, find_user_by_sub), dcr=dcr,
-                           delete_login=delete_login, page_routes=web.routes(
-                               page, cs, _connect,
-                               analyzer=analysis.Analyzer(analysis_settings) if analysis_settings else None,
-                               delete_login=delete_login) if page else None)
+    verifier = CognitoTokenVerifier(cs, find_user_by_sub)
+    server = create_server(auth=auth_settings(cs, dcr), token_verifier=verifier, delete_login=delete_login)
+    routes = login_routes(dcr, verifier, delete_login) if dcr else []
+    if page:  # ブラウザで見る記録のページ（/app。web.py）。COGNITO_WEB_CLIENT_ID があるときだけ
+        routes += web.routes(page, cs, _connect, delete_login=delete_login,
+                             analyzer=analysis.Analyzer(analysis_settings) if analysis_settings else None)
+    # 仕様の画面（/docs）は、手元だけで待ち受けていて、公開の名前もないときだけ出す
+    docs = host == HTTP_HOST and public_host(cs.resource_url) is None
+    app = create_app(server, transport_security(port, cs.resource_url), routes, web.API_SPECS, docs=docs)
     print(f"MCP（Streamable HTTP・Cognito の認証あり{'・DCR の窓口あり' if dcr else ''}）: http://{host}:{port}{HTTP_PATH}",
           file=sys.stderr)
     web.hide_query_in_access_log()  # /app/callback・/authorize の code・state をログに残さない
-    server.run("streamable-http", host=host, port=port, streamable_http_path=HTTP_PATH,
-               stateless_http=True, json_response=True, transport_security=transport_security(port, cs.resource_url))
+    uvicorn.run(app, host=host, port=port, log_level="info")
 
 
 def main() -> None:

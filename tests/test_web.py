@@ -13,12 +13,12 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from starlette.applications import Starlette
-from starlette.routing import Route
-from starlette.testclient import TestClient
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from allergy_log import demo, signup, web
 from allergy_log.auth import CognitoSettings
+from allergy_log.http_app import add_routes
 from allergy_log.oauth_dcr import DcrSettings
 
 ORIGIN = "https://d111111abcdef8.cloudfront.net"
@@ -133,9 +133,8 @@ class HttpTest(unittest.TestCase):
         self.conn.__enter__.return_value = self.conn
         self.connect = mock.Mock(side_effect=lambda: self.conn)
         self.delete_login = mock.Mock()
-        app = Starlette(routes=[Route(p, f, methods=m)
-                                for p, m, f in web.routes(S, CS, self.connect, decode=decode, post=self.post,
-                                                          delete_login=self.delete_login)])
+        app = FastAPI()
+        add_routes(app, web.routes(S, CS, self.connect, decode=decode, post=self.post, delete_login=self.delete_login))
         self.c = TestClient(app, base_url=ORIGIN, follow_redirects=False)
 
     def patch(self, target, name, **kw):

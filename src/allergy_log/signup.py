@@ -35,8 +35,8 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode
 
 import anyio
-from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi import Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import repository
 from .oauth_dcr import DcrSettings

@@ -36,8 +36,8 @@ from urllib.parse import urlencode
 
 import anyio
 from psycopg.rows import dict_row
-from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi import Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from . import before, pollen, repository, signup
 from .weather import weather_text
@@ -66,6 +66,23 @@ LOGIN_MINUTES = 10
 PERIODS = ("month", "14", "30", "90")
 RECORDS_LIMIT = 1000                   # 1回に返す記録の上限（365日でも足りる数。超えたら records_truncated）
 HTML = Path(__file__).with_name("web.html")
+
+# 仕様の画面（/docs。手元だけ）に載せる、画面の API の説明
+_PERIOD = {"name": "period", "in": "query", "description": "期間（今月・14日・30日・90日）",
+           "schema": {"type": "string", "enum": list(PERIODS), "default": "month"}}
+_ERRORS = {400: {"description": "期間・質問の形が違う"}, 401: {"description": "ログインしていない"},
+           503: {"description": "記録を読めない・AI が使えない"}}
+API_SPECS = {
+    API_PATH: {"tags": ["画面の API"], "summary": "画面に出す記録・天気・花粉",
+               "openapi_extra": {"parameters": [_PERIOD]}, "responses": _ERRORS},
+    ANALYSIS_PATH: {
+        "tags": ["画面の API"], "summary": "AI に聞く",
+        "description": "答えは1行に1つの JSON（step＝使った道具、answer＝答え、error＝誤り）で、できた分から届く",
+        "openapi_extra": {"parameters": [_PERIOD], "requestBody": {"content": {"application/json": {
+            "schema": {"type": "object", "properties": {"question": {"type": "string", "maxLength": MAX_QUESTION}}},
+            "example": {"question": "この期間の傾向をまとめて"}}}}},
+        "responses": {**_ERRORS, 403: {"description": "ほかのサイトから呼ばれた"}}},
+}
 STATE_RE = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
 NO_STORE = {"Cache-Control": "no-store"}
 BASE_HEADERS = {"X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff"}

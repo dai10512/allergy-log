@@ -62,7 +62,7 @@ def page() -> tuple[bytes, str]:
     HTML の中の <script> と <style>（1つずつ）のハッシュだけを許すので、それ以外のスクリプトや style="" は動かない。
     毎回 HTML から計算するので、HTML を直してもずれない。
     """
-    from .signup import FAVICON  # Web 版と同じロゴをタブのアイコンにする（starlette を読むので、使うときだけ）
+    from .signup import FAVICON  # Web 版と同じロゴをタブのアイコンにする（fastapi を読むので、使うときだけ）
     text = HTML.read_text(encoding="utf-8").replace("{FAVICON}", FAVICON)
     body = text.encode("utf-8")
     hashes = {}

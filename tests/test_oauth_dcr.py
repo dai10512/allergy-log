@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import unittest
 
-from starlette.testclient import TestClient
+from fastapi.testclient import TestClient
 
 from allergy_log.auth import CognitoTokenVerifier, parse_settings
-from allergy_log.mcp_server import auth_settings, create_server, transport_security
+from allergy_log.http_app import create_app
+from allergy_log.mcp_server import auth_settings, create_server, login_routes, transport_security
 from allergy_log.oauth_dcr import DEFAULT_REDIRECT_URIS, parse_dcr_settings, register_response
 
 REGION = "ap-northeast-1"
@@ -115,11 +116,9 @@ class HttpTest(unittest.TestCase):
     def client(self, with_dcr=True):
         cs, d = settings()
         d = d if with_dcr else None
-        server = create_server(auth=auth_settings(cs, d), token_verifier=CognitoTokenVerifier(cs, lambda _: None,
-                                                                                              signing_key=lambda _: None),
-                               dcr=d)
-        app = server.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
-                                         transport_security=transport_security(8766, cs.resource_url))
+        verifier = CognitoTokenVerifier(cs, lambda _: None, signing_key=lambda _: None)
+        server = create_server(auth=auth_settings(cs, d), token_verifier=verifier)
+        app = create_app(server, transport_security(8766, cs.resource_url), login_routes(d, verifier) if d else [])
         return TestClient(app, base_url="https://d111111abcdef8.cloudfront.net")
 
     def test_flow(self):

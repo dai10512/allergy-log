@@ -19,8 +19,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from starlette.requests import Request
-from starlette.responses import JSONResponse
+from fastapi import Request
+from fastapi.responses import JSONResponse
 
 from .auth import CLIENT_ID_RE, CognitoSettings, check_url
 
@@ -127,7 +127,7 @@ def register_response(body: object, s: DcrSettings, now: int) -> tuple[int, dict
 
 
 def routes(s: DcrSettings):
-    """Starlette のルートを足す関数（server.custom_route を受け取って、2つを登録する）。"""
+    """(パス, 方式, 関数) の並びを返す。"""
     async def metadata(request: Request) -> JSONResponse:  # noqa: ARG001
         return JSONResponse(s.metadata(), headers={"Cache-Control": "public, max-age=300"})
 
@@ -147,4 +147,4 @@ def routes(s: DcrSettings):
         status, out = register_response(body, s, int(time.time()))
         return JSONResponse(out, status_code=status, headers={"Cache-Control": "no-store"})
 
-    return metadata, register
+    return [(METADATA_PATH, ["GET"], metadata), (REGISTER_PATH, ["POST"], register)]
