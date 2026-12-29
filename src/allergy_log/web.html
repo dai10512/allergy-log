@@ -127,7 +127,6 @@
   td.symcell { border-radius: 6px; }
   .blank { color: var(--muted); font-weight: 700; }
   .dim, .dim.strong-rain { color: var(--muted); }  /* 予報・途中の値は薄い字 */
-  .face.na { display: inline-block; min-width: 1.4em; border: 1px dashed var(--muted); border-radius: 6px; font-size: 13px; font-weight: 700; line-height: 1.4; color: var(--muted); }
   @media (max-width: 559px) { th, td { min-width: 38px; padding-left: 3px; padding-right: 3px; } thead th { font-size: 11px; } .symh { white-space: normal; max-width: 60px; } .pc { display: none; } }
   @media (min-width: 560px) { .sp { display: none; } }
 
@@ -250,7 +249,7 @@
           <button type="button" data-mode="day" aria-pressed="true">1日ごと</button><button type="button" data-mode="rec" aria-pressed="false">記録ごと</button>
         </div>
         </div>
-      <p class="muted legend daily-legend">症状：🙂 なし　😣 少しある　😫 つらい　？ 値なし（参考にしない）　— 記録なし ／ 風の矢印は風が吹いていく向き（「南西」の風なら ↗）</p>
+      <p class="muted legend daily-legend">症状：🙂 なし　😣 少しある　😫 つらい　— 記録なし・値なし ／ 風の矢印は風が吹いていく向き（「南西」の風なら ↗）</p>
       <p class="muted legend daily-legend" id="table-note"></p>
       <p class="notice trunc" hidden>記録が多いため、新しい 1000 件までで集計しています。それより前の記録は、この表に入っていないことがあります。</p>
       <div class="table-wrap" id="daily-table" tabindex="0" role="region" aria-label="毎日の表"></div>
@@ -323,10 +322,10 @@ const h = (tag, props = {}, ...kids) => {
 };
 const fmt = (v, d = 1) => (v === null || v === undefined) ? "—" : Number(v).toFixed(d);
 const LEVEL = ["なし", "少しある", "つらい"];  // API の段階の言葉（null は値なし）。グラフ・色は lvNum の数（0〜2）で扱う
-const NA_TEXT = "—（参考にしない）";  // 値なし：分からない・参考にならない（「なし」とは別物。集計・グラフに数えない）
+const NA_TEXT = "—";  // 値なし：分からない・参考にならない（「なし」とは別物。集計・グラフに数えない）
 const lvNum = (w) => { const i = LEVEL.indexOf(w); return i < 0 ? null : i; };  // 言葉 → 表示用の数（なし=0, 少しある=1, つらい=2）。値なしは null（点を打たない）
 const lvText = (w) => lvNum(w) === null ? NA_TEXT : w;
-const lvFace = (w) => lvNum(w) === null ? "？" : FACE[lvNum(w)];
+const lvFace = (w) => lvNum(w) === null ? "" : FACE[lvNum(w)];
 const FACE = ["🙂", "😣", "😫"];  // 症状の段階を顔で
 // 症状の名前 → スマホの見出しに使うアイコン
 const symIcon = (n) => /目/.test(n) ? "👁️" : /鼻/.test(n) ? "👃" : /くしゃみ/.test(n) ? "🤧" : /喉|のど|咳|せき/.test(n) ? "😷" : /肌|皮膚/.test(n) ? "🖐️" : [...n][0];
@@ -532,7 +531,7 @@ function renderTable() {
   const symCell = (name, c) => {
     if (!c.levels || !(name in c.levels)) return null;  // 記録なし
     const w = c.levels[name];
-    if (lvNum(w) === null) return h("span", { className: "face na", title: NA_TEXT, role: "img", ariaLabel: `${name}：値なし（参考にしない）`, textContent: "？" });  // 値なし（記録なしの「—」とは別）
+    if (lvNum(w) === null) return null;  // 値なし（分からない・参考にしない）も「—」で出す
     return h("span", { className: "face", title: lvText(w), role: "img", ariaLabel: `${name}：${lvText(w)}`, textContent: lvFace(w) });
   };
   const cell = (content) => h("td", {}, ...[].concat(content ?? h("span", { className: "blank", textContent: "—" })));
@@ -641,7 +640,7 @@ function renderRecords() {
     const tm = new Date(r.recorded_at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
     const chips = h("div", { className: "chips" });
     for (const [name, lv] of Object.entries(r.levels || {})) {
-      const chip = h("span", { className: "chip" }, h("span", { className: "face", textContent: lvFace(lv) }), `${name}：${lvText(lv)}`);
+      const chip = h("span", { className: "chip" }, lvNum(lv) === null ? "" : h("span", { className: "face", textContent: lvFace(lv) }), `${name}：${lvText(lv)}`);
       chip.style.background = `color-mix(in srgb, ${levelColor(lvNum(lv))} 16%, transparent)`;
       chips.append(chip);
     }
