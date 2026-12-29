@@ -75,6 +75,39 @@ class CompareTest(unittest.TestCase):
             self.box.run("read_records", [])
 
 
+class TrendsTest(unittest.TestCase):
+    def trends(self, daily):
+        return json.loads(agent.Toolbox({"days": len(daily), "daily": daily}).run("summarize_trends", {}))
+
+    def test_groups_and_conditions(self):
+        daily = []
+        for n in range(1, 13):  # 目はスギの多い日だけ、鼻は湿度の低い日だけ、つらい
+            sugi, dry = n % 2 == 0, n <= 6
+            daily.append({"day": date(2026, 12, n), "at7_humidity": 50 if dry else 80, "precipitation_sum": 0,
+                          "levels": {"目の症状": "つらい" if sugi else "なし", "鼻水": "つらい" if dry else "なし",
+                                     "くしゃみ": None, "のど": "少しある", "あ" * 31: "つらい"},
+                          "pollen": {"types": {}, "plants": {"スギ": 4 if sugi else 0}}})
+        r = self.trends(daily)
+        eye, nose, both = r["目"], r["鼻"], r["全体"]
+        self.assertEqual((eye["symptoms"], nose["symptoms"]), (["目の症状"], ["鼻水"]))
+        self.assertEqual(eye["related"][0]["worse_when"], "スギの花粉が多い日（指数3以上）")
+        self.assertEqual((eye["related"][0]["worse"]["average"], eye["related"][0]["others"]["average"]), (2.0, 0.0))
+        self.assertEqual(nose["related"][0]["worse_when"], "湿度が80%未満の日")  # 重い方を先に出す
+        self.assertEqual((nose["first_half"]["average"], nose["second_half"]["average"]), (2.0, 0.0))
+        self.assertIn("湿度が80%以上の日", eye["no_clear_difference"])
+        self.assertIn("雨の日", eye["too_few_days"])
+        self.assertEqual(both["levels"], {"なし": 0, "少しある": 3, "つらい": 9})  # その日のいちばん重い段階
+        self.assertEqual(r["each_symptom"]["のど"]["average"], 1.0)
+        self.assertNotIn("あ" * 31, json.dumps(r, ensure_ascii=False))
+
+    def test_missing_values(self):
+        r = self.trends(DATA["daily"])  # 目の記録も、一部の天気もない
+        self.assertIsNone(r["目"])
+        self.assertEqual(r["鼻"]["days"], 6)
+        with self.assertRaises(agent.ToolError):
+            self.trends([day(5, None, precipitation_sum=1)])
+
+
 class ReadTest(unittest.TestCase):
     def test_range(self):
         box = agent.Toolbox(DATA)

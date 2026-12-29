@@ -25,9 +25,28 @@ FIELDS = (("at7_temperature", "temp_c"), ("at7_humidity", "humidity"), ("at7_win
           ("at7_wind_direction", "wind_from_deg"), ("at7_pm2_5", "pm2_5"), ("at7_dust", "dust"),
           ("precipitation_sum", "rain_mm"))
 FIELD_NAMES = tuple(name for _, name in FIELDS)
+# 傾向のまとめ（summarize_trends）
+GROUPS = {"目": ("目", "眼"), "鼻": ("鼻", "くしゃみ")}  # 症状名にこの語があれば、その仲間に入れる
+MEDIAN_FIELDS = (("temp_c", "気温", "℃"), ("humidity", "湿度", "%"), ("wind_ms", "風速", "m/s"),
+                 ("pm2_5", "PM2.5", "μg/m³"), ("dust", "黄砂", "μg/m³"))  # 期間の真ん中の値で2つに分ける
+WIND_SIDES = (("北寄り", 315, 45), ("東寄り", 45, 135), ("南寄り", 135, 225), ("西寄り", 225, 315))
+RAINY_MM = 1                    # 1日にこれ以上降ったら「雨の日」
+HIGH_POLLEN = 3                 # 花粉の指数（0〜5）がこれ以上なら「多い日」
+MIN_GROUP_DAYS = 3              # 分けた片方がこれより少なければ、比べない
+CLEAR_DIFFERENCE = 0.3          # 平均の差がこれより小さければ「差は見られない」とする
+MAX_RELATED = 5                 # 差の大きい条件を返す数
 RAIN_BINS = ((0, 6, "雨がやんで6時間未満"), (6, 12, "6〜12時間"), (12, 25, "12時間以上"))
 
 TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "summarize_trends",
+        "description": (
+            "期間全体の傾向を、1回でまとめて計算する。目・鼻・全体（その日のいちばん重い症状）のそれぞれについて、重さの平均と日数、"
+            "期間の前半と後半の平均、重くなりやすかった条件（気温・湿度・風・PM2.5・黄砂・雨・花粉）が、差の大きい順に返る。"
+            "「傾向をまとめて」「どういうときに症状が出やすい？」のように、広く聞かれたときに使う。"
+            "決まった条件1つや、条件の組み合わせを聞かれたときは compare_conditions を使う。"),
+        "input_schema": {"type": "object", "additionalProperties": False, "properties": {}},
+    },
     {
         "name": "read_records",
         "description": (
@@ -86,7 +105,8 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 # 画面に出す途中経過（中身は出さない）
-LABELS = {"read_records": "記録を読んでいます", "compare_conditions": "条件に合う日と合わない日を比べています",
+LABELS = {"summarize_trends": "目・鼻・全体の傾向をまとめています",
+          "read_records": "記録を読んでいます", "compare_conditions": "条件に合う日と合わない日を比べています",
           "weather_before_records": "記録の前の雨と湿度を調べています"}
 
 
@@ -176,7 +196,7 @@ class Toolbox:
 
     def run(self, name: str, args: Any) -> str:
         """道具を1つ実行し、結果を JSON の文字列で返す。使い方の誤りは ToolError。"""
-        found = {"read_records": self._read, "compare_conditions": self._compare,
+        found = {"summarize_trends": self._trends, "read_records": self._read, "compare_conditions": self._compare,
                  "weather_before_records": self._weather_before}.get(name)
         if found is None or name not in {t["name"] for t in self.tools}:
             raise ToolError("その名前の道具はありません")
@@ -245,6 +265,72 @@ class Toolbox:
                "days_without_weather": unknown, "matched_days": matched_days[-MAX_LISTED_DAYS:]}
         if min(len(matched), len(others)) < FEW_DAYS:
             out["caution"] = "片方の日数が少ないので、偶然の差かもしれない"
+        return out
+
+    def _splits(self) -> list[tuple[str, str, Callable[[date], bool | None]]]:
+        """傾向を見るための分け方：（合う日の呼び名、合わない日の呼び名、日付 → 合う・合わない・値がない）。"""
+        out = []
+        for field, label, unit in MEDIAN_FIELDS:
+            values = sorted(v for d in self._levels if (v := self._weather[d].get(field)) is not None)
+            if values:
+                mid = values[len(values) // 2]
+                out.append((f"{label}が{mid:g}{unit}以上の日", f"{label}が{mid:g}{unit}未満の日",
+                            self._condition({"field": field, "min": mid})))
+        rain = {"field": "rain_mm", "min": RAINY_MM}
+        out.append(("雨の日", "雨でない日", self._condition(rain)))
+        out.append(("雨の翌日", "雨の翌日でない日", self._condition({**rain, "days_before": 1})))
+        for side, low, high in WIND_SIDES:
+            out.append((f"{side}の風の日", f"{side}以外の風の日",
+                        self._condition({"field": "wind_from_deg", "min": low, "max": high})))
+        for name in self.overview()["pollen_names"]:
+            out.append((f"{name}の花粉が多い日（指数{HIGH_POLLEN}以上）", f"{name}の花粉が少ない日（指数{HIGH_POLLEN}未満）",
+                        self._condition({"field": "pollen", "min": HIGH_POLLEN, "pollen_name": name})))
+        return out
+
+    def _trend(self, levels: dict[str, str], splits: list) -> dict[str, Any]:
+        """日付 → 段階 の1組について、時期の変化と、重くなりやすかった条件をまとめる。"""
+        days = sorted(self._weather)
+        half = days[len(days) // 2]
+        related, same, few = [], [], []
+        for yes, no, test in splits:
+            groups: dict[bool | None, list[str]] = {True: [], False: [], None: []}
+            for day, level in levels.items():
+                groups[test(date.fromisoformat(day))].append(level)
+            if min(len(groups[True]), len(groups[False])) < MIN_GROUP_DAYS:
+                few.append(yes)
+                continue
+            a, b = _stats(groups[True]), _stats(groups[False])
+            if a["average"] < b["average"]:  # 重い方を先に出す
+                yes, no, a, b = no, yes, b, a
+            difference = round(a["average"] - b["average"], 2)
+            if difference < CLEAR_DIFFERENCE:
+                same.append(yes)
+                continue
+            item = {"worse_when": yes, "worse": a, "compared_with": no, "others": b, "difference": difference}
+            if min(a["days"], b["days"]) < FEW_DAYS:
+                item["caution"] = "片方の日数が少ないので、偶然の差かもしれない"
+            related.append(item)
+        related.sort(key=lambda r: -r["difference"])
+        return {**_stats(list(levels.values())),
+                "first_half": _stats([v for d, v in levels.items() if d < half]),
+                "second_half": {"from": half, **_stats([v for d, v in levels.items() if d >= half])},
+                "related": related[:MAX_RELATED], "no_clear_difference": same, "too_few_days": few}
+
+    def _trends(self, args: Mapping) -> dict:
+        if not self._levels:
+            raise ToolError("この期間の記録はありません")
+        splits = self._splits()
+        names = self.overview()["symptoms_and_days"]
+        members = {g: [n for n in names if any(w in n for w in words)] for g, words in GROUPS.items()}
+        out: dict[str, Any] = {
+            "note": "平均は 0＝なし・1＝少しある・2＝つらい。目・鼻・全体は、含まれる症状のうち、その日のいちばん重い段階で数えた。"
+                    f"related は平均の差が {CLEAR_DIFFERENCE} 以上のもの（大きい順）。多くの条件を比べているので、偶然の差も混ざる",
+            "days_with_records": self.days_with_records}
+        for group, symptoms in {**members, "全体": list(names)}.items():
+            worst = {day: max(found, key=SCORES.__getitem__) for day, levels in self._levels.items()
+                     if (found := [levels[n] for n in symptoms if n in levels])}
+            out[group] = {"symptoms": symptoms, **self._trend(worst, splits)} if worst else None  # None＝記録がない
+        out["each_symptom"] = {n: _stats([lv[n] for lv in self._levels.values() if n in lv]) for n in names}
         return out
 
     def _weather_before(self, args: Mapping) -> dict:

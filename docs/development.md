@@ -396,12 +396,13 @@ DATABASE_URL=postgresql://...@127.0.0.1:5432/... PYTHONPATH=src .venv/bin/python
 
 ### 画面の AI（Bedrock。`src/allergy_log/analysis.py`・`agent.py`）
 
-`/app` の「天気との関係」の「AI に聞く」で質問すると、Amazon Bedrock の Claude が道具を選んで記録を調べ、400字くらいで答える（質問を書かなければ、期間の傾向を答える）。モデルは `BEDROCK_MODEL_ID` で選ぶ。日本の中だけで動く `jp.anthropic.claude-` のものなら何でもよい。今は Sonnet 4.6。5.5 の世代は、AWS がこのアカウントに開けていない（2026-12-28）。bedrock-runtime。処理は東京・大阪の中だけ。
+`/app` の「天気との関係」の「AI に聞く」で質問すると、Amazon Bedrock の Claude が道具を選んで記録を調べ、400字くらい（傾向のまとめは700字くらい）で答える。質問の例のボタンは、押すとそのまま聞く。質問を書かなければ、期間の傾向をまとめる。モデルは `BEDROCK_MODEL_ID` で選ぶ。日本の中だけで動く `jp.anthropic.claude-` のものなら何でもよい。今は Sonnet 4.6。5.5 の世代は、AWS がこのアカウントに開けていない（2026-12-28）。bedrock-runtime。処理は東京・大阪の中だけ。
 
 流れ（`Analyzer`）：質問と記録のあらましを渡す → AI が道具を選ぶ → サーバーが実行して結果を返す → くり返し → 答え。AI を呼ぶのは1回の質問で5回まで。5回目か、始めて50秒を過ぎたら、道具を使わせずにまとめさせる。
 
 | 道具（`agent.py`） | すること |
 |---|---|
+| `summarize_trends` | 期間の傾向をまとめる。目・鼻・全体ごとに、重さの平均、前半と後半、重くなりやすかった条件（差の大きい順）を計算する。答えは「目の症状」「鼻の症状」「まとめ」の形 |
 | `read_records` | 日ごとの症状・朝7時の天気・雨・花粉を読む |
 | `compare_conditions` | 条件（組み合わせ・前の日の値も）に合う日と合わない日で、症状の重さの平均と日数を計算する |
 | `weather_before_records` | 記録の前24時間の雨と湿度、雨がやんでからの時間ごとの平均（`before.py` を使う） |
@@ -412,7 +413,7 @@ DATABASE_URL=postgresql://...@127.0.0.1:5432/... PYTHONPATH=src .venv/bin/python
 - 記録のある日が3日より少ないと答えない。1人あたり30秒に1回・24時間で20問まで（タスクのメモリで数えるので、配置し直すと数え直しになる。タスクが1つの前提）
 - `POST /app/api/analysis`（Origin を確かめる。費用がかかるので、ほかのサイトからは呼ばせない）。答えは1行に1つの JSON（`step`・`answer`・`error`）で順に流す。Bedrock からは流さずに受け取るので、許可は `bedrock:InvokeModel` だけでよい
 - 認証は ECS のタスクロール（推論プロファイルと東京・大阪のモデルへの `bedrock:InvokeModel`。`infra/app/ecs.tf` の `task_bedrock`）
-- `SYSTEM`・道具の説明・モデルを変えたら、`evals/ask_ai.py` で採点する（答えの分かっている架空の記録に10問。本物の Bedrock を呼ぶので費用がかかる）
+- `SYSTEM`・道具の説明・モデルを変えたら、`evals/ask_ai.py` で採点する（答えの分かっている架空の記録に11問。本物の Bedrock を呼ぶので費用がかかる）
 - 渡すものを増やすときは、プライバシーポリシーも直して `TERMS_VERSION` を上げる
 
 | 名前 | 例 | 中身 |

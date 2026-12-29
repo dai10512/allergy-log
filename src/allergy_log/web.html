@@ -206,6 +206,9 @@
   .ai button:disabled { opacity: .6; cursor: progress; }
   .ai textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 8px 10px; margin: 8px 0;
                  border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--text); resize: vertical; }
+  .ai-examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; }
+  .ai-examples button { font-size: 13px; padding: 6px 12px; border-radius: 999px; text-align: left; }
+  @media (max-width: 559px), (pointer: coarse) { .ai-examples button { min-height: 44px; } }
   .ai-out { white-space: pre-wrap; line-height: 1.7; margin: 10px 0 0; }
 </style>
 </head>
@@ -270,7 +273,8 @@
     </div>
     <div class="card ai" id="ai" hidden>
       <h2>AI に聞く</h2>
-      <p class="muted">記録について、知りたいことを書いてください。AI が、記録を読む・条件で比べる・記録の前の雨を調べる、の中から要るものを選んで調べ、文章で答えます。何も書かずに押すと、この期間の傾向を答えます。</p>
+      <p class="muted">記録について、知りたいことを書いてください。AI が、傾向をまとめる・記録を読む・条件で比べる・記録の前の雨を調べる、の中から要るものを選んで調べ、文章で答えます。下の質問の例は、押すとそのまま聞けます。</p>
+      <div class="ai-examples" id="ai-examples" role="group" aria-label="質問の例"></div>
       <form id="ai-form">
         <label class="sr" for="ai-q">AI への質問</label>
         <textarea id="ai-q" rows="2" maxlength="200" placeholder="例：湿度が高くて風も強い日は、鼻がつらい？"></textarea>
@@ -815,6 +819,19 @@ document.getElementById("mcp-copy").addEventListener("click", async () => {
 const AI_TIMEOUT_MS = 100000;
 const AI_FAILED = "分析できませんでした。しばらくしてから、もう一度押してください";
 let aiCtl = null;
+const AI_EXAMPLES = ["この期間の傾向をまとめて", "湿度が高くて風も強い日は、鼻がつらい？", "雨がやんで何時間後がつらい？", "最近1週間はどんな感じだった？"];
+document.getElementById("ai-examples").append(...AI_EXAMPLES.map((q) => {
+  const b = h("button", { type: "button" }, q);
+  b.addEventListener("click", () => {
+    document.getElementById("ai-q").value = q;
+    document.getElementById("ai-form").requestSubmit();
+  });
+  return b;
+}));
+// 待っている間は、「聞く」も質問の例も押せない
+function aiBusy(busy) {
+  document.querySelectorAll("#ai-run, #ai-examples button").forEach((b) => { b.disabled = busy; });
+}
 function aiShow(step, answer) {
   document.getElementById("ai-step").textContent = step;
   document.getElementById("ai-out").textContent = answer;
@@ -822,7 +839,7 @@ function aiShow(step, answer) {
 // 期間が変わったとき：待っている分析を止め、ボタンを戻し、前の答えを消す（書いた質問は残す）
 function aiReset() {
   if (aiCtl) { aiCtl.abort(); aiCtl = null; }
-  document.getElementById("ai-run").disabled = false;
+  aiBusy(false);
   aiShow("", "");
 }
 // 届いた分を行に分けて、1行ずつ渡す
@@ -840,13 +857,13 @@ async function readLines(res, onLine) {
 }
 document.getElementById("ai-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const btn = document.getElementById("ai-run"), period = currentPeriod;
+  const period = currentPeriod;
   if (aiCtl) aiCtl.abort();
   const ctl = new AbortController();
   aiCtl = ctl;
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, AI_TIMEOUT_MS);
-  btn.disabled = true;
+  aiBusy(true);
   aiShow("質問を送っています…", "");
   try {
     const res = await fetch(`/app/api/analysis?period=${encodeURIComponent(period)}`, {
@@ -873,7 +890,7 @@ document.getElementById("ai-form").addEventListener("submit", async (ev) => {
     aiShow("", timedOut ? "時間がかかりすぎたので止めました。しばらくしてから、もう一度押してください" : AI_FAILED);
   } finally {
     clearTimeout(timer);
-    if (aiCtl === ctl) { aiCtl = null; btn.disabled = false; }
+    if (aiCtl === ctl) { aiCtl = null; aiBusy(false); }
   }
 });
 

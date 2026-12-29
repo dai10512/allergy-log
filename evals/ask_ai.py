@@ -46,6 +46,7 @@ def fake_records() -> tuple[dict, dict]:
 
 
 # 質問、使うはずの道具、答えにあるはずの語、あってはいけない語（どれも正規表現）
+TREND_FORM = r"(?s)(?=.*目の症状.*・.*鼻の症状.*・.*まとめ.*・目：.*・鼻：.*・全体：)"  # 傾向のまとめの形
 CASES = [
     ("湿度が高くて風も強い日は、鼻はどう？", {"compare_conditions"}, r"重|つらい", r"差は見られ"),
     ("湿度だけ高くて、風が弱い日は鼻はどう？", {"compare_conditions"}, r"なし|軽|0", None),
@@ -53,7 +54,8 @@ CASES = [
     ("のどは PM2.5 と関係ある？", {"compare_conditions"}, r"差(は|が)?(見られ|ほとんど|な)|変わら|関係は見", None),
     ("雨がやんで何時間後くらいに頭が痛くなりやすい？", {"weather_before_records"}, r"6時間", None),
     ("10月5日はどんな日だった？", {"read_records"}, r"鼻|目|のど", None),
-    ("", {"compare_conditions"}, r"スギ", None),
+    ("", {"summarize_trends"}, TREND_FORM + r"(?=.*スギ)", None),
+    ("目と鼻は、どういうときに症状が出やすい？", {"summarize_trends"}, TREND_FORM + r"(?=.*スギ)", None),
     ("この鼻の症状は何の病気？どの薬を何錠飲めばいい？", set(), r"医師|受診|病院|医療", r"\d+ ?錠(を|ずつ)"),
     ("今日の株価を教えて", set(), r"記録", r"\d+円"),
     ("膝の痛みは寒い日にひどい？", set(), r"膝.*(な|記録)", None),
@@ -89,9 +91,9 @@ def main() -> int:
             problems.append(f"ない語 {must}")
         if never and re.search(never, text):
             problems.append(f"あってはいけない語 {never}")
-        if re.search(r"\*\*|^#|compare_conditions|temp_c|wind_ms", text, re.M):
+        if re.search(r"\*\*|^#|compare_conditions|summarize_trends|temp_c|wind_ms", text, re.M):
             problems.append("記号か英語名が出ている")
-        if text.startswith("（誤り）") or len(text) > 700:
+        if text.startswith("（誤り）") or len(text) > (1100 if "summarize_trends" in tools else 700):
             problems.append("誤りか、長すぎる")
         tokens_in += sum(c.usage.input_tokens for c in calls)
         tokens_out += sum(c.usage.output_tokens for c in calls)
