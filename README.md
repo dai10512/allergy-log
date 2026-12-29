@@ -30,6 +30,7 @@
 
 <img src="docs/architecture.png" width="100%" alt="AWS の構成図。使う人はブラウザか claude.ai から CloudFront に入り、VPC の中の内部 ALB を通って、常に1台動く Fargate（FastAPI）に届く。記録と天気は RDS の PostgreSQL に入る。別の Fargate が、EventBridge Scheduler で1日1回動いて天気と花粉を取る。ログインは Cognito、AI の答えは Bedrock を使う">
 
+矢印は「呼び出す側 → 呼び出される側」です（答えが戻る向きは書いていません）。
 図の元は [docs/architecture.drawio](docs/architecture.drawio) です。直したら、draw.io で `docs/architecture.png` に書き出します。
 
 | 分野 | 使っているもの |
