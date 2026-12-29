@@ -28,24 +28,9 @@
 
 ## 構成
 
-```mermaid
-flowchart LR
-    U["使う人"] -->|話す| C["claude.ai"]
-    U -->|ブラウザ| CF["CloudFront"]
-    C -->|MCP / HTTPS| CF
-    U -. Google でログイン .-> CG["Cognito"]
-    subgraph VPC
-        ALB["ALB（内部）"] --> APP["ECS Fargate<br/>FastAPI（MCP サーバー・Web 画面）"]
-        JOB["ECS Fargate<br/>毎日の天気の取得"] --> DB[("RDS<br/>PostgreSQL")]
-        APP --> DB
-    end
-    CF -->|VPC オリジン| ALB
-    S["EventBridge Scheduler"] -->|1日1回| JOB
-    APP -. トークンの検証 .-> CG
-    APP --> W["天気・花粉の API"]
-    JOB --> W
-    APP --> B["Amazon Bedrock"]
-```
+<img src="docs/architecture.png" width="100%" alt="AWS の構成図。使う人はブラウザか claude.ai から CloudFront に入り、VPC の中の内部 ALB を通って、常に1台動く Fargate（FastAPI）に届く。記録と天気は RDS の PostgreSQL に入る。別の Fargate が、EventBridge Scheduler で1日1回動いて天気と花粉を取る。ログインは Cognito、AI の答えは Bedrock を使う">
+
+図の元は [docs/architecture.drawio](docs/architecture.drawio) です。直したら、draw.io で `docs/architecture.png` に書き出します。
 
 | 分野 | 使っているもの |
 |---|---|

@@ -58,6 +58,8 @@ data/
 *.webp
 # README の漫画（絵だけで、記録は写っていない）
 !docs/manga.png
+# README の構成図（docs/architecture.drawio から書き出す）
+!docs/architecture.png
 test-results/
 playwright-report/
 screenshots/
