@@ -35,7 +35,7 @@ flowchart LR
     C -->|MCP / HTTPS| CF
     U -. Google でログイン .-> CG["Cognito"]
     subgraph VPC
-        ALB["ALB（内部）"] --> APP["ECS Fargate<br/>MCP サーバー・Web 画面"]
+        ALB["ALB（内部）"] --> APP["ECS Fargate<br/>FastAPI（MCP サーバー・Web 画面）"]
         JOB["ECS Fargate<br/>毎日の天気の取得"] --> DB[("RDS<br/>PostgreSQL")]
         APP --> DB
     end
@@ -49,7 +49,7 @@ flowchart LR
 
 | 分野 | 使っているもの |
 |---|---|
-| アプリ | Python 3.13、MCP Python SDK（Streamable HTTP）、psycopg |
+| アプリ | Python 3.13、FastAPI、MCP Python SDK（Streamable HTTP）、psycopg |
 | データベース | PostgreSQL 18 |
 | AWS | ECS Fargate（ARM）、ALB、CloudFront、RDS、Cognito、Secrets Manager、EventBridge Scheduler、CloudWatch、Bedrock |
 | インフラ・配信 | Terraform、Docker、GitHub Actions（OIDC） |
