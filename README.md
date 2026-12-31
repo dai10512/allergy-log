@@ -61,11 +61,11 @@ AZ が1つ止まったときの動きは、次のとおりです。
 
 ### DB のパスワードが替わったとき
 
-<img src="docs/db-password.png" width="100%" alt="DB のパスワードが替わったときの構成図。RDS のパスワードは7日ごとに自動で替わり、Secrets Manager に入る。Fargate は、古いパスワードで断られたら Secrets Manager から取り直し、その場で RDS に繋ぎ直す。それでも繋がらないときは CloudWatch に記録し、1時間に2回以上なら SNS からメールで知らせる">
+<img src="docs/db-password.png" width="100%" alt="DB のパスワードが替わったときの構成図。RDS のパスワードは7日ごとに自動で替わり、Secrets Manager に入る。Fargate は、古いパスワードで断られたら Secrets Manager から取り直し、その場で RDS に繋ぎ直す。それでも繋がらないときは CloudWatch に記録し、1時間に2回以上なら SNS からメールで知らせる。Fargate と RDS は、今は同じ AZ に1台ずつで、もう1つの AZ は空いている。ALB は2つの AZ にまたがる">
 
 - **パスワードは7日ごとに自動で替わる**：RDS が新しいパスワードを作り、Secrets Manager に入れる
 - **止まらずに使い続ける**：Fargate は、古いパスワードで断られたら取り直し、その場で1回だけ繋ぎ直す
-- **それでも繋がらないとき**：CloudWatch に記録し、1時間に2回以上ならメールで知らせる
+- **それでも繋がらないとき**：CloudWatch に記録し、1時間に2回以上ならメールで知らせる（パスワード以外の理由で繋がらないときも同じ）
 
 図の元は [docs/architecture.drawio](docs/architecture.drawio)・[docs/operations.drawio](docs/operations.drawio)・[docs/db-password.drawio](docs/db-password.drawio) です。直したら、draw.io で同じ名前の PNG に書き出します。
 
