@@ -59,7 +59,15 @@ AZ が1つ止まったときの動きは、次のとおりです。
 - **新しい版を出す**：GitHub Actions が Terraform で AWS の設定を反映し、イメージを ECR に置いて、2つの Fargate が使う版を入れ替える
 - **動かすときの裏方**：Fargate は、パスワードを Secrets Manager から読み、ログを CloudWatch に書く
 
-図の元は [docs/architecture.drawio](docs/architecture.drawio) と [docs/operations.drawio](docs/operations.drawio) です。直したら、draw.io で同じ名前の PNG に書き出します。
+### DB のパスワードが替わったとき
+
+<img src="docs/db-password.png" width="100%" alt="DB のパスワードが替わったときの構成図。RDS のパスワードは7日ごとに自動で替わり、Secrets Manager に入る。Fargate は、古いパスワードで断られたら Secrets Manager から取り直し、その場で RDS に繋ぎ直す。それでも繋がらないときは CloudWatch に記録し、1時間に2回以上なら SNS からメールで知らせる">
+
+- **パスワードは7日ごとに自動で替わる**：RDS が新しいパスワードを作り、Secrets Manager に入れる
+- **止まらずに使い続ける**：Fargate は、古いパスワードで断られたら取り直し、その場で1回だけ繋ぎ直す
+- **それでも繋がらないとき**：CloudWatch に記録し、1時間に2回以上ならメールで知らせる
+
+図の元は [docs/architecture.drawio](docs/architecture.drawio)・[docs/operations.drawio](docs/operations.drawio)・[docs/db-password.drawio](docs/db-password.drawio) です。直したら、draw.io で同じ名前の PNG に書き出します。
 
 | 分野 | 使っているもの |
 |---|---|

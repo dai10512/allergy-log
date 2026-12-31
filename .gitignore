@@ -61,6 +61,7 @@ data/
 # README の構成図（同じ名前の .drawio から書き出す）
 !docs/architecture.png
 !docs/operations.png
+!docs/db-password.png
 test-results/
 playwright-report/
 screenshots/
