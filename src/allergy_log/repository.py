@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -74,9 +76,47 @@ def level_score(db_or_word: str | None) -> int | None:
     return LEVEL_NAMES.index(LEVELS.get(db_or_word, db_or_word))
 
 
+SECRET_ARN_ENV = "POSTGRES_SECRET_ARN"  # RDS が作るパスワードの秘密（infra/app/ecs.tf）。手元では入れない
+_fresh_login: dict[str, str] = {}  # 取り直したユーザー名・パスワード。プロセスの中だけに持つ
+
+
+def _fetch_login(secret_arn: str) -> dict[str, str]:
+    """今のユーザー名・パスワードを Secrets Manager から取る。権限は ECS のタスクロール。"""
+    import boto3  # AWS で動かすときだけ要る
+    from botocore.config import Config
+
+    client = boto3.client("secretsmanager", region_name=secret_arn.split(":")[3],
+                          config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 1}))
+    secret = json.loads(client.get_secret_value(SecretId=secret_arn)["SecretString"])
+    return {"user": secret["username"], "password": secret["password"]}
+
+
+def _connect_with_fresh_login(database_url: str, **kwargs) -> psycopg.Connection:
+    """繋ぐ。RDS は7日ごとにパスワードを替えるので、認証で断られたら、取り直して1回だけ繋ぎ直す（Issue 61）。"""
+    try:
+        return psycopg.connect(database_url, **{**kwargs, **_fresh_login})
+    except psycopg.OperationalError as e:
+        secret_arn = os.environ.get(SECRET_ARN_ENV)
+        if not secret_arn or "password authentication failed" not in str(e):
+            raise
+        try:
+            login = _fetch_login(secret_arn)
+        except Exception as fetch_error:  # noqa: BLE001  元の失敗を返す。秘密の中身はログに出さない
+            log.warning("DB のパスワードを取り直せませんでした（%s）", type(fetch_error).__name__)
+            raise e from None
+    conn = psycopg.connect(database_url, **{**kwargs, **login})
+    _fresh_login.update(login)
+    log.info("DB のパスワードが替わっていたので、取り直して繋ぎました")
+    return conn
+
+
 def connect(database_url: str, **kwargs) -> psycopg.Connection:
     """DB に繋ぐ。セッションのタイムゾーンを日本時間に固定する（日付の区切りが DB サーバーの設定に左右されないように）。"""
-    return psycopg.connect(database_url, options="-c TimeZone=Asia/Tokyo", **kwargs)
+    try:
+        return _connect_with_fresh_login(database_url, options="-c TimeZone=Asia/Tokyo", **kwargs)
+    except psycopg.OperationalError as e:
+        log.warning("DB に繋がりませんでした（%s）", type(e).__name__)  # この文をアラームが数える（infra/app/alarms.tf）
+        raise
 
 
 def choose_user_id(configured: int | None, user_ids: list[int]) -> int:

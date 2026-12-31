@@ -229,3 +229,9 @@ variable "alarm_analysis_failures_per_hour" {
   type        = number
   default     = 5
 }
+
+variable "alarm_db_connect_failures_per_hour" {
+  description = "DB への接続の失敗（ログに出る警告）が、1時間にこの回数以上になったらアラーム"
+  type        = number
+  default     = 2
+}

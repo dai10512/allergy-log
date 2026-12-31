@@ -14,7 +14,7 @@ claude.ai ─https─▶ CloudFront ─VPC オリジン─▶ 内部の ALB（�
 | ALB | 内部（外から直接届かない）。`/mcp`・`/.well-known/oauth-protected-resource/mcp`・DCR の窓口（`/.well-known/oauth-authorization-server`・`/register`）・ログインの入口（`/authorize`・`/token`・`/terms`・`/privacy`）だけを通し、ほかは 404 |
 | ECS | ARM の Fargate（0.25 vCPU・512 MiB）で1台。ルートのファイルシステムは読み取りだけ |
 | RDS | Postgres 18・db.t4g.micro・暗号化・バックアップ7日・削除保護。パスワードは RDS が Secrets Manager に作る |
-| 秘密情報 | DB のユーザー名・パスワード（Secrets Manager）を、ECS がタスクの環境変数に埋める。住まいの地点は AWS には預けず、claude.ai で登録する（`set_home_area`） |
+| 秘密情報 | DB のユーザー名・パスワード（Secrets Manager）を、ECS がタスクの環境変数に埋める。DB のパスワードは7日ごとに替わるので、MCP サーバーは認証で断られたら取り直して繋ぎ直す。住まいの地点は AWS には預けず、claude.ai で登録する（`set_home_area`） |
 
 月の費用の目安（東京・推測）：ALB 約 20 ドル、RDS 約 20 ドル、Fargate 約 8 ドル、公開の IPv4 約 4 ドル、ほか数ドルで、合わせて 50 ドル前後。
 
@@ -117,7 +117,7 @@ AWS にログインし、GitHub 用の IAM ロール（`infra/github-deploy-role
 
 - **メールの購読は、`terraform apply` のあとに届く「AWS Notification - Subscription Confirmation」のメールのリンクを押すまで有効にならない。** 押さないと、アラートは届かない。迷惑メールに入ることがある
 - 費用（AWS Budgets）：アカウント全体の月の予算（`budget_total_monthly_usd`、既定 10 USD）と、Bedrock だけの月の予算（`budget_bedrock_monthly_usd`、既定 3 USD）。実績 80%・100% と予測 100% で、SNS とメールに通知する。Bedrock の予算は Service の名前（`budget_bedrock_services`）で絞る。請求の名前と合わないと数えないので、最初の請求が出たら Cost Explorer の「サービス」で確かめる
-- CloudWatch アラーム：ALB のターゲットの 5xx・健全なホストが 0・ECS のタスクが 0（Container Insights がないので、`AWS/ECS` の CPU のメトリクスが途絶えたことで見る）・RDS の空き容量と CPU・Bedrock の推論が1時間に `alarm_bedrock_inferences_per_hour` 回（既定 30）を超えた・分析の失敗が1時間に `alarm_analysis_failures_per_hour` 回（既定 5）以上。閾値は `variables.tf` の `alarm_*`
+- CloudWatch アラーム：ALB のターゲットの 5xx・健全なホストが 0・ECS のタスクが 0（Container Insights がないので、`AWS/ECS` の CPU のメトリクスが途絶えたことで見る）・RDS の空き容量と CPU・Bedrock の推論が1時間に `alarm_bedrock_inferences_per_hour` 回（既定 30）を超えた・分析の失敗が1時間に `alarm_analysis_failures_per_hour` 回（既定 5）以上・DB への接続の失敗が1時間に `alarm_db_connect_failures_per_hour` 回（既定 2）以上。閾値は `variables.tf` の `alarm_*`
 - Bedrock の回数は、公式のメトリクス `AWS/Bedrock` の `Invocations` で数える。分析の失敗は、アプリの警告ログをメトリクスフィルタで数える
 - アプリ側の上限（`analysis.py`）：1人1日 `bedrock_max_per_user_per_day`（既定 20）・全員の合計で1日 `bedrock_max_total_per_day`（既定 100）。数えるのはプロセスの中だけなので、タスクを再起動すると数え直しになる
 

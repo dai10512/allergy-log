@@ -251,3 +251,33 @@ resource "aws_cloudwatch_metric_alarm" "analysis_failures" {
 
   depends_on = [aws_cloudwatch_log_metric_filter.analysis_failures]
 }
+
+# DB への接続の失敗：repository.py の警告ログ（DB に繋がりませんでした）を数える。パスワードが替わって入れなくなったときなど
+resource "aws_cloudwatch_log_metric_filter" "db_connect_failures" {
+  name           = "${var.name}-db-connect-failures"
+  log_group_name = aws_cloudwatch_log_group.this.name
+  pattern        = "\"DB に繋がりませんでした\""
+
+  metric_transformation {
+    name          = "DbConnectFailures"
+    namespace     = "${var.name}/App"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "db_connect_failures" {
+  alarm_name          = "${var.name}-db-connect-failures"
+  alarm_description   = "アプリが DB に繋がらない状態が続いています"
+  namespace           = "${var.name}/App"
+  metric_name         = "DbConnectFailures"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 1
+  threshold           = var.alarm_db_connect_failures_per_hour
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alert_actions
+
+  depends_on = [aws_cloudwatch_log_metric_filter.db_connect_failures]
+}

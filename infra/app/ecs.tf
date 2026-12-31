@@ -122,6 +122,20 @@ resource "aws_iam_role_policy" "task_cognito" {
   policy = data.aws_iam_policy_document.task_cognito.json
 }
 
+# DB のパスワードは RDS が7日ごとに替える。動いている間に替わったら、アプリが取り直す（src/allergy_log/repository.py の connect）
+data "aws_iam_policy_document" "task_db_secret" {
+  statement {
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [local.db_secret]
+  }
+}
+
+resource "aws_iam_role_policy" "task_db_secret" {
+  name   = "db-secret"
+  role   = aws_iam_role.task.id
+  policy = data.aws_iam_policy_document.task_db_secret.json
+}
+
 # /app の「AI に傾向を聞く」（src/allergy_log/analysis.py）。Bedrock の Claude（bedrock-runtime）を呼ぶだけ。
 # bedrock_model_id が空なら作らない。日本の中だけで動かす推論プロファイル（jp.）を使うので、プロファイルと、行き先（東京・大阪）のモデルの両方を許可する。
 # モデルは Claude なら何でもよい（bedrock_model_id を変えるだけで替えられる）
@@ -177,6 +191,7 @@ resource "aws_ecs_task_definition" "mcp" {
     readonlyRootFilesystem = true
     portMappings           = [{ containerPort = local.app_port, protocol = "tcp" }]
     environment = concat(local.db_environment, [
+      { name = "POSTGRES_SECRET_ARN", value = local.db_secret }, # パスワードが替わったら、ここから取り直す
       { name = "MCP_TRANSPORT", value = "http" },
       { name = "MCP_HOST", value = "0.0.0.0" },
       { name = "MCP_PORT", value = tostring(local.app_port) },
